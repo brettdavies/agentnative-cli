@@ -37,9 +37,13 @@ impl StderrProgress {
     /// End the counter's line when the run stopped short of the total, so what
     /// prints next starts on a line of its own.
     pub fn finish(&self) {
-        if self.done != 0 && self.done != self.total {
+        if self.line_is_open() {
             eprintln!();
         }
+    }
+
+    fn line_is_open(&self) -> bool {
+        self.done != 0 && self.done != self.total
     }
 }
 
@@ -63,5 +67,18 @@ impl ProgressSink for StderrProgress {
         if self.done == self.total {
             eprintln!();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_run_that_stopped_short_leaves_the_counter_line_open() {
+        let line_is_open = |done, total| StderrProgress { done, total }.line_is_open();
+        assert!(line_is_open(3, 68));
+        assert!(!line_is_open(0, 68));
+        assert!(!line_is_open(68, 68));
     }
 }

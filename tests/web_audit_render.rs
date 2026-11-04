@@ -512,14 +512,16 @@ fn verbose_shows_its_two_sections_even_with_nothing_in_them() {
 
 /// One scored scenario's report: the contract lines read the same on any of them.
 fn one_report(opts: RenderOptions) -> String {
-    let case = load_cases()
+    load_cases()
         .into_iter()
-        .find(|case| matches!(case.golden, Golden::Scorecard(_)))
-        .expect("a scored corpus scenario");
-    let RunOutcome::Complete(report) = replay(&case.scenario, Arc::new(default_handlers())) else {
-        panic!("{} reported unreachable", case.name);
-    };
-    format_text(&report, opts)
+        .filter(|case| matches!(case.golden, Golden::Scorecard(_)))
+        .find_map(
+            |case| match replay(&case.scenario, Arc::new(default_handlers())) {
+                RunOutcome::Complete(report) => Some(format_text(&report, opts)),
+                RunOutcome::Unreachable { .. } => None,
+            },
+        )
+        .expect("a scored scenario that reports")
 }
 
 #[test]
@@ -539,16 +541,6 @@ fn a_contract_that_differs_is_a_note_naming_the_pin_and_no_upgrade() {
     assert!(note.contains(&SITE_SHA[..7]), "{note}");
     assert!(!note.contains("behind"), "{note}");
     assert!(!note.to_lowercase().contains("upgrade"), "{note}");
-}
-
-#[test]
-fn a_quiet_report_drops_the_contract_note() {
-    let out = one_report(RenderOptions {
-        quiet: true,
-        contract: Some(ContractCheck::Differs),
-        ..RenderOptions::default()
-    });
-    assert!(!out.contains("web-audit contract"), "{out}");
 }
 
 #[test]

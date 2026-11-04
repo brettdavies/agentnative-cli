@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::io::ErrorKind;
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::{IpAddr, TcpListener};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -16,7 +16,7 @@ use agentnative::web_audit::locality::Resolver;
 use agentnative::web_audit::mock::{MockResponse, MockRule, MockTransport};
 use agentnative::web_audit::registry::{AUDIT_USER_AGENT, CONTRACT_FINGERPRINT};
 use agentnative::web_audit::signal::{
-    ContractCheck, NotChecked, PendingCheck, VERSION_SIGNAL_URL, check_contract,
+    ContractCheck, NotChecked, PendingCheck, SIGNAL_TIMEOUT, VERSION_SIGNAL_URL, check_contract,
 };
 use agentnative::web_audit::transport::{Request, Response, Transport, TransportError};
 use common::web_cli::{anc, fixture_site, host_of, stderr_of, stdout_of};
@@ -224,15 +224,56 @@ fn a_stalled_signal_holds_a_short_run_no_longer_than_its_deadline() {
         ContractCheck::NotChecked(NotChecked::NoAnswer)
     );
     let elapsed = started.elapsed();
-    assert!(elapsed >= Duration::from_secs(1), "{elapsed:?}");
-    assert!(elapsed < Duration::from_secs(4), "{elapsed:?}");
+    assert!(
+        elapsed >= SIGNAL_TIMEOUT - Duration::from_millis(100),
+        "{elapsed:?}"
+    );
+    assert!(
+        elapsed < SIGNAL_TIMEOUT + Duration::from_secs(2),
+        "{elapsed:?}"
+    );
     drop(release);
+}
+
+#[test]
+fn the_deadline_is_what_the_readme_states() {
+    assert_eq!(SIGNAL_TIMEOUT, Duration::from_millis(1500));
+    let readme = std::fs::read_to_string("README.md").expect("the README");
+    let readme = readme.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(readme.contains("at most 1.5 seconds from its start"));
+}
+
+/// A resolver that takes its time, as a slow network's would.
+struct SlowResolver;
+
+impl Resolver for SlowResolver {
+    fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>, String> {
+        thread::sleep(Duration::from_millis(500));
+        Ok(vec!["93.184.216.34".parse().expect("an address")])
+    }
+}
+
+#[test]
+fn classifying_the_target_spends_the_reads_deadline() {
+    let transport = Arc::new(signal(body(CONTRACT_FINGERPRINT)));
+    let pending = PendingCheck::start(
+        "https://example.com/",
+        transport.clone(),
+        Arc::new(SlowResolver),
+    );
+    assert_eq!(pending.result(), ContractCheck::Same);
+    let requests = transport.requests();
+    assert!(
+        requests[0].timeout < Duration::from_millis(1250),
+        "{:?}",
+        requests[0].timeout
+    );
 }
 
 #[test]
 fn a_run_past_the_deadline_pays_nothing_for_a_stalled_signal() {
     let (pending, release) = stalled_check("https://example.com/", PUBLIC);
-    thread::sleep(Duration::from_millis(2100));
+    thread::sleep(SIGNAL_TIMEOUT + Duration::from_millis(100));
     let asked = Instant::now();
     assert_eq!(
         pending.result(),
@@ -390,8 +431,61 @@ fn a_local_target_run_never_reaches_for_anc_dev() {
 }
 
 #[test]
-fn the_help_discloses_the_fetch() {
+fn the_help_discloses_the_fetch_and_names_what_it_prints() {
     let assert = anc().args(["web", "--help"]).assert().success();
     let help = stdout_of(assert.get_output());
-    assert!(help.contains(VERSION_SIGNAL_URL), "{help}");
+    for needle in [
+        VERSION_SIGNAL_URL,
+        "warning: contract-differs:",
+        "verbose: anc.dev contract:",
+    ] {
+        assert!(help.contains(needle), "no {needle:?} in:\n{help}");
+    }
+}
+
+/// A proxy that records each connection's first line and refuses it, holding the
+/// refusal long enough that a run does not end before a read beside it starts.
+fn refusing_proxy() -> (String, Arc<Mutex<Vec<String>>>) {
+    let (listener, url) = idle_proxy();
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let recorded = seen.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let recorded = recorded.clone();
+            thread::spawn(move || {
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_ok() {
+                    recorded.lock().expect("recorded").push(line);
+                }
+                thread::sleep(Duration::from_millis(300));
+                let _ = reader
+                    .get_mut()
+                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\n");
+            });
+        }
+    });
+    (url, seen)
+}
+
+#[test]
+fn a_quiet_run_on_a_public_target_sends_no_read() {
+    const PUBLIC_LITERAL: &str = "93.184.216.34";
+    for extra in [&[][..], &["--output", "json"][..]] {
+        let (url, seen) = refusing_proxy();
+        anc_through(&url)
+            .args(["web", PUBLIC_LITERAL, "--quiet"])
+            .args(extra)
+            .output()
+            .expect("anc runs");
+        let seen = seen.lock().expect("recorded");
+        assert!(
+            seen.iter().any(|line| line.contains(PUBLIC_LITERAL)),
+            "the audit did not go through the proxy: {seen:?}"
+        );
+        assert!(
+            !seen.iter().any(|line| line.contains("anc.dev")),
+            "a quiet run read the signal: {seen:?}"
+        );
+    }
 }

@@ -1,9 +1,10 @@
 //! Whether this build's vendored web-audit contract is the one anc.dev serves.
 //!
 //! A run reads the signal beside the audit, for a public target only, so a
-//! local or private target's run never contacts anc.dev. An audit that outlasts
-//! the read's deadline pays nothing for it, and a shorter one waits at most the
-//! rest of that deadline, so the answer does not depend on how fast the target
+//! local or private target's run never contacts anc.dev. One deadline, counted
+//! from the check's start, bounds the classification, the read and the wait for
+//! the answer: an audit that outlasts it pays nothing, and a shorter one waits
+//! at most the rest of it, so the answer does not depend on how fast the target
 //! is. Every failure reads as "not checked", never as an error: the audit does
 //! not depend on the answer.
 
@@ -21,7 +22,8 @@ use super::transport::Transport;
 /// Where anc.dev serves its web-audit identity.
 pub const VERSION_SIGNAL_URL: &str = "https://anc.dev/api/web-audit/version";
 
-const SIGNAL_TIMEOUT: Duration = Duration::from_secs(2);
+/// The check's deadline, counted from its start.
+pub const SIGNAL_TIMEOUT: Duration = Duration::from_millis(1500);
 const SIGNAL_MAX_BODY_BYTES: usize = 4 * 1024;
 
 /// What a run learned about its contract against anc.dev's.
@@ -50,7 +52,7 @@ pub enum NotChecked {
     Status(u16),
     /// The answer was not readable JSON.
     Unreadable,
-    /// The answer carried no `contract_fingerprint` of a fingerprint's shape.
+    /// The answer carried no `contract_fingerprint` of the vendored one's shape.
     NoFingerprint,
     /// No answer arrived within the check's deadline.
     NoAnswer,
@@ -97,10 +99,10 @@ impl ContractCheck {
     }
 
     /// What a run prints on stderr when stdout carries only a scorecard or a
-    /// row: the note unless quieted, and the result when verbose.
-    pub fn stderr_lines(self, quiet: bool, verbose: bool) -> Vec<String> {
+    /// row: the note, and the result when verbose.
+    pub fn stderr_lines(self, verbose: bool) -> Vec<String> {
         let mut lines = Vec::new();
-        if !quiet && let Some(note) = self.note() {
+        if let Some(note) = self.note() {
             lines.push(format!("warning: contract-differs: {note}"));
         }
         if verbose {
@@ -114,7 +116,7 @@ impl ContractCheck {
 #[derive(Debug)]
 pub struct PendingCheck {
     answer: Receiver<ContractCheck>,
-    started: Instant,
+    deadline: Instant,
 }
 
 impl PendingCheck {
@@ -130,25 +132,22 @@ impl PendingCheck {
             .ok()
             .filter(|url| url.scheme() == "https")
             .and_then(|url| url.host_str().map(str::to_string));
+        let deadline = Instant::now() + SIGNAL_TIMEOUT;
         let (sender, answer) = mpsc::channel();
         thread::spawn(move || {
             let check = match host {
-                Some(host) => check_contract(&host, transport.as_ref(), resolver.as_ref()),
+                Some(host) => check_by(deadline, &host, transport.as_ref(), resolver.as_ref()),
                 None => ContractCheck::NotChecked(NotChecked::ClassUnknown),
             };
             let _ = sender.send(check);
         });
-        PendingCheck {
-            answer,
-            started: Instant::now(),
-        }
+        PendingCheck { answer, deadline }
     }
 
-    /// The answer, waiting only for what is left of the deadline counted from
-    /// [`PendingCheck::start`]. A stalled check's thread is abandoned, like a
-    /// stalled worker.
+    /// The answer, waiting only for what is left of the deadline. A stalled
+    /// check's thread is abandoned.
     pub fn result(self) -> ContractCheck {
-        let left = SIGNAL_TIMEOUT.saturating_sub(self.started.elapsed());
+        let left = self.deadline.saturating_duration_since(Instant::now());
         self.answer
             .recv_timeout(left)
             .unwrap_or(ContractCheck::NotChecked(NotChecked::NoAnswer))
@@ -161,25 +160,43 @@ pub fn check_contract(
     transport: &dyn Transport,
     resolver: &dyn Resolver,
 ) -> ContractCheck {
+    check_by(Instant::now() + SIGNAL_TIMEOUT, host, transport, resolver)
+}
+
+fn check_by(
+    deadline: Instant,
+    host: &str,
+    transport: &dyn Transport,
+    resolver: &dyn Resolver,
+) -> ContractCheck {
     match classify_host(host, resolver) {
-        Ok(Locality::Public) => read_signal(transport, resolver),
+        Ok(Locality::Public) => read_signal(deadline, transport, resolver),
         Ok(_) => ContractCheck::NotChecked(NotChecked::NotPublic),
         Err(_) => ContractCheck::NotChecked(NotChecked::ClassUnknown),
     }
 }
 
-fn read_signal(transport: &dyn Transport, resolver: &dyn Resolver) -> ContractCheck {
+fn read_signal(
+    deadline: Instant,
+    transport: &dyn Transport,
+    resolver: &dyn Resolver,
+) -> ContractCheck {
+    let timeout = deadline.saturating_duration_since(Instant::now());
+    if timeout.is_zero() {
+        return ContractCheck::NotChecked(NotChecked::NoAnswer);
+    }
     let answer = Fetcher::new(transport, resolver, AUDIT_USER_AGENT).fetch(
         VERSION_SIGNAL_URL,
         &FetchInit::default(),
         &FetchOptions {
-            timeout: SIGNAL_TIMEOUT,
+            timeout,
             max_body_bytes: Some(SIGNAL_MAX_BODY_BYTES),
             follow_redirects: false,
             ..FetchOptions::default()
         },
     );
     match answer.status {
+        None if Instant::now() >= deadline => ContractCheck::NotChecked(NotChecked::NoAnswer),
         None => ContractCheck::NotChecked(NotChecked::Unreachable),
         Some(200) => compare(&answer.body, CONTRACT_FINGERPRINT),
         Some(status) => ContractCheck::NotChecked(NotChecked::Status(status)),
@@ -194,7 +211,7 @@ fn compare(body: &str, vendored: &str) -> ContractCheck {
         .get("contract_fingerprint")
         .and_then(|v| v.as_str())
         .map(str::trim)
-        .filter(|served| is_fingerprint(served));
+        .filter(|served| has_the_shape_of(served, vendored));
     match served {
         Some(served) if served == vendored => ContractCheck::Same,
         Some(_) => ContractCheck::Differs,
@@ -203,8 +220,11 @@ fn compare(body: &str, vendored: &str) -> ContractCheck {
 }
 
 /// A value of no fingerprint's shape is a bad answer, not a different contract.
-fn is_fingerprint(value: &str) -> bool {
-    !value.is_empty() && value.bytes().all(|b| b.is_ascii_hexdigit())
+fn has_the_shape_of(value: &str, vendored: &str) -> bool {
+    value.len() == vendored.len()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 #[cfg(test)]
@@ -237,7 +257,15 @@ mod tests {
 
     #[test]
     fn a_value_of_no_fingerprints_shape_is_not_a_different_contract() {
-        for served in ["", "   ", "unknown", "not-hex-at-all"] {
+        for served in [
+            "",
+            "   ",
+            "unknown",
+            "not-hex-at-",
+            "abc",
+            "C06F1EFD281B",
+            "c06f1efd281bc06f",
+        ] {
             let body = format!(r#"{{"contract_fingerprint":"{served}"}}"#);
             assert_eq!(
                 compare(&body, "c06f1efd281b"),
@@ -271,33 +299,26 @@ mod tests {
     }
 
     #[test]
-    fn stderr_carries_the_note_unless_quieted_and_the_result_when_verbose() {
+    fn stderr_carries_the_note_and_the_result_when_verbose() {
         let note = ContractCheck::Differs.note().expect("a note");
         let warning = format!("warning: contract-differs: {note}");
         let differs = "verbose: anc.dev contract: differs".to_string();
 
-        let lines = |check: ContractCheck, quiet, verbose| check.stderr_lines(quiet, verbose);
         assert_eq!(
-            lines(ContractCheck::Differs, false, false),
+            ContractCheck::Differs.stderr_lines(false),
             vec![warning.clone()]
         );
         assert_eq!(
-            lines(ContractCheck::Differs, false, true),
-            vec![warning, differs.clone()]
+            ContractCheck::Differs.stderr_lines(true),
+            vec![warning, differs]
         );
-        assert_eq!(lines(ContractCheck::Differs, true, true), vec![differs]);
-        assert!(lines(ContractCheck::Differs, true, false).is_empty());
-        assert!(lines(ContractCheck::Same, false, false).is_empty());
+        assert!(ContractCheck::Same.stderr_lines(false).is_empty());
         assert_eq!(
-            lines(ContractCheck::Same, false, true),
+            ContractCheck::Same.stderr_lines(true),
             vec!["verbose: anc.dev contract: same".to_string()]
         );
         assert_eq!(
-            lines(
-                ContractCheck::NotChecked(NotChecked::Status(404)),
-                false,
-                true
-            ),
+            ContractCheck::NotChecked(NotChecked::Status(404)).stderr_lines(true),
             vec!["verbose: anc.dev contract: not checked (anc.dev answered 404)".to_string()]
         );
     }

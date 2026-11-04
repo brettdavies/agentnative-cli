@@ -1368,8 +1368,10 @@ fn run_web(run: WebRun) -> Result<i32, AppError> {
         proxy::proxy_from_env(),
         trust::TrustConfig::new(ca_certs),
     ));
-    let contract_check =
-        PendingCheck::start(&normalized, transport.clone(), Arc::new(SystemResolver));
+    // A quiet run shows no note and cannot be verbose, so nothing would read the
+    // answer.
+    let contract_check = (!run.quiet)
+        .then(|| PendingCheck::start(&normalized, transport.clone(), Arc::new(SystemResolver)));
     let resolver = transport.resolver();
     let fetch = FetchHandle::new(transport, resolver, AUDIT_USER_AGENT);
     let fetch = match credential {
@@ -1470,9 +1472,11 @@ fn run_web(run: WebRun) -> Result<i32, AppError> {
 
     // The contract check is the same kind of fact, and a `--check` row has no
     // report to carry it, so both of those forms put it on stderr.
-    let contract = contract_check.result();
-    if json || run.check.is_some() {
-        for line in contract.stderr_lines(run.quiet, run.verbose) {
+    let contract = contract_check.map(PendingCheck::result);
+    if (json || run.check.is_some())
+        && let Some(contract) = contract
+    {
+        for line in contract.stderr_lines(run.verbose) {
             eprintln!("{line}");
         }
     }
@@ -1497,7 +1501,7 @@ fn run_web(run: WebRun) -> Result<i32, AppError> {
             color: color::should_color(run.color),
             quiet: run.quiet,
             verbose: run.verbose,
-            contract: Some(contract),
+            contract,
         };
         output::emit(&render::format_text(&report, opts));
     }

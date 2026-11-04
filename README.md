@@ -503,12 +503,15 @@ hosts of that site stays on the site, and neither host counts as declared. When 
 sibling does, the unreachable error names the sibling.
 
 A run against a public target also sends one `GET https://anc.dev/api/web-audit/version`, beside the audit, to say when
-this build's web-audit contract differs from the one anc.dev serves; a verdict here can then differ from anc.dev's. The
-request names nothing about the target and carries no token, and `--no-follow` does not withhold it. A failed read says
-nothing, and a run waits for the answer at most 2 seconds from its start. `--quiet` drops the note, and `--verbose`
-states the result (`same`, `differs`, or `not checked` with its reason), on stderr with `--output json` or `--check`. A
-local or private target's run never contacts anc.dev, and neither does an `http://` target's. An internal host on a
-routable address reads as public, so its run does.
+this build's web-audit contract differs from the one anc.dev serves; a verdict here can then differ from anc.dev's. A
+connection-level failure retries it, up to three attempts inside its deadline. The request names nothing about the
+target and carries no token, and `--no-follow` does not withhold it. A failed read says nothing, and a run waits for the
+answer at most 1.5 seconds from its start. A difference prints a `Note:` in a text report and `warning:
+contract-differs: ...` on stderr with `--output json` or `--check`. `--verbose` states the result (`same`, `differs`, or
+`not checked` with its reason) under the report's header, or as `verbose: anc.dev contract: ...` on stderr in those two
+modes. A `--quiet` run sends no request, since nothing would show the answer. A local or private target's run never
+contacts anc.dev, and neither does an `http://` target's. An internal host on a routable address reads as public, so its
+run does.
 
 An MCP endpoint that answers a token-less request with 401 gets one more read: its RFC 9728 protected-resource metadata,
 on the endpoint's own host and over https, at most once per audit. The read goes to the URL the 401's

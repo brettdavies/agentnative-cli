@@ -315,9 +315,11 @@ A missing path, a command not on PATH, or a non-executable file also exits 2."))
     /// For a public target a run also reads
     /// `https://anc.dev/api/web-audit/version`, to say when this build's
     /// web-audit contract differs from the one anc.dev serves. A local or
-    /// private target's run never contacts anc.dev, a failed read says
-    /// nothing, and `--verbose` states the result, on stderr with
-    /// `--output json` or `--check`.
+    /// private target's run never contacts anc.dev, and `--no-follow` does not
+    /// withhold the read. A failed read says nothing. With `--output json` or
+    /// `--check`, a difference prints `warning: contract-differs: ...` on stderr
+    /// and `--verbose` prints `verbose: anc.dev contract: ...` there. A `--quiet`
+    /// run sends no read.
     ///
     /// An MCP endpoint that requires sign-in reports its session and
     /// handshake rows `n_a` (`auth-required`) unless the run presents a

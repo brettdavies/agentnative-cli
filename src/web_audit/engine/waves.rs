@@ -443,7 +443,8 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
     let _close_memo = CloseOnDrop(memo.clone());
     input.fetch = input.fetch.with_memo(memo);
     // The class the sibling is held to. The audit's own class is read again once
-    // the root settles, so a lookup that answers late still decides it.
+    // the root and the document reads settle, so a lookup that answers late still
+    // decides it.
     let requested_locality = input.fetch.classify(&requested.host).ok();
 
     // The single canonical root fetch every root-HTML check and several
@@ -491,10 +492,6 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
             .unwrap_or_else(|| requested.host.clone()),
         None => requested.host.clone(),
     };
-    // A class still unknown counts as not public: the DNS gate keeps the target's
-    // name from public resolvers rather than guess.
-    let target_locality = input.fetch.classify(&host).ok();
-    let withhold_dns = target_locality != Some(Locality::Public);
     let root: Option<Arc<ProbeResponse>> = root_resp.status.map(|_| Arc::new(root_resp.clone()));
     let per_check_timeout = if root.is_none() {
         input.per_check_timeout.min(DEGRADED_PER_CHECK_TIMEOUT)
@@ -509,6 +506,12 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
         per_check_timeout,
         deadline,
     );
+    // The class is read once the root and the document reads have settled, so a
+    // lookup that answers late still decides it. A class still unknown counts as
+    // not public: the DNS gate keeps the target's name from public resolvers rather
+    // than guess.
+    let target_locality = input.fetch.classify(&host).ok();
+    let withhold_dns = target_locality != Some(Locality::Public);
     let root_from_target = root
         .as_ref()
         .is_some_and(|r| !is_edge_error_status(r.status));

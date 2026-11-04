@@ -312,6 +312,13 @@ A missing path, a command not on PATH, or a non-executable file also exits 2."))
     /// target not known to be public unless `--external-dns` is set, and for any
     /// target with `--no-external-dns`.
     ///
+    /// For a public target a run also reads
+    /// `https://anc.dev/api/web-audit/version`, to say when this build's
+    /// web-audit contract differs from the one anc.dev serves. A local or
+    /// private target's run never contacts anc.dev, a failed read says
+    /// nothing, and `--verbose` states the result, on stderr with
+    /// `--output json` or `--check`.
+    ///
     /// An MCP endpoint that requires sign-in reports its session and
     /// handshake rows `n_a` (`auth-required`) unless the run presents a
     /// bearer token for it. A token is sent only when its own channel names

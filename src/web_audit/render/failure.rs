@@ -9,8 +9,8 @@ use super::exit::{EXIT_COULD_NOT_CHECK, EXIT_FAILURES};
 use super::invocation::Invocation;
 use super::rows::terminal_safe;
 use crate::argv::format_invocation;
-use crate::json_error::NextStep;
-use crate::spawn_env::WEB_TOKEN_ENV;
+use crate::json_error::{NextStep, WEB_SIGN_IN_DOCS};
+use crate::spawn_env::{WEB_TOKEN_ENV, WEB_TOKEN_HOST_ENV};
 use crate::web_audit::audit_resolver::{OUTSIDE_ITS_CLASS, RESOLVED_TO_METADATA};
 use crate::web_audit::credential::{TokenError, TokenSource};
 use crate::web_audit::fetch::NOT_HTTPS;
@@ -18,6 +18,7 @@ use crate::web_audit::fetch::trust::CaCertError;
 use crate::web_audit::locality::{Locality, METADATA_ENDPOINT, classify_literal};
 use crate::web_audit::registry::RETIRED_CHECKS;
 use crate::web_audit::target::{bare_name_path_form, looks_like_url, redact_userinfo, web_command};
+use crate::web_audit::token_host::{InvalidTokenHost, TokenHostSource};
 use crate::web_audit::transport::{CERTIFICATE_REJECTION_PREFIX, ROOT_REJECTION_PREFIX};
 
 /// A run that ended without a scorecard, and what to do about it.
@@ -50,6 +51,8 @@ const CHECK_ARGUMENT: &str = "--check <ID>";
 const CA_CERT_ARGUMENT: &str = "--ca-cert <FILE>";
 /// The `--token-stdin` flag, as clap names it.
 pub(super) const TOKEN_STDIN_ARGUMENT: &str = "--token-stdin";
+/// The `--token-host` flag, as clap names it.
+const TOKEN_HOST_ARGUMENT: &str = "--token-host <HOST>";
 
 /// `anc audit` on the path a bare name would be if it is not a host, or `None`
 /// for a token that names a network target outright.
@@ -445,10 +448,48 @@ pub fn token_failure(error: &TokenError) -> Failure {
         slug,
         message,
         hints: vec![hint.to_string()],
-        next_step: NextStep::show_help(web_command(&["--help"])),
+        next_step: NextStep::show_help(web_command(&["--help"])).with_docs(WEB_SIGN_IN_DOCS),
         exit_code: EXIT_FAILURES,
         argument,
         value: value.to_string(),
+        successor: None,
+    }
+}
+
+/// A named token host is not a URL host, a usage error raised before any
+/// request goes out. Userinfo stays out of what it echoes.
+pub fn token_host_failure(error: &InvalidTokenHost) -> Failure {
+    let (argument, shown, message) = match error.source {
+        // The variable sits beside `ANC_WEB_TOKEN`, so a value that fails as a host
+        // can be the token itself, put there by a swapped export.
+        TokenHostSource::Env => (
+            WEB_TOKEN_HOST_ENV,
+            "[redacted]".to_string(),
+            format!("{WEB_TOKEN_HOST_ENV}'s value is not a URL host"),
+        ),
+        TokenHostSource::Flag => {
+            let shown = redact_userinfo(&error.value);
+            let message = if shown == error.value.trim() {
+                format!("--token-host `{shown}` is not a URL host")
+            } else {
+                "--token-host carries a username or password, which a URL host never does"
+                    .to_string()
+            };
+            (TOKEN_HOST_ARGUMENT, shown, message)
+        }
+    };
+    Failure {
+        slug: "invalid-token-host",
+        message,
+        hints: vec![
+            "name the MCP endpoint's host, with a port when it is not 443, and no scheme, path, \
+             query, or userinfo: `mcp.example.com` or `localhost:8787`"
+                .to_string(),
+        ],
+        next_step: NextStep::show_help(web_command(&["--help"])).with_docs(WEB_SIGN_IN_DOCS),
+        exit_code: EXIT_FAILURES,
+        argument,
+        value: shown,
         successor: None,
     }
 }
@@ -1073,5 +1114,6 @@ mod tests {
         assert_eq!(spelled("check"), CHECK_ARGUMENT);
         assert_eq!(spelled("ca_cert"), CA_CERT_ARGUMENT);
         assert_eq!(spelled("token_stdin"), TOKEN_STDIN_ARGUMENT);
+        assert_eq!(spelled("token_host"), TOKEN_HOST_ARGUMENT);
     }
 }

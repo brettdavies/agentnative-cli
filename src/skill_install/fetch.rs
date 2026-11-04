@@ -202,10 +202,16 @@ mod tests {
         let cmd = curl_command("https://anc.dev/skill.json", 10, None);
         assert_eq!(cmd.get_program(), "curl");
         let envs: Vec<_> = cmd.get_envs().collect();
+        let mut withheld = Command::new("curl");
+        crate::spawn_env::withhold_anc_secrets(&mut withheld);
+        let secrets: Vec<_> = withheld.get_envs().collect();
+        assert!(
+            secrets.contains(&(std::ffi::OsStr::new(crate::spawn_env::WEB_TOKEN_ENV), None)),
+            "{secrets:?}"
+        );
         assert_eq!(
-            envs,
-            [(std::ffi::OsStr::new(crate::spawn_env::WEB_TOKEN_ENV), None)],
-            "curl changes no variable but the web token's removal, so the proxy variables stay"
+            envs, secrets,
+            "curl changes no variable but the removal of anc's own secrets, so the proxy variables stay"
         );
     }
 }

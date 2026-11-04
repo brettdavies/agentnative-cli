@@ -79,6 +79,11 @@ pub const BIN_SELECTION_DOCS: &str =
 pub const WEB_AUDIT_DOCS: &str =
     "https://github.com/brettdavies/agentnative-cli#auditing-a-website";
 
+/// The README section on signing in to an MCP endpoint, linked from the token
+/// errors.
+pub const WEB_SIGN_IN_DOCS: &str =
+    "https://github.com/brettdavies/agentnative-cli#signing-in-to-an-mcp-endpoint";
+
 /// The README section on `anc skill install`, linked from its failure steps.
 pub const SKILL_INSTALL_DOCS: &str =
     "https://github.com/brettdavies/agentnative-cli#install-the-skill";
@@ -144,6 +149,13 @@ pub enum NextAction {
 }
 
 impl NextStep {
+    /// The same step, linking `docs` in place of its default section.
+    #[must_use]
+    pub fn with_docs(mut self, docs: &'static str) -> Self {
+        self.docs = Some(docs);
+        self
+    }
+
     pub fn show_help(command: String) -> Self {
         Self {
             action: NextAction::ShowHelp,

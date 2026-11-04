@@ -383,7 +383,7 @@ one package that declares a binary; when several do, those audits skip and name 
 `anc web <target>` runs the [anc.dev](https://anc.dev) web-audit registry against a site from this machine. The hosted
 auditor refuses a target it cannot reach, which is every localhost port, every private address and every internal
 hostname; this is the same engine, the same 65 checks and the same verdicts, run from where the site is reachable. No
-runtime to install, no browser, and nothing contacted beyond the target and the hosts it declares.
+runtime to install, and no browser. [What `anc web` Sends](#what-anc-web-sends) lists everything a run contacts.
 
 `anc web` is built with the `web` cargo feature, which is off by default. The Homebrew formula, the cargo-binstall and
 GitHub Release binaries, and a plain `cargo install agentnative` do not include it. Build it with
@@ -485,8 +485,9 @@ Every probe identifies itself with the same `anc-web-audit/…` User-Agent the h
 checks whose question *is* how a site treats a named client (a bare `curl`, an AI fetcher), which send that client's
 User-Agent because that is what they measure.
 
-The audit contacts the target, its `www.` or bare sibling, the hosts the target declares, and nothing else. A declared
-host is one the target's discovery documents name off the audited site: an MCP endpoint a server card or the ARD
+The audit contacts the target, its `www.` or bare sibling, the hosts the target declares, and, for a public target, two
+public DNS-over-HTTPS resolvers (`cloudflare-dns.com` and `dns.google`), which receive the target's hostname; nothing
+else. A declared host is one the target's discovery documents name off the audited site: an MCP endpoint a server card or the ARD
 manifest names, a card document the manifest lists by URL, an API host or description the api-catalog anchors, or where
 the target's MCP path redirects its POSTs. An MCP endpoint on a declared host gets GETs for the documents that could
 confirm it (a card at `<endpoint>/server-card`, its host's ARD manifest at `/.well-known/ard.json` or the legacy
@@ -518,13 +519,15 @@ whether it presented a token (`credentialed`).
 
 The `dns-aid` check queries public DNS-over-HTTPS resolvers, which would send a private hostname to a third party, so
 for a local or private target, or one whose class could not be established, that row reports `n_a` with its reason
-stated rather than querying. `--external-dns` opts in. DNS that answers in fake-IP mode from `198.18.0.0/15`, as Clash,
-mihomo, sing-box and Surge can, makes every target audit as local there, and `--external-dns` restores the `dns-aid`
-row. Redirects are followed but never off the target's own class: a hop from a local target to a public host, or to a
-cloud metadata address, is refused and recorded rather than taken, and a target that is a cloud metadata address ends
-the run as `invalid-target`. A `localhost`, `.internal` or single-label name is local by its name, so every address it
-resolves to has to be local too: one that answers with a public address is refused, as a target or as a hop, and its
-refusal says so.
+stated rather than querying. `--external-dns` opts in. `--no-external-dns` withholds the query for any target. Pass it
+for an internal host on a routable address, such as an IP-allowlisted machine behind split-horizon DNS: it classifies as
+public, so its hostname would otherwise reach those resolvers. The two flags override each other, and the last one wins.
+DNS that answers in fake-IP mode from `198.18.0.0/15`, as Clash, mihomo, sing-box and Surge can, makes every target
+audit as local there, and `--external-dns` restores the `dns-aid` row. Redirects are followed but never off the target's
+own class: a hop from a local target to a public host, or to a cloud metadata address, is refused and recorded rather
+than taken, and a target that is a cloud metadata address ends the run as `invalid-target`. A `localhost`, `.internal`
+or single-label name is local by its name, so every address it resolves to has to be local too: one that answers with a
+public address is refused, as a target or as a hop, and its refusal says so.
 
 Every request is HTTPS, at every vantage, local targets included; anc sends no plaintext request. A scheme-less target
 defaults to `https`. An explicit `http://` target, or a root that redirects to `http`, ends the run as `insecure-scheme`

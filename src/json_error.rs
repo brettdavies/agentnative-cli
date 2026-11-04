@@ -114,18 +114,19 @@ pub enum NextAction {
     /// Run `command`, the same invocation corrected.
     Rerun,
     /// Run `command` once the target is up or its certificate passes: the same
-    /// `anc web` target and roots with `--verbose`, which also lists every passing
-    /// row once the run completes, or, when the hosted package could not be read,
-    /// the failed host's `anc skill` command.
+    /// invocation as typed, its roots included, with `--verbose`, which also lists
+    /// every passing row once the run completes, so a bare run stays bare; or, when
+    /// the hosted package could not be read, the failed host's `anc skill` command.
     Retry,
     /// Pass a target the verb can use: `command` is `anc audit --help` or
-    /// `anc web --help`, which prints the forms that verb accepts.
+    /// `anc web --help`, which prints the forms that verb accepts; for an `http`
+    /// target, the same invocation as typed on its `https` URL; or, when the
+    /// target's `www.` or bare sibling answered, the same invocation on it.
     FixTarget,
     /// Pick a real check id: `command` lists every id this build scores.
     ListChecks,
-    /// Rerun trusting the server's CA: `template` holds the same `anc web`
-    /// target with `--ca-cert <FILE>`, the file being the CA's PEM
-    /// certificate.
+    /// Rerun trusting the server's CA: `template` holds the same invocation as
+    /// typed with `--ca-cert <FILE>`, the file being the CA's PEM certificate.
     AddCaCert,
     /// Change what `message` names on this machine (set `HOME`, install
     /// `curl`, move a path away, or make a directory writable), then run

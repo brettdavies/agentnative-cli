@@ -123,11 +123,30 @@ impl std::fmt::Debug for Project {
     }
 }
 
+/// A missing path as an error prints it, without the password of a token that
+/// reads as a URL carrying one.
+#[must_use]
+pub fn missing_path_shown(path: &Path) -> String {
+    #[cfg(feature = "web")]
+    return crate::web_audit::target::missing_path_shown(&path.to_string_lossy());
+    #[cfg(not(feature = "web"))]
+    path.display().to_string()
+}
+
+fn missing_path_message(path: &Path) -> String {
+    let message = format!("path does not exist: {}", missing_path_shown(path));
+    #[cfg(feature = "web")]
+    if let Some(hint) = crate::web_audit::target::website_hint(&path.to_string_lossy()) {
+        return format!("{message}; {hint}");
+    }
+    message
+}
+
 /// Why discovery could not use its target. The typed cases hold the path as
 /// it was given, before canonicalization.
 #[derive(Debug, thiserror::Error)]
 pub enum DiscoverError {
-    #[error("path does not exist: {}", .0.display())]
+    #[error("{}", missing_path_message(.0))]
     NotFound(PathBuf),
     #[error("not an executable file: {}", .0.display())]
     NotExecutable(PathBuf),
@@ -157,15 +176,23 @@ impl Project {
     ) -> Result<Project, DiscoverError> {
         let path = match given.canonicalize() {
             Ok(path) => path,
+            // A name this platform cannot hold as a file, such as `host:port` on
+            // Windows, names no file there.
             Err(e)
                 if matches!(
                     e.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    std::io::ErrorKind::NotFound
+                        | std::io::ErrorKind::NotADirectory
+                        | std::io::ErrorKind::InvalidFilename
                 ) =>
             {
                 return Err(DiscoverError::NotFound(given.to_path_buf()));
             }
-            Err(e) => return Err(anyhow!("cannot resolve path {}: {e}", given.display()).into()),
+            Err(e) => {
+                return Err(
+                    anyhow!("cannot resolve path {}: {e}", missing_path_shown(given)).into(),
+                );
+            }
         };
 
         let meta = fs::metadata(&path)

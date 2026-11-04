@@ -3,17 +3,22 @@
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::exit::{EXIT_COULD_NOT_CHECK, EXIT_FAILURES};
+use super::invocation::Invocation;
+use super::rows::terminal_safe;
 use crate::argv::format_invocation;
 use crate::json_error::NextStep;
 use crate::spawn_env::WEB_TOKEN_ENV;
 use crate::web_audit::audit_resolver::{OUTSIDE_ITS_CLASS, RESOLVED_TO_METADATA};
 use crate::web_audit::credential::{TokenError, TokenSource};
+use crate::web_audit::fetch::NOT_HTTPS;
 use crate::web_audit::fetch::trust::CaCertError;
 use crate::web_audit::locality::{Locality, METADATA_ENDPOINT, classify_literal};
 use crate::web_audit::registry::RETIRED_CHECKS;
+use crate::web_audit::target::{bare_name_path_form, looks_like_url, redact_userinfo, web_command};
+use crate::web_audit::transport::{CERTIFICATE_REJECTION_PREFIX, ROOT_REJECTION_PREFIX};
 
 /// A run that ended without a scorecard, and what to do about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,33 +49,84 @@ const CHECK_ARGUMENT: &str = "--check <ID>";
 /// The `--ca-cert` flag, as clap names it.
 const CA_CERT_ARGUMENT: &str = "--ca-cert <FILE>";
 /// The `--token-stdin` flag, as clap names it.
-const TOKEN_STDIN_ARGUMENT: &str = "--token-stdin";
+pub(super) const TOKEN_STDIN_ARGUMENT: &str = "--token-stdin";
 
-/// `anc web` with `args`, shell-quoted so the line runs as printed.
-fn web_command(args: &[&str]) -> String {
-    let argv: Vec<OsString> = ["anc", "web"]
+/// `anc audit` on the path a bare name would be if it is not a host, or `None`
+/// for a token that names a network target outright.
+pub(super) fn audit_path_command(token: &str) -> Option<String> {
+    let path = bare_name_path_form(token)?;
+    let argv: Vec<OsString> = ["anc", "audit", path.as_str()]
         .iter()
-        .chain(args)
         .map(OsString::from)
         .collect();
-    format_invocation(&argv)
+    Some(format_invocation(&argv))
 }
 
-/// `anc web` with the same target and roots.
-fn web_argv(token: &str, ca_cert: &[PathBuf]) -> Vec<OsString> {
-    let mut argv: Vec<OsString> = vec!["anc".into(), "web".into(), token.into()];
-    for path in ca_cert {
-        argv.push("--ca-cert".into());
-        argv.push(path.into());
+/// The failure a run ends on when its target gave nothing to score, chosen by
+/// the engine's root error. A plaintext refusal, a refused target, and a
+/// certificate anc rejects are their own dead ends, each naming its fix. A sniffed
+/// bare name can be a mistyped path, and the message is what an agent reads in
+/// JSON mode, so it says that there. `sibling` is the target's `www.` or bare
+/// sibling when it answered where the target did not.
+#[must_use]
+pub fn no_answer_failure(
+    root_error: &str,
+    reason: &str,
+    invocation: &Invocation<'_>,
+    normalized: &str,
+    defaulted_https: bool,
+    sibling: Option<&str>,
+) -> Failure {
+    let typed = redact_userinfo(invocation.target);
+    let redirected =
+        root_error.starts_with("redirect refused: ") && root_error.ends_with(": not https");
+    let mut repeats_the_line = !redirected;
+    let mut failure = if root_error == NOT_HTTPS {
+        let https = normalized.replacen("http://", "https://", 1);
+        insecure_scheme_failure(normalized, reason, Some(invocation.on(&https)))
+    } else if redirected {
+        insecure_scheme_failure(normalized, reason, None)
+    } else if let Some(reason) = answer_outside_its_class(root_error) {
+        repeats_the_line = false;
+        outside_its_class_failure(invocation.target, reason)
+    } else if let Some(reason) = metadata_target_refusal(normalized, root_error) {
+        repeats_the_line = false;
+        metadata_target_failure(invocation.target, reason)
+    } else if root_error.starts_with(ROOT_REJECTION_PREFIX) {
+        untrusted_certificate_failure(normalized, root_error, invocation.ca_cert_template(&typed))
+    } else if root_error.starts_with(CERTIFICATE_REJECTION_PREFIX) {
+        invalid_certificate_failure(
+            normalized,
+            root_error,
+            NextStep::retry(invocation.retry(&typed)),
+            sibling,
+        )
+    } else {
+        let next_step = match sibling {
+            // A bare run's step has to route as typed, so a sibling the grammar keeps
+            // offline keeps the scheme.
+            Some(host) if !invocation.web_typed && !looks_like_url(host) => {
+                NextStep::fix_target(invocation.on(&format!("https://{host}")))
+            }
+            Some(host) => NextStep::fix_target(invocation.on(host)),
+            None => NextStep::retry(invocation.retry(&typed)),
+        };
+        let tls_error = root_error.starts_with("TlsError: ").then_some(root_error);
+        unreachable_failure(normalized, defaulted_https, next_step, sibling, tls_error)
+    };
+    if !invocation.web_typed && bare_name_path_form(&typed).is_some() {
+        let _ = write!(
+            failure.message,
+            "; if you meant a local path, {typed} does not exist"
+        );
     }
-    argv
-}
-
-/// The same target and roots with `--verbose`, runnable once the server is fixed.
-fn rerun_verbosely(token: &str, ca_cert: &[PathBuf]) -> String {
-    let mut argv = web_argv(token, ca_cert);
-    argv.push("--verbose".into());
-    format_invocation(&argv)
+    if invocation.gave_token_stdin() && repeats_the_line {
+        failure.message.push_str(
+            "; the next step leaves out --token-stdin, because a printed command cannot carry \
+             stdin",
+        );
+    }
+    failure
 }
 
 /// The target gave the audit nothing to read. The engine's reason is the hosted
@@ -78,12 +134,11 @@ fn rerun_verbosely(token: &str, ca_cert: &[PathBuf]) -> String {
 /// what is true here instead: nothing on this machine's network path answered, or,
 /// with `tls_error`, a server answered and failed the TLS handshake. When the
 /// target's `www.` or bare sibling answered, the sibling is the host to audit.
-pub fn unreachable_failure(
-    token: &str,
+fn unreachable_failure(
     normalized: &str,
     defaulted_https: bool,
+    next_step: NextStep,
     sibling: Option<&str>,
-    ca_cert: &[PathBuf],
     tls_error: Option<&str>,
 ) -> Failure {
     let mut hints = vec![match tls_error {
@@ -107,15 +162,12 @@ pub fn unreachable_failure(
         Some(error) => format!("{normalized} did not complete a TLS handshake: {error}"),
         None => format!("{normalized} did not answer any probe"),
     };
-    let (message, next_step) = match sibling {
+    let message = match sibling {
         Some(host) => {
             hints.push(format!(
                 "{host}, its www. or bare sibling, answered: audit that host instead"
             ));
-            (
-                format!("{said}; {host} answered"),
-                NextStep::fix_target(format_invocation(&web_argv(host, ca_cert))),
-            )
+            format!("{said}; {host} answered")
         }
         None => {
             if tls_error.is_none() {
@@ -124,7 +176,7 @@ pub fn unreachable_failure(
                         .to_string(),
                 );
             }
-            (said, NextStep::retry(rerun_verbosely(token, ca_cert)))
+            said
         }
     };
     Failure {
@@ -142,12 +194,7 @@ pub fn unreachable_failure(
 /// The target answered with a certificate chain no root in the trust set
 /// vouches for. Nothing was sent past the handshake, and retrying changes
 /// nothing; trusting the server's CA does.
-pub fn untrusted_certificate_failure(
-    token: &str,
-    normalized: &str,
-    evidence: &str,
-    ca_cert: &[PathBuf],
-) -> Failure {
+fn untrusted_certificate_failure(normalized: &str, evidence: &str, template: String) -> Failure {
     Failure {
         slug: "untrusted-certificate",
         message: format!(
@@ -162,10 +209,7 @@ pub fn untrusted_certificate_failure(
              development CA keeps its name and changes its key, so pass its current certificate"
                 .to_string(),
         ],
-        next_step: NextStep::add_ca_cert(format!(
-            "{} --ca-cert <FILE>",
-            format_invocation(&web_argv(token, ca_cert))
-        )),
+        next_step: NextStep::add_ca_cert(template),
         exit_code: EXIT_COULD_NOT_CHECK,
         argument: TARGET_ARGUMENT,
         value: normalized.to_string(),
@@ -177,11 +221,10 @@ pub fn untrusted_certificate_failure(
 /// was sent past the handshake, and trusting another CA changes nothing. The
 /// certificate can be the redirect's, since a redirect's failure reads as the root
 /// fetch's, and the message carries the evidence because JSON mode prints no hints.
-pub fn invalid_certificate_failure(
-    token: &str,
+fn invalid_certificate_failure(
     normalized: &str,
     evidence: &str,
-    ca_cert: &[PathBuf],
+    next_step: NextStep,
     sibling: Option<&str>,
 ) -> Failure {
     let mut message = format!(
@@ -203,7 +246,7 @@ pub fn invalid_certificate_failure(
         slug: "invalid-certificate",
         message,
         hints,
-        next_step: NextStep::retry(rerun_verbosely(token, ca_cert)),
+        next_step,
         exit_code: EXIT_COULD_NOT_CHECK,
         argument: TARGET_ARGUMENT,
         value: normalized.to_string(),
@@ -213,9 +256,15 @@ pub fn invalid_certificate_failure(
 
 /// The target is `http`, or its root redirects to `http`: the run ends
 /// before any plaintext request, with the engine's no-plaintext reason as
-/// the message.
-pub fn insecure_scheme_failure(normalized: &str, reason: &str, redirected: bool) -> Failure {
-    let cause = if redirected {
+/// the message. `https_command` is the same command on the `https` URL, for
+/// an `http` target; a root that redirects to `http` has no form of the
+/// command that gets past it.
+fn insecure_scheme_failure(
+    normalized: &str,
+    reason: &str,
+    https_command: Option<String>,
+) -> Failure {
+    let cause = if https_command.is_none() {
         "the root redirects https to http; serve the site over https end to end"
     } else {
         "anc web sends HTTPS only, local targets included: serve the site over TLS and audit \
@@ -230,7 +279,7 @@ pub fn insecure_scheme_failure(normalized: &str, reason: &str, redirected: bool)
              CA in the OS trust store"
                 .to_string(),
         ],
-        next_step: NextStep::fix_target(web_command(&["--help"])),
+        next_step: NextStep::fix_target(https_command.unwrap_or_else(|| web_command(&["--help"]))),
         exit_code: EXIT_COULD_NOT_CHECK,
         argument: TARGET_ARGUMENT,
         value: normalized.to_string(),
@@ -261,16 +310,17 @@ pub fn ca_cert_failure(path: &Path, reason: &CaCertError) -> Failure {
 /// Why the root fetch was refused, when the target's name is classed by its shape
 /// and answered with an address of another class. Trying again changes nothing; a
 /// target named by an address, or by a name whose answer matches, does.
-pub fn answer_outside_its_class(root_error: &str) -> Option<&str> {
+fn answer_outside_its_class(root_error: &str) -> Option<&str> {
     let reason = root_error.strip_prefix("blocked: ")?;
     reason.contains(OUTSIDE_ITS_CLASS).then_some(reason)
 }
 
 /// The target could not be read as an http(s) URL at all.
 pub fn invalid_target_failure(token: &str, reason: &str) -> Failure {
+    let shown = redact_userinfo(token);
     Failure {
         slug: "invalid-target",
-        message: format!("cannot audit {token}: {reason}"),
+        message: format!("cannot audit {shown}: {reason}"),
         hints: vec![
             "pass a URL or a host, such as `anc web localhost:8787` or `anc web https://anc.dev`"
                 .to_string(),
@@ -278,7 +328,7 @@ pub fn invalid_target_failure(token: &str, reason: &str) -> Failure {
         next_step: NextStep::fix_target(web_command(&["--help"])),
         exit_code: EXIT_COULD_NOT_CHECK,
         argument: TARGET_ARGUMENT,
-        value: token.to_string(),
+        value: shown,
         successor: None,
     }
 }
@@ -287,7 +337,7 @@ pub fn invalid_target_failure(token: &str, reason: &str) -> Failure {
 /// endpoint: by shape, by what its name resolved to during classification, or by
 /// what a name classed by its shape resolved to at connect. Trying again changes
 /// none of them.
-pub fn metadata_target_refusal<'a>(normalized: &str, root_error: &'a str) -> Option<&'a str> {
+fn metadata_target_refusal<'a>(normalized: &str, root_error: &'a str) -> Option<&'a str> {
     let host = url::Url::parse(normalized).ok();
     let host = host
         .as_ref()
@@ -303,7 +353,7 @@ pub fn metadata_target_refusal<'a>(normalized: &str, root_error: &'a str) -> Opt
 }
 
 /// A target that is a cloud metadata endpoint: anc web never requests one.
-pub fn metadata_target_failure(token: &str, reason: &str) -> Failure {
+fn metadata_target_failure(token: &str, reason: &str) -> Failure {
     refused_target_failure(
         token,
         reason,
@@ -313,7 +363,7 @@ pub fn metadata_target_failure(token: &str, reason: &str) -> Failure {
 
 /// A target named by a `localhost`, `.internal` or single-label name that resolved
 /// to an address outside the class its name gives it.
-pub fn outside_its_class_failure(token: &str, reason: &str) -> Failure {
+fn outside_its_class_failure(token: &str, reason: &str) -> Failure {
     refused_target_failure(
         token,
         reason,
@@ -416,14 +466,15 @@ impl Failure {
 }
 
 /// The text rendering of a failure: the problem, then the cause and the
-/// next thing to try, then the code and what earned it.
+/// next thing to try, then the code and what earned it. A root error can quote what
+/// the site sent, so each field is filtered for the terminal.
 pub fn format_failure(failure: &Failure) -> String {
-    let mut out = format!("error: {}\n", failure.message);
+    let mut out = format!("error: {}\n", terminal_safe(&failure.message));
     for hint in &failure.hints {
-        let _ = writeln!(out, "  {hint}");
+        let _ = writeln!(out, "  {}", terminal_safe(hint));
     }
     if let Some(command) = &failure.next_step.command {
-        let _ = writeln!(out, "  next: {command}");
+        let _ = writeln!(out, "  next: {}", terminal_safe(command));
     }
     let _ = writeln!(
         out,
@@ -446,6 +497,33 @@ fn failure_meaning(exit_code: i32) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn typed(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
+    fn command(failure: &Failure) -> String {
+        failure.next_step.command.clone().unwrap_or_default()
+    }
+
+    /// The failure an invocation ends on: `root_error`, with `argv`'s first word
+    /// after the program deciding whether `web` was typed.
+    fn ended(root_error: &str, target: &str, normalized: &str, argv: &[&str]) -> Failure {
+        let argv = typed(argv);
+        no_answer_failure(
+            root_error,
+            "the reason",
+            &Invocation {
+                argv: &argv,
+                target,
+                web_typed: argv[1] == "web",
+                quiet_env: false,
+            },
+            normalized,
+            !target.contains("://"),
+            None,
+        )
+    }
 
     #[test]
     fn a_target_whose_answer_is_outside_its_class_is_refused_rather_than_retried() {
@@ -526,92 +604,24 @@ mod tests {
     }
 
     #[test]
-    fn a_retry_command_quotes_a_target_a_shell_would_split() {
-        let failure = unreachable_failure(
-            "http://127.0.0.1:9/?a=1&b=2",
-            "http://127.0.0.1:9/?a=1&b=2",
-            false,
-            None,
-            &[],
-            None,
-        );
-        assert_eq!(
-            failure.next_step.command.as_deref(),
-            Some("anc web 'http://127.0.0.1:9/?a=1&b=2' --verbose")
-        );
-        let plain =
-            unreachable_failure("127.0.0.1:9", "http://127.0.0.1:9/", false, None, &[], None);
-        assert_eq!(
-            plain.next_step.command.as_deref(),
-            Some("anc web 127.0.0.1:9 --verbose")
-        );
-    }
-
-    #[test]
-    fn a_rejected_certificate_names_the_sibling_that_answered() {
-        let evidence = "TlsError: certificate rejected (invalid peer certificate: \
-                        certificate not valid for name \"example.com\")";
-        let failure = invalid_certificate_failure(
-            "example.com",
-            "https://example.com/",
-            evidence,
-            &[],
-            Some("www.example.com"),
-        );
-        assert!(
-            failure.message.ends_with("; www.example.com answered"),
-            "{}",
-            failure.message
-        );
-        assert!(
-            format_failure(&failure)
-                .contains("www.example.com, its www. or bare sibling, answered"),
-            "{failure:?}"
-        );
-        let alone =
-            invalid_certificate_failure("example.com", "https://example.com/", evidence, &[], None);
-        assert!(!alone.message.contains("answered"), "{}", alone.message);
-    }
-
-    #[test]
-    fn a_failed_handshake_says_the_server_answered() {
-        let failure = unreachable_failure(
-            "https://127.0.0.1:9/",
-            "https://127.0.0.1:9/",
-            false,
-            None,
-            &[],
-            Some("TlsError: received corrupt message"),
-        );
-        let text = format_failure(&failure);
-        assert!(!text.contains("check that the server is running"), "{text}");
-        assert!(!text.contains("no HTTP response"), "{text}");
-        assert!(text.contains("plain HTTP"), "{text}");
-    }
-
-    #[test]
-    fn an_untrusted_chain_carries_its_evidence_in_the_message() {
-        let evidence = "TlsError: chain rejected by bundled roots and --ca-cert roots \
-                        (invalid peer certificate: BadSignature)";
-        let failure =
-            untrusted_certificate_failure("example.com", "https://example.com/", evidence, &[]);
-        assert!(failure.message.ends_with(evidence), "{}", failure.message);
-        assert!(
-            format_failure(&failure).contains("may be out of date"),
-            "{failure:?}"
-        );
-    }
-
-    #[test]
     fn an_unreachable_target_whose_sibling_answered_points_at_the_sibling() {
-        let failure = unreachable_failure(
-            "example.com",
-            "https://example.com/",
-            false,
-            Some("www.example.com"),
-            &[],
-            None,
-        );
+        let sibling = |argv: &[&str]| {
+            let argv = typed(argv);
+            no_answer_failure(
+                "refused",
+                "the reason",
+                &Invocation {
+                    argv: &argv,
+                    target: "example.com",
+                    web_typed: argv[1] == "web",
+                    quiet_env: false,
+                },
+                "https://example.com/",
+                true,
+                Some("www.example.com"),
+            )
+        };
+        let failure = sibling(&["anc", "web", "example.com", "--output", "json"]);
         let json: serde_json::Value = serde_json::from_str(&crate::json_error::render_error_with(
             failure.kind(),
             failure.slug,
@@ -630,27 +640,43 @@ mod tests {
         );
         assert_eq!(json["next_step"]["action"], "fix-target", "{json}");
         assert_eq!(
-            json["next_step"]["command"], "anc web www.example.com",
+            json["next_step"]["command"], "anc web www.example.com --output json",
             "{json}"
         );
 
         let text = format_failure(&failure);
         assert!(text.contains("www.example.com answered"), "{text}");
-        assert!(text.contains("  next: anc web www.example.com\n"), "{text}");
+        assert!(
+            text.contains("  next: anc web www.example.com --output json\n"),
+            "{text}"
+        );
+
+        let plain = sibling(&["anc", "web", "example.com"]);
+        assert_eq!(command(&plain), "anc web www.example.com");
+        assert!(
+            format_failure(&plain).contains("  next: anc web www.example.com\n"),
+            "{plain:?}"
+        );
 
         // The sibling's command keeps the run's roots, and the message keeps what the
         // target itself did.
-        let failed_handshake = unreachable_failure(
-            "example.com",
+        let argv = typed(&["anc", "web", "example.com", "--ca-cert", "/tmp/ca.pem"]);
+        let failed_handshake = no_answer_failure(
+            "TlsError: received corrupt message",
+            "the reason",
+            &Invocation {
+                argv: &argv,
+                target: "example.com",
+                web_typed: true,
+                quiet_env: false,
+            },
             "https://example.com/",
             false,
             Some("www.example.com"),
-            &[PathBuf::from("/tmp/ca.pem")],
-            Some("TlsError: received corrupt message"),
         );
         assert_eq!(
-            failed_handshake.next_step.command.as_deref(),
-            Some("anc web www.example.com --ca-cert /tmp/ca.pem")
+            command(&failed_handshake),
+            "anc web www.example.com --ca-cert /tmp/ca.pem"
         );
         assert_eq!(
             failed_handshake.message,
@@ -658,32 +684,368 @@ mod tests {
              TlsError: received corrupt message; www.example.com answered"
         );
 
-        let alone = unreachable_failure(
+        // A bare target stays bare, so following the step reads no token.
+        assert_eq!(
+            command(&sibling(&["anc", "example.com"])),
+            "anc www.example.com"
+        );
+        // A bare sibling has to route as typed: `.in` reads as a file extension, so
+        // the step keeps the scheme that made the target route.
+        let argv = typed(&["anc", "https://example.in"]);
+        let scheme = no_answer_failure(
+            "refused",
+            "the reason",
+            &Invocation {
+                argv: &argv,
+                target: "https://example.in",
+                web_typed: false,
+                quiet_env: false,
+            },
+            "https://example.in/",
+            false,
+            Some("www.example.in"),
+        );
+        assert_eq!(command(&scheme), "anc https://www.example.in");
+
+        let alone = ended(
+            "refused",
             "example.com",
             "https://example.com/",
-            false,
-            None,
-            &[],
-            None,
+            &["anc", "web", "example.com"],
+        );
+        assert_eq!(command(&alone), "anc web example.com --verbose");
+        assert!(!format_failure(&alone).contains("answered"));
+    }
+
+    #[test]
+    fn a_retry_command_quotes_a_target_a_shell_would_split() {
+        let target = "http://127.0.0.1:9/?a=1&b=2";
+        let failure = ended("refused", target, target, &["anc", "web", target]);
+        assert_eq!(
+            command(&failure),
+            "anc web 'http://127.0.0.1:9/?a=1&b=2' --verbose"
+        );
+        let plain = ended(
+            "refused",
+            "127.0.0.1:9",
+            "http://127.0.0.1:9/",
+            &["anc", "web", "127.0.0.1:9"],
+        );
+        assert_eq!(command(&plain), "anc web 127.0.0.1:9 --verbose");
+    }
+
+    #[test]
+    fn a_rejected_certificate_names_the_sibling_that_answered() {
+        let evidence = "TlsError: certificate rejected (invalid peer certificate: \
+                        certificate not valid for name \"example.com\")";
+        let argv = typed(&["anc", "web", "example.com", "--ca-cert", "/tmp/ca.pem"]);
+        let rejected = |sibling| {
+            no_answer_failure(
+                evidence,
+                "the reason",
+                &Invocation {
+                    argv: &argv,
+                    target: "example.com",
+                    web_typed: true,
+                    quiet_env: false,
+                },
+                "https://example.com/",
+                false,
+                sibling,
+            )
+        };
+        let failure = rejected(Some("www.example.com"));
+        assert_eq!(failure.slug, "invalid-certificate");
+        assert!(
+            failure.message.ends_with("; www.example.com answered"),
+            "{}",
+            failure.message
+        );
+        assert!(
+            format_failure(&failure)
+                .contains("www.example.com, its www. or bare sibling, answered"),
+            "{failure:?}"
         );
         assert_eq!(
-            alone.next_step.command.as_deref(),
-            Some("anc web example.com --verbose")
+            command(&failure),
+            "anc web example.com --ca-cert /tmp/ca.pem --verbose"
         );
-        assert!(!format_failure(&alone).contains("answered"));
+        let alone = rejected(None);
+        assert!(!alone.message.contains("answered"), "{}", alone.message);
+    }
+
+    #[test]
+    fn a_failed_handshake_says_the_server_answered() {
+        let target = "https://127.0.0.1:9/";
+        let failure = ended(
+            "TlsError: received corrupt message",
+            target,
+            target,
+            &["anc", "web", target],
+        );
+        let text = format_failure(&failure);
+        assert!(!text.contains("check that the server is running"), "{text}");
+        assert!(!text.contains("no HTTP response"), "{text}");
+        assert!(text.contains("plain HTTP"), "{text}");
+    }
+
+    #[test]
+    fn an_untrusted_chain_carries_its_evidence_in_the_message() {
+        let evidence = "TlsError: chain rejected by bundled roots and --ca-cert roots \
+                        (invalid peer certificate: BadSignature)";
+        let failure = ended(
+            evidence,
+            "example.com",
+            "https://example.com/",
+            &["anc", "web", "example.com"],
+        );
+        assert_eq!(failure.slug, "untrusted-certificate");
+        assert!(failure.message.ends_with(evidence), "{}", failure.message);
+        assert!(
+            format_failure(&failure).contains("may be out of date"),
+            "{failure:?}"
+        );
+    }
+
+    #[test]
+    fn no_answer_picks_the_failure_from_the_root_error_and_how_the_target_arrived() {
+        let pick = |root_error: &str, target: &str, normalized: &str, web_typed: bool| {
+            if web_typed {
+                ended(root_error, target, normalized, &["anc", "web", target])
+            } else {
+                ended(root_error, target, normalized, &["anc", target])
+            }
+        };
+        const PATH_READING: &str = "if you meant a local path, missing.dev does not exist";
+
+        let sniffed = pick("refused", "missing.dev", "https://missing.dev/", false);
+        assert_eq!(sniffed.slug, "target-unreachable");
+        assert!(
+            sniffed.message.contains(PATH_READING),
+            "{}",
+            sniffed.message
+        );
+        assert_eq!(command(&sniffed), "anc missing.dev --verbose");
+
+        let named = pick("refused", "missing.dev", "https://missing.dev/", true);
+        assert!(!named.message.contains("local path"), "{}", named.message);
+        assert_eq!(command(&named), "anc web missing.dev --verbose");
+
+        let port = pick(
+            "refused",
+            "localhost:8787",
+            "https://localhost:8787/",
+            false,
+        );
+        assert!(!port.message.contains("local path"), "{}", port.message);
+        assert_eq!(command(&port), "anc localhost:8787 --verbose");
+
+        let scheme = pick(
+            "refused",
+            "https://missing.dev",
+            "https://missing.dev/",
+            false,
+        );
+        assert!(!scheme.message.contains("local path"), "{}", scheme.message);
+
+        let plaintext = pick(NOT_HTTPS, "http://x.dev", "http://x.dev/", true);
+        assert_eq!(plaintext.slug, "insecure-scheme");
+        assert_eq!(command(&plaintext), "anc web https://x.dev/");
+        let bare_plaintext = pick(NOT_HTTPS, "http://x.dev", "http://x.dev/", false);
+        assert_eq!(command(&bare_plaintext), "anc https://x.dev/");
+
+        let redirected = pick(
+            "redirect refused: http://x.dev/: not https",
+            "x.dev",
+            "https://x.dev/",
+            true,
+        );
+        assert_eq!(redirected.slug, "insecure-scheme");
+        assert_eq!(command(&redirected), "anc web --help");
+        assert!(redirected.hints[0].contains("redirects https to http"));
+
+        let rejected = format!("{ROOT_REJECTION_PREFIX} the chain");
+        let untrusted = pick(&rejected, "x.dev", "https://x.dev/", true);
+        assert_eq!(untrusted.slug, "untrusted-certificate");
+        assert_eq!(
+            untrusted.next_step.template.as_deref(),
+            Some("anc web x.dev --ca-cert <FILE>")
+        );
+        assert!(
+            !untrusted.message.contains("local path"),
+            "{}",
+            untrusted.message
+        );
+        let bare_untrusted = pick(&rejected, "x.dev", "https://x.dev/", false);
+        assert!(
+            bare_untrusted
+                .message
+                .contains("if you meant a local path, x.dev does not exist"),
+            "{}",
+            bare_untrusted.message
+        );
+        let bare_redirect = pick(
+            "redirect refused: http://x.dev/: not https",
+            "x.dev",
+            "https://x.dev/",
+            false,
+        );
+        assert!(
+            bare_redirect
+                .message
+                .contains("if you meant a local path, x.dev does not exist"),
+            "{}",
+            bare_redirect.message
+        );
+    }
+
+    #[test]
+    fn a_next_step_keeps_the_flags_it_was_typed_with() {
+        let target = "127.0.0.1:9";
+        let argv = [
+            "anc",
+            "web",
+            target,
+            "--no-external-dns",
+            "--no-follow",
+            "-q",
+            "--output",
+            "json",
+        ];
+        let failure = ended("refused", target, "https://127.0.0.1:9/", &argv);
+        assert_eq!(
+            command(&failure),
+            "anc web 127.0.0.1:9 --no-external-dns --no-follow --output json --verbose"
+        );
+
+        let failure = ended(
+            "refused",
+            target,
+            "https://127.0.0.1:9/",
+            &["anc", "web", target, "-v"],
+        );
+        assert_eq!(command(&failure), "anc web 127.0.0.1:9 -v");
+    }
+
+    #[test]
+    fn a_next_step_runs_as_printed() {
+        let target = "127.0.0.1:9";
+        let normalized = "https://127.0.0.1:9/";
+        let rejected = format!("{ROOT_REJECTION_PREFIX} the chain");
+
+        // A flag after `--` is a positional, and clap refuses a second one.
+        let dashes = ["anc", "web", "--", target];
+        assert_eq!(
+            command(&ended("refused", target, normalized, &dashes)),
+            "anc web --verbose -- 127.0.0.1:9"
+        );
+        assert_eq!(
+            ended(&rejected, target, normalized, &dashes)
+                .next_step
+                .template
+                .as_deref(),
+            Some("anc web --ca-cert <FILE> -- 127.0.0.1:9")
+        );
+
+        // `--token-stdin` on a terminal exits 2, so a printed line leaves it out,
+        // and the message is what says so in JSON mode too.
+        let stdin = ["anc", "web", target, "--token-stdin"];
+        let failure = ended("refused", target, normalized, &stdin);
+        assert_eq!(command(&failure), "anc web 127.0.0.1:9 --verbose");
+        assert!(
+            failure.message.contains("--token-stdin"),
+            "{}",
+            failure.message
+        );
+        assert_eq!(
+            ended(&rejected, target, normalized, &stdin)
+                .next_step
+                .template
+                .as_deref(),
+            Some("anc web 127.0.0.1:9 --ca-cert <FILE>")
+        );
+        let redirect = "redirect refused: http://x/: not https";
+        let help = ended(redirect, target, normalized, &stdin);
+        assert_eq!(command(&help), "anc web --help");
+        assert!(!help.message.contains("--token-stdin"), "{}", help.message);
+        let plain = ended("refused", target, normalized, &["anc", "web", target]);
+        assert!(
+            !plain.message.contains("--token-stdin"),
+            "{}",
+            plain.message
+        );
+
+        // The variable conflicts with `--verbose` whatever its value.
+        let argv = typed(&["anc", "web", target, "-q"]);
+        let failure = no_answer_failure(
+            "refused",
+            "reason",
+            &Invocation {
+                argv: &argv,
+                target,
+                web_typed: true,
+                quiet_env: true,
+            },
+            normalized,
+            true,
+            None,
+        );
+        assert_eq!(command(&failure), "anc web 127.0.0.1:9");
+    }
+
+    #[test]
+    fn a_failure_prints_no_password_from_the_target() {
+        let target = "https://user:secret@127.0.0.1:9/x";
+        let normalized = crate::web_audit::target::normalize_target(target).unwrap();
+        for root_error in ["refused", ROOT_REJECTION_PREFIX, NOT_HTTPS] {
+            let failure = ended(root_error, target, &normalized, &["anc", "web", target]);
+            assert!(!failure.message.contains("secret"), "{}", failure.message);
+            assert!(!failure.value.contains("secret"), "{}", failure.value);
+            let printed = format!("{:?}", failure.next_step);
+            assert!(!printed.contains("secret"), "{printed}");
+            assert!(printed.contains("127.0.0.1:9/x"), "{printed}");
+        }
+
+        let target = "user:secret@staging.internal:8443";
+        let failure = ended(
+            "refused",
+            target,
+            "https://staging.internal:8443/",
+            &["anc", "web", target],
+        );
+        assert_eq!(command(&failure), "anc web staging.internal:8443 --verbose");
+        assert!(!failure.value.contains("secret"), "{}", failure.value);
+
+        let failure = invalid_target_failure("ftp://user:secret@host/", "the reason");
+        assert!(!failure.message.contains("secret"), "{}", failure.message);
+        assert_eq!(failure.value, "ftp://host/");
+    }
+
+    #[test]
+    fn a_failure_cannot_write_an_escape_sequence_to_the_terminal() {
+        let rejected = format!("{ROOT_REJECTION_PREFIX} \u{1b}[31mowned\nnext: forged");
+        let text = format_failure(&ended(
+            &rejected,
+            "x.dev",
+            "https://x.dev/",
+            &["anc", "web", "x.dev"],
+        ));
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+        assert!(
+            text.contains("\u{fffd}[31mowned\u{fffd}next: forged"),
+            "{text:?}"
+        );
     }
 
     #[test]
     fn the_failure_trailer_names_what_its_exit_code_means() {
         let unknown = format_failure(&unknown_check_failure("no-such-check"));
         assert!(unknown.ends_with("\nexit 2: usage error\n"), "{unknown}");
-        let unreachable = format_failure(&unreachable_failure(
+        let unreachable = format_failure(&ended(
+            "refused",
             "127.0.0.1:9",
             "http://127.0.0.1:9/",
-            false,
-            None,
-            &[],
-            None,
+            &["anc", "web", "127.0.0.1:9"],
         ));
         assert!(
             unreachable.ends_with("\nexit 3: could not check\n"),

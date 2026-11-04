@@ -105,8 +105,10 @@ anc's public API is its machine contract:
 - **Exit codes:** the table in [`AGENTS.md`](./AGENTS.md#exit-codes).
 - **Structured output:** the scorecard `--output json` prints, as `schema/scorecard.schema.json` describes it and
   `anc emit schema` prints it; the error envelope `--output json` writes to stderr, with its closed `reason` and
-  `next_step.action` sets ([README § Errors under `--output json`](./README.md#errors-under---output-json)); and the
-  `coverage/matrix.json` that `anc emit coverage-matrix` writes.
+  `next_step.action` sets ([README § Errors under `--output json`](./README.md#errors-under---output-json)); the
+  `warning: <code>: <message>` form and closed code set of a web run's stderr warnings
+  ([README § Auditing a Website](./README.md#auditing-a-website)); and the `coverage/matrix.json` that
+  `anc emit coverage-matrix` writes.
 - **Identifiers:** the requirement IDs (`p{N}-{level}-{key}`) and audit IDs a scorecard carries, and the four
   `--audit-profile` values.
 - **Configuration:** the `.anc.toml` settings [README § Configuration](./README.md#configuration-anctoml) documents.
@@ -599,9 +601,17 @@ cargo update -p webpki-roots && git diff Cargo.lock | rg webpki-roots
 #    vendored input. This prints what a bump would take right now, without opening
 #    anything:
 bash scripts/web-audit-bump.sh --dry-run
+
+# 6. Refresh the top-level domain list bare `anc <name>` routes against. A stale copy
+#    fails safe, because a new domain stays offline and `anc web <name>` reaches it,
+#    but a release is when a user would next see the new one route. Refresh Linguist's
+#    extensions with it: read the diff for a new name that is also a top-level domain,
+#    which stops routing unless `SITES_OUTNUMBER_FILES` lists it.
+bash scripts/sync-tlds.sh && git diff --stat src/web_audit/tlds-alpha-by-domain.txt
+bash scripts/sync-linguist-extensions.sh && git diff src/web_audit/linguist-extensions.txt
 ```
 
-A difference from steps 2 through 4 is content `dev` did not carry; preflight's diff-B lists it for review, and the backport
+A difference from steps 2 through 6 is content `dev` did not carry; preflight's diff-B lists it for review, and the backport
 brings it to `dev` after the release. `scripts/release/preflight.sh mechanics` checks the `Cargo.toml` version against
 `anc --version` and the top section of `CHANGELOG.md`.
 

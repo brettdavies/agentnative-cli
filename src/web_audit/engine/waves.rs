@@ -293,7 +293,7 @@ fn ask_without_token(
     ctx: &HandlerContext,
     input: &RunInput<'_>,
     deadline: Instant,
-    local_target: bool,
+    withhold_dns: bool,
 ) -> (HashMap<String, ProbeOutcome>, bool) {
     let wire = wave1
         .iter()
@@ -308,7 +308,7 @@ fn ask_without_token(
         &input.handlers,
         input.concurrency,
         deadline,
-        local_target,
+        withhold_dns,
     ) {
         incomplete |= probed.incomplete;
         if let Some(outcome) = probed.outcome {
@@ -331,7 +331,7 @@ fn probe_one(
     ctx: &HandlerContext,
     handlers: &HandlerSet,
     deadline: Instant,
-    local_target: bool,
+    withhold_dns: bool,
 ) -> Probed {
     let done = |result: EngineResult, incomplete: bool| Probed {
         check,
@@ -343,7 +343,7 @@ fn probe_one(
     if Instant::now() >= deadline {
         return done(deadline_skip(check), true);
     }
-    if check.handler == HandlerBinding::DnsDoh && local_target && !ctx.external_dns {
+    if check.handler == HandlerBinding::DnsDoh && withhold_dns && !ctx.external_dns {
         return done(
             EngineResult {
                 check,
@@ -396,12 +396,12 @@ fn run_wave(
     handlers: &Arc<HandlerSet>,
     concurrency: usize,
     deadline: Instant,
-    local_target: bool,
+    withhold_dns: bool,
 ) -> Vec<Probed> {
     let job_ctx = ctx.clone();
     let job_handlers = Arc::clone(handlers);
     let returned = run_bounded(checks.clone(), concurrency, deadline, move |check| {
-        probe_one(check, &job_ctx, &job_handlers, deadline, local_target)
+        probe_one(check, &job_ctx, &job_handlers, deadline, withhold_dns)
     });
     checks
         .into_iter()
@@ -442,8 +442,9 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
     let memo = RequestMemo::new();
     let _close_memo = CloseOnDrop(memo.clone());
     input.fetch = input.fetch.with_memo(memo);
-    let target_locality = input.fetch.classify(&requested.host).ok();
-    let local_target = target_locality == Some(Locality::Local);
+    // The class the sibling is held to. The audit's own class is read again once
+    // the root settles, so a lookup that answers late still decides it.
+    let requested_locality = input.fetch.classify(&requested.host).ok();
 
     // The single canonical root fetch every root-HTML check and several
     // antecedents read. It runs before discovery because it doubles as the
@@ -458,7 +459,7 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
         domain: &requested.domain,
         timeout: input.per_check_timeout,
         sibling_wait: DEGRADED_PER_CHECK_TIMEOUT,
-        target_locality,
+        target_locality: requested_locality,
     });
     if let Some(hosts) = &site.site_hosts {
         let origins = hosts.iter().map(|h| format!("https://{h}")).collect();
@@ -490,6 +491,10 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
             .unwrap_or_else(|| requested.host.clone()),
         None => requested.host.clone(),
     };
+    // A class still unknown counts as not public: the DNS gate keeps the target's
+    // name from public resolvers rather than guess.
+    let target_locality = input.fetch.classify(&host).ok();
+    let withhold_dns = target_locality != Some(Locality::Public);
     let root: Option<Arc<ProbeResponse>> = root_resp.status.map(|_| Arc::new(root_resp.clone()));
     let per_check_timeout = if root.is_none() {
         input.per_check_timeout.min(DEGRADED_PER_CHECK_TIMEOUT)
@@ -648,7 +653,7 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
         &input.handlers,
         input.concurrency,
         deadline,
-        local_target,
+        withhold_dns,
     ) {
         incomplete |= probed.incomplete;
         if let Some(outcome) = probed.outcome {
@@ -676,7 +681,7 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
             fetch: ctx1.fetch.without_credential(),
             ..ctx1.clone()
         };
-        let asked = ask_without_token(&wave1, &ctx, &input, deadline, local_target);
+        let asked = ask_without_token(&wave1, &ctx, &input, deadline, withhold_dns);
         incomplete |= asked.1;
         Some(asked.0)
     } else {
@@ -868,7 +873,7 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
         &input.handlers,
         input.concurrency,
         deadline,
-        local_target,
+        withhold_dns,
     ) {
         incomplete |= probed.incomplete;
         if let Some(kind) = probed.unported {
@@ -901,7 +906,12 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
         declared_hosts: declared.trail.iter().map(|e| e.to_item()).collect(),
         declared_hosts_omitted: declared.omitted,
         vantage: WebVantage {
-            network: if local_target { "local" } else { "public" }.to_string(),
+            network: if target_locality == Some(Locality::Local) {
+                "local"
+            } else {
+                "public"
+            }
+            .to_string(),
             credentialed: input.fetch.credentialed(),
         },
     };

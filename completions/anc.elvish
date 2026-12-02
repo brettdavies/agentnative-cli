@@ -135,14 +135,14 @@ set edit:completion:arg-completer[anc] = {|@words|
             cand -h 'Print help (see more with ''--help'')'
             cand --help 'Print help (see more with ''--help'')'
             cand install 'Install the skill bundle into a host''s canonical skills directory'
-            cand update 'Refresh an installed skill bundle to the latest upstream revision'
+            cand update 'Refresh an installed skill bundle to the latest published version'
             cand help 'Print this message or the help of the given subcommand(s)'
         }
         &'anc;skill;install'= {
             cand --output 'Output format for the result envelope'
             cand --color 'Color control for text output. `auto` (default) emits ANSI styling when stdout is a terminal and `NO_COLOR` is unset. `always` forces styling on; `never` strips it. Honors the `NO_COLOR` environment variable in `auto` mode (<https://no-color.org/>)'
             cand --all 'Install into every known host in one invocation'
-            cand --dry-run 'Print the resolved git command without spawning. Captures cleanly via `eval $(anc skill install --dry-run <host>)`'
+            cand --dry-run 'Read the package record and print the install command, writing nothing. Captures cleanly via `eval $(anc skill install --dry-run <host>)`'
             cand -q 'Suppress non-essential output. Default: false (warnings and progress notes are written to stderr). `AGENTNATIVE_QUIET` turns it on for any value but `0`, `false`, `no`, `off`, or empty'
             cand --quiet 'Suppress non-essential output. Default: false (warnings and progress notes are written to stderr). `AGENTNATIVE_QUIET` turns it on for any value but `0`, `false`, `no`, `off`, or empty'
             cand -v 'Escalate diagnostic detail. `-v` is shorthand for `--verbose`. Mutually exclusive with `--quiet`; the last flag on the command line wins when both appear. `AGENTNATIVE_VERBOSE` turns it on for any value but `0`, `false`, `no`, `off`, or empty'
@@ -157,7 +157,7 @@ set edit:completion:arg-completer[anc] = {|@words|
             cand --output 'Output format for the result envelope'
             cand --color 'Color control for text output. `auto` (default) emits ANSI styling when stdout is a terminal and `NO_COLOR` is unset. `always` forces styling on; `never` strips it. Honors the `NO_COLOR` environment variable in `auto` mode (<https://no-color.org/>)'
             cand --all 'Refresh every known host in one invocation'
-            cand --dry-run 'Print the resolved commands without spawning'
+            cand --dry-run 'Read the package record and print the update command, writing nothing'
             cand -q 'Suppress non-essential output. Default: false (warnings and progress notes are written to stderr). `AGENTNATIVE_QUIET` turns it on for any value but `0`, `false`, `no`, `off`, or empty'
             cand --quiet 'Suppress non-essential output. Default: false (warnings and progress notes are written to stderr). `AGENTNATIVE_QUIET` turns it on for any value but `0`, `false`, `no`, `off`, or empty'
             cand -v 'Escalate diagnostic detail. `-v` is shorthand for `--verbose`. Mutually exclusive with `--quiet`; the last flag on the command line wins when both appear. `AGENTNATIVE_VERBOSE` turns it on for any value but `0`, `false`, `no`, `off`, or empty'
@@ -165,12 +165,12 @@ set edit:completion:arg-completer[anc] = {|@words|
             cand --examples 'Print a curated examples block and exit. Pairs with `--output json` (or `--json`) so structured-output consumers can fetch the examples without parsing the full `--help` body'
             cand --json 'Emit JSON output. Short alias for `--output json` on subcommands that support it. Per the agent-native convention (`p2-should-json-aliases`), the short form works alongside the canonical `--output` enum'
             cand --raw 'Strip section headers, evidence lines, summary line, and badge hint — emit only `id<TAB>status` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in `--output json` mode'
-            cand -h 'Print help'
-            cand --help 'Print help'
+            cand -h 'Print help (see more with ''--help'')'
+            cand --help 'Print help (see more with ''--help'')'
         }
         &'anc;skill;help'= {
             cand install 'Install the skill bundle into a host''s canonical skills directory'
-            cand update 'Refresh an installed skill bundle to the latest upstream revision'
+            cand update 'Refresh an installed skill bundle to the latest published version'
             cand help 'Print this message or the help of the given subcommand(s)'
         }
         &'anc;skill;help;install'= {
@@ -200,7 +200,7 @@ set edit:completion:arg-completer[anc] = {|@words|
         }
         &'anc;help;skill'= {
             cand install 'Install the skill bundle into a host''s canonical skills directory'
-            cand update 'Refresh an installed skill bundle to the latest upstream revision'
+            cand update 'Refresh an installed skill bundle to the latest published version'
         }
         &'anc;help;skill;install'= {
         }

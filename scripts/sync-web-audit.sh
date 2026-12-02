@@ -33,13 +33,11 @@
 #   WEB_AUDIT_DEST_ROOT        Repository root to write into or check.
 #                              Default: the repository this script lives in.
 #
-# Every git call runs with the hardening src/skill_install.rs applies to
-# `anc skill install`: user and system git config disabled, credential
-# prompts off, the SSH/proxy/askpass/exec-path overrides, template directory,
-# config from the environment, and work-tree/index/object-store/common-dir
-# paths stripped, and the five `-c` flags below. It also strips GIT_DIR, which
-# `git clone` ignores but this script's `git init`, `git remote add`, and
-# `git fetch` honor. tests/sync_web_audit.rs pins that surface.
+# Every git call runs hardened: user and system git config disabled,
+# credential prompts off, the SSH/proxy/askpass/exec-path overrides, template
+# directory, config from the environment, and git-dir/work-tree/index/
+# object-store/common-dir paths stripped, and the five `-c` flags below.
+# tests/sync_web_audit.rs pins that surface.
 
 set -euo pipefail
 

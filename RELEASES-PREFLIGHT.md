@@ -13,8 +13,8 @@ This checklist covers what CI structurally can't:
 
 - Breaking changes to the scorecard JSON that downstream consumers must adapt to.
 - Real-world behavior against external CLIs (CI only dogfoods `anc` against itself).
-- Distribution paths that only exercise on real artifacts (cross-compile binaries, `git clone` to a real skill-bundle
-  destination, `cargo install` from a clean machine).
+- Distribution paths that only exercise on real artifacts (cross-compile binaries, a skill install from anc.dev into a
+  real destination, `cargo install` from a clean machine).
 - What `agentnative-site` needs to know about a release, and which `agentnative-spec` version the release vendors. The
   site pins `anc` by release and catches up after it, so a release here never waits for the site.
 
@@ -172,8 +172,8 @@ against the previous release before tagging; `scripts/check-surface-bump.sh` hol
   own schedule; the tag does not wait for it.
 - [ ] `agentnative-spec` `VERSION` matches `src/principles/spec/VERSION`. If you bumped one without the other, the
   `spec_version` field in the scorecard lies.
-- [ ] Every host URL in `src/skill_install/skill.json` resolves (the destination repo exists, the branch the install
-  command targets exists).
+- [ ] The record at `https://anc.dev/skill.json` resolves, and the archive URL it names downloads. Every destination in
+  `src/skill_install/skill.json` matches the record's site copy (`scripts/sync-skill-fixture.sh --check`).
 
 ### Real-world smoke (multi-target)
 
@@ -210,9 +210,9 @@ The release builds cross-compiled binaries and the homebrew tap dispatches downs
   `anc audit <some-repo>`. Confirms the archive layout (binary + completions + README + licenses) still works without
   the project's toolchain. Install of the **newly** published artifact happens post-tag in
   [`RELEASES-POSTFLIGHT.md`](./RELEASES-POSTFLIGHT.md).
-- [ ] `anc skill install <host>` for each host slug in `src/skill_install/skill.json`, against a clean per-host
-  destination directory. Confirms the hardened `git clone` reaches the live skill-bundle repo, not just the test
-  fixture.
+- [ ] `anc skill install <host>` for each host slug in `src/skill_install/skill.json`, with `HOME` set to a clean
+  temporary directory. Confirms the install reads the live record at `https://anc.dev/skill.json`, downloads the archive
+  it names, and passes every check, not just the test fixture.
 
 ### Release mechanics sanity
 

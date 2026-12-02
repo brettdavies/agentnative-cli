@@ -51,8 +51,10 @@ Releases up to 0.6.0 carry no attestation; compare those against the release's `
 
 ## Install the skill
 
-`anc` ships a companion skill bundle (`agentnative-skill`) that teaches AI coding agents how to operate the linter and
-where to apply the principles. Install it with one command per host:
+`anc` installs a companion skill package, published at [anc.dev/skill](https://anc.dev/skill), that teaches AI coding
+agents how to operate the linter and where to apply the principles. The install downloads the package, checks its length
+and SHA-256 against the record at `https://anc.dev/skill.json`, and writes it only when every check passes. It needs
+`curl` on `PATH`. Install it with one command per host:
 
 ```bash
 anc skill install claude_code   # ~/.claude/skills/agent-native-cli
@@ -63,11 +65,14 @@ anc skill install kiro          # ~/.kiro/skills/agent-native-cli      (Kiro)
 anc skill install opencode      # ~/.config/opencode/skills/agent-native-cli
 ```
 
-Inspect the resolved command before running it:
+`anc skill update <host>` replaces an install with the current package, so local edits in the install directory are
+lost. `anc skill install --all` and `anc skill update --all` cover every host from one download.
+
+Inspect the command before running it. A dry run reads the record, prints the command, and writes nothing:
 
 ```bash
 anc skill install --dry-run claude_code
-# git clone --depth 1 https://github.com/brettdavies/agentnative-skill.git /home/you/.claude/skills/agent-native-cli
+# anc skill install claude_code
 ```
 
 JSON output (modes `dry-run` and `install`, success and error) shares one envelope shape. Agents parse the same fields
@@ -77,13 +82,13 @@ on every outcome:
 anc skill install --dry-run claude_code --output json
 ```
 
-If the site adds a host before this `anc` release knows about it, fall back to a manual `git clone`:
+If the site adds a host before this `anc` release knows about it, or `curl` is not available, follow the manual
+installation steps on [anc.dev/skill](https://anc.dev/skill), which verify the download before unpacking it.
 
-```bash
-git clone --depth 1 https://github.com/brettdavies/agentnative-skill.git <host-skills-dir>/agent-native-cli
-```
-
-The host map is hardcoded in this binary; new hosts ship via patch release after the site updates `skill.json`.
+The destinations are compiled into this binary; new hosts ship in the `anc` release after the site publishes them. An
+install failure names a `reason` (`curl-not-found`, `record-unreadable`, `record-invalid`, `download-failed`,
+`digest-mismatch`, `package-invalid`, or a destination reason), and `AGENTS.md` § Skill install gives each one's retry
+answer.
 
 ## Quick Start
 

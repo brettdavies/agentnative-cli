@@ -28,6 +28,7 @@ use crate::audits::behavioral::flag_meaning::{self, Meaning};
 use crate::audits::behavioral::subcommand_help::{dash_rule_notes, probe_subcommands};
 use crate::project::Project;
 use crate::runner::HelpOutput;
+use crate::runner::help_probe::is_single_letter;
 use crate::types::{
     AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence, Mitigation, Verdict, Waiver,
 };
@@ -255,9 +256,12 @@ pub(crate) fn audit_force_yes(
                 .then(|| Mitigation::Config(confirmed_by_declaration.join("; "))),
         };
     }
+    // `CONFIRM` judges every single letter in `wanted`, and a declared letter
+    // does not answer to it.
     let declared_names: Vec<Cow<'_, str>> = declared_flags
         .iter()
         .map(|flag| as_flag_name(&flag.value))
+        .filter(|name| !is_single_letter(name))
         .collect();
     let wanted: Vec<&str> = CONFIRM_FLAGS
         .iter()
@@ -604,6 +608,20 @@ mod tests {
                 msg.ends_with(
                     "In `destroy`, `y` in .anc.toml [p5].confirm_flags was not applied: its \
                      help does not describe confirming without a prompt."
+                ),
+                "{msg}"
+            ),
+            other => panic!("expected Fail, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_declared_letter_outside_the_builtins_draws_no_force_or_yes_note() {
+        match confirms("Options:\n  -n    Dry run.\n", "n").status {
+            AuditStatus::Fail(msg) => assert!(
+                msg.ends_with(
+                    "invoked accidentally. In `destroy`, `n` in .anc.toml [p5].confirm_flags was \
+                     not applied: its help does not describe confirming without a prompt."
                 ),
                 "{msg}"
             ),

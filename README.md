@@ -603,7 +603,7 @@ Code Quality
      [![agent-native](https://anc.dev/badge/anc.svg)](https://anc.dev/score/anc)
    Convention: https://anc.dev/badge
 
-exit 1: warnings only (1 warning)
+exit 0: every applicable audit passed
 ```
 
 The badge hint appears in `text` output when a tool scores at or above the 70% eligibility floor. Below the floor, `anc`

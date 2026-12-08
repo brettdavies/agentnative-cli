@@ -8,12 +8,14 @@
 //!    JSON-mode invocation).
 //! 2. **Error envelope**: bad-flag invocation in JSON mode.
 //!
-//! Both probes run only when the top-level `--help` or a top-level
-//! subcommand's declares a JSON mode (`output_flags::json_mode`), and select
-//! it with the flag the help declares. We compare the top-level key sets. The success
-//! envelope is allowed to carry payload-shaped keys (`data`, `results`,
-//! `items`, `count`, `total`) that the error envelope won't have; any other
-//! top-level key present in success but absent in error counts as drift.
+//! Both probes run only when `output_flags::json_mode` finds a JSON mode: the
+//! top-level `--help` or a top-level subcommand's declares one, or a bad flag's
+//! error is a JSON object. They select it with the flag the help declares, and
+//! with none for a CLI whose errors are JSON by default. We compare the
+//! top-level key sets. The success envelope is allowed to carry payload-shaped
+//! keys (`data`, `results`, `items`, `count`, `total`) that the error envelope
+//! won't have; any other top-level key present in success but absent in error
+//! counts as drift.
 //!
 //! Warn (SHOULD) when drift is found; Pass when envelopes share their
 //! non-payload key sets; Skip when either probe didn't yield valid JSON
@@ -25,7 +27,7 @@ use crate::audit::Audit;
 use crate::audits::behavioral::error_probe::{
     NO_JSON_MODE, probe_bad_invocation_json, probe_help_json,
 };
-use crate::audits::behavioral::output_flags;
+use crate::audits::behavioral::output_flags::{self, JsonMode};
 use crate::project::Project;
 use crate::runner::RunResult;
 use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence};
@@ -74,7 +76,7 @@ impl Audit for ConsistentEnvelopeAudit {
                     let runner = project.runner_ref();
                     let success = probe_help_json(runner, &mode);
                     mode.noted(match probe_bad_invocation_json(runner, &mode) {
-                        Ok(error) => audit_envelope(&success, &error, &mode.shown()),
+                        Ok(error) => audit_envelope(&success, &error, &mode),
                         Err(skip) => skip,
                     })
                 }
@@ -95,22 +97,43 @@ impl Audit for ConsistentEnvelopeAudit {
     }
 }
 
-pub(crate) fn audit_envelope(success: &RunResult, error: &RunResult, mode: &str) -> AuditStatus {
+pub(crate) fn audit_envelope(
+    success: &RunResult,
+    error: &RunResult,
+    mode: &JsonMode,
+) -> AuditStatus {
     let success_keys = match top_level_keys(success) {
         Some(keys) => keys,
+        None if mode.is_default() => {
+            return AuditStatus::Skip(
+                "success-mode probe (`--help`) produced no parseable JSON; cannot compare \
+                 envelope shapes. The CLI's errors are JSON by default, with no flag, so no flag \
+                 puts `--help` in a JSON mode."
+                    .into(),
+            );
+        }
         None => {
             return AuditStatus::Skip(format!(
-                "success-mode probe (`--help` under `{mode}`) produced no parseable JSON; cannot \
-                 compare envelope shapes."
+                "success-mode probe (`--help` {}) produced no parseable JSON; cannot compare \
+                 envelope shapes.",
+                mode.under()
             ));
         }
     };
     let error_keys = match top_level_keys(error) {
         Some(keys) => keys,
+        None if mode.is_default() => {
+            return AuditStatus::Skip(
+                "error-mode probe (a bad flag) produced no parseable JSON; the stricter \
+                 `p2-must-json-errors` audit covers this case."
+                    .into(),
+            );
+        }
         None => {
             return AuditStatus::Skip(format!(
-                "error-mode probe (bad flag + `{mode}`) produced no parseable JSON; the stricter \
-                 `p2-must-json-errors` audit covers this case."
+                "error-mode probe (bad flag + `{}`) produced no parseable JSON; the stricter \
+                 `p2-must-json-errors` audit covers this case.",
+                mode.shown()
             ));
         }
     };
@@ -175,7 +198,7 @@ mod tests {
         let success = ok(r#"{"schema_version":"1.0","data":[1,2,3]}"#, "");
         let error = ok("", r#"{"schema_version":"1.0","error":"BadFlag"}"#);
         assert_eq!(
-            audit_envelope(&success, &error, "--output json"),
+            audit_envelope(&success, &error, &JsonMode::output_json()),
             AuditStatus::Pass
         );
     }
@@ -185,7 +208,7 @@ mod tests {
         let success = ok(r#"{"version":"1","data":[],"count":0}"#, "");
         let error = ok("", r#"{"version":"1","error":"X"}"#);
         assert_eq!(
-            audit_envelope(&success, &error, "--output json"),
+            audit_envelope(&success, &error, &JsonMode::output_json()),
             AuditStatus::Pass
         );
     }
@@ -194,7 +217,7 @@ mod tests {
     fn warn_on_drift() {
         let success = ok(r#"{"schema_version":"1","trace_id":"abc","data":[]}"#, "");
         let error = ok("", r#"{"error":"BadFlag"}"#);
-        match audit_envelope(&success, &error, "--output json") {
+        match audit_envelope(&success, &error, &JsonMode::output_json()) {
             AuditStatus::Warn(msg) => {
                 assert!(msg.contains("schema_version"));
                 assert!(msg.contains("trace_id"));
@@ -208,7 +231,7 @@ mod tests {
     fn skip_when_success_not_json() {
         let success = ok("plain text help output", "");
         let error = ok("", r#"{"error":"X"}"#);
-        match audit_envelope(&success, &error, "--output json") {
+        match audit_envelope(&success, &error, &JsonMode::output_json()) {
             AuditStatus::Skip(msg) => assert!(msg.contains("success-mode")),
             other => panic!("expected Skip, got {other:?}"),
         }
@@ -218,7 +241,7 @@ mod tests {
     fn skip_when_error_not_json() {
         let success = ok(r#"{"data":[]}"#, "");
         let error = ok("", "error: bad flag");
-        match audit_envelope(&success, &error, "--output json") {
+        match audit_envelope(&success, &error, &JsonMode::output_json()) {
             AuditStatus::Skip(msg) => assert!(msg.contains("error-mode")),
             other => panic!("expected Skip, got {other:?}"),
         }

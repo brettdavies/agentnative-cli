@@ -1,8 +1,10 @@
 //! The flags that select a tool's output format, read from the option
-//! definitions its help declares. `p2-json-output` and the JSON error
-//! audits share these lookups, so a scorecard answers "does this tool have a
-//! JSON mode" one way.
+//! definitions its help declares, and the JSON mode of a tool that declares
+//! none because its errors are JSON by default. `p2-json-output` and the JSON
+//! error audits share these lookups, so a scorecard answers "does this tool
+//! have a JSON mode" one way.
 
+use crate::audits::behavioral::error_probe::errors_are_json_by_default;
 use crate::audits::behavioral::subcommand_help::{probe_help, should_skip};
 use crate::runner::help_probe::Flag;
 use crate::runner::{BinaryRunner, HelpOutput};
@@ -129,17 +131,40 @@ pub(crate) fn declared(help: &HelpOutput) -> Declared {
     }
 }
 
-/// A JSON mode a tool's help declares, and where a probe selects it.
+/// A JSON mode, and where a probe selects it: a flag a help declares, or the
+/// tool's own default.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct JsonMode {
     /// The subcommand whose help declares the mode, when the top-level help
     /// declares none.
     pub(crate) subcommand: Option<String>,
     /// The arguments that select JSON: `--output json`, or the alias alone.
+    /// Empty for a tool whose errors are JSON with no selector.
     pub(crate) selector: Vec<String>,
 }
 
 impl JsonMode {
+    /// The mode of a tool whose help declares no JSON flag and whose errors
+    /// are JSON anyway: no subcommand and no selector.
+    fn by_default() -> Self {
+        Self {
+            subcommand: None,
+            selector: Vec::new(),
+        }
+    }
+
+    pub(crate) fn is_default(&self) -> bool {
+        self.selector.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn output_json() -> Self {
+        Self {
+            subcommand: None,
+            selector: vec!["--output".into(), "json".into()],
+        }
+    }
+
     /// `args` under this mode, the subcommand first and the selector last:
     /// `list --help --output json`.
     pub(crate) fn args_with<'a>(&'a self, args: &[&'a str]) -> Vec<&'a str> {
@@ -154,6 +179,18 @@ impl JsonMode {
     /// The mode as evidence quotes it: `list --output json`.
     pub(crate) fn shown(&self) -> String {
         self.args_with(&[]).join(" ")
+    }
+
+    /// Where evidence says the mode applies: "under `list --output json`", or
+    /// "by default, with no flag," for a tool whose errors are JSON with none.
+    /// The default's phrase closes with its own comma, so it sits inside a
+    /// sentence: "errors by default, with no flag, are JSON on stdout".
+    pub(crate) fn under(&self) -> String {
+        if self.is_default() {
+            "by default, with no flag,".into()
+        } else {
+            format!("under `{}`", self.shown())
+        }
     }
 
     /// `status`, saying where the mode came from when a subcommand declares
@@ -171,9 +208,17 @@ impl JsonMode {
 }
 
 /// The JSON mode a probe selects: the one the top-level help declares, else
-/// the first top-level subcommand's. Reads each subcommand's help through the
-/// runner cache, so it shares those spawns with `p2-json-output`.
+/// the first top-level subcommand's, else the default of a tool that declares
+/// none and rejects a bad flag with a JSON object. Reads each subcommand's
+/// help through the runner cache, so it shares those spawns with
+/// `p2-json-output`, and the bad flag through the cache the error audits
+/// share.
 pub(crate) fn json_mode(runner: &BinaryRunner, help: &HelpOutput) -> Option<JsonMode> {
+    declared_mode(runner, help)
+        .or_else(|| errors_are_json_by_default(runner).then(JsonMode::by_default))
+}
+
+fn declared_mode(runner: &BinaryRunner, help: &HelpOutput) -> Option<JsonMode> {
     if let Some(selector) = json_selector(help) {
         return Some(JsonMode {
             subcommand: None,
@@ -352,6 +397,28 @@ mod tests {
             accepted_prose(),
             "--output, a --format or --output-format whose definition names json, --json or --jsonl"
         );
+    }
+
+    #[test]
+    fn a_default_mode_selects_nothing_and_is_quoted_without_an_empty_mode() {
+        let by_default = JsonMode::by_default();
+        assert!(by_default.is_default());
+        assert_eq!(by_default.args_with(&["--bad"]), vec!["--bad"]);
+        assert_eq!(by_default.under(), "by default, with no flag,");
+
+        let flagged = JsonMode::output_json();
+        assert!(!flagged.is_default());
+        assert_eq!(
+            flagged.args_with(&["--bad"]),
+            vec!["--bad", "--output", "json"]
+        );
+        assert_eq!(flagged.under(), "under `--output json`");
+
+        let subcommand = JsonMode {
+            subcommand: Some("list".into()),
+            ..JsonMode::output_json()
+        };
+        assert_eq!(subcommand.under(), "under `list --output json`");
     }
 
     /// A help, and the JSON mode a probe of the whole tool selects.

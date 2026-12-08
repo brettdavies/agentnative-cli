@@ -2,13 +2,13 @@
 //!
 //! Error messages must name what failed, why, and what to do next — not just
 //! "request failed" or "invalid arg". Behaviorally we read the bad-flag
-//! probe's error: stderr when it is non-empty, else stdout when stdout is a
-//! JSON error envelope carrying the three roles `p2-must-json-errors` reads
-//! (discriminant, type identifier, message). The error passes when it
-//! contains a hint phrase from a curated list, or when it is such an envelope
-//! with a non-empty remediation field. Clap's default diagnostic shape
-//! (`error: unexpected argument ... For more information, try '--help'`)
-//! satisfies the rubric; bare one-liners do not.
+//! probe's error: stderr when it is non-empty, else stdout when the probe
+//! exited non-zero and stdout is a JSON error envelope carrying the three
+//! roles `p2-must-json-errors` reads (discriminant, type identifier,
+//! message). The error passes when it contains a hint phrase from a curated
+//! list, or when it is such an envelope with a non-empty remediation field.
+//! Clap's default diagnostic shape (`error: unexpected argument ... For more
+//! information, try '--help'`) satisfies the rubric; bare one-liners do not.
 
 use crate::audit::Audit;
 use crate::audits::behavioral::error_probe::probe_bad_invocation;
@@ -112,15 +112,25 @@ pub(crate) fn audit_actionable_errors(result: &RunResult) -> (AuditStatus, Optio
         );
     }
     let stdout = result.stdout.trim();
-    let Some(envelope) = error_envelope(stdout) else {
+    let rejected = result.status == RunStatus::Ok && result.exit_code != Some(0);
+    let envelope = if rejected {
+        error_envelope(stdout)
+    } else {
+        None
+    };
+    let Some(envelope) = envelope else {
+        let why = if rejected {
+            "stdout held no structured error (a JSON object carrying a \
+             discriminant, a type identifier, and a message)"
+        } else {
+            "the probe did not exit non-zero, so stdout was not read as an error"
+        };
         return (
-            AuditStatus::Fail(
-                "stderr was empty on bad invocation, and stdout held no structured \
-                 error (a JSON object carrying a discriminant, a type identifier, \
-                 and a message). Argument parsers must explain why the input was \
-                 rejected — silent failure forces the agent to guess."
-                    .into(),
-            ),
+            AuditStatus::Fail(format!(
+                "stderr was empty on bad invocation, and {why}. Argument \
+                 parsers must explain why the input was rejected — silent \
+                 failure forces the agent to guess."
+            )),
             None,
         );
     };
@@ -286,6 +296,51 @@ mod tests {
             AuditStatus::Fail(msg) => {
                 assert!(msg.contains("stdout held no structured error"), "{msg}")
             }
+            other => panic!("expected Fail, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_object_valued_next_step_is_a_remediation_only_when_it_holds_text() {
+        let envelope = |next_step: &str| {
+            format!(
+                r#"{{"kind":"usage","error":"unknown-flag","message":"unknown flag '--bad'","exit_code":2,"next_step":{next_step}}}"#
+            )
+        };
+        let with_text = envelope(r#"{"action":"show-help","command":"anc --help"}"#);
+        assert_eq!(
+            verdict(&streams(&with_text, "", 2)),
+            (AuditStatus::Pass, None)
+        );
+
+        let blank = envelope(r#"{"action":"","command":" "}"#);
+        match status(&streams(&blank, "", 2)) {
+            AuditStatus::Fail(msg) => assert!(msg.contains("remediation field"), "{msg}"),
+            other => panic!("expected Fail, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn stdout_is_not_an_error_unless_the_probe_exited_non_zero() {
+        let ready =
+            r#"{"status":"ready","name":"mytool","description":"Run mytool help to see commands"}"#;
+        match status(&streams("", ready, 0)) {
+            AuditStatus::Fail(msg) => {
+                assert!(
+                    msg.contains("stderr was empty") && msg.contains("did not exit non-zero"),
+                    "{msg}"
+                );
+            }
+            other => panic!("expected Fail, got {other:?}"),
+        }
+
+        let timed_out = RunResult {
+            exit_code: None,
+            status: RunStatus::Timeout,
+            ..streams("", HONO_ERROR, 1)
+        };
+        match status(&timed_out) {
+            AuditStatus::Fail(msg) => assert!(msg.contains("did not exit non-zero"), "{msg}"),
             other => panic!("expected Fail, got {other:?}"),
         }
     }

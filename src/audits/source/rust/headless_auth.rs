@@ -490,6 +490,8 @@ struct Cli {
 fn sign_in(url: &str) {
     open::that(url);
     Command::new("chrome").arg("--headless").arg("--no-browser").spawn();
+    Command::new("git").arg("remote").arg("headless").spawn();
+    let _ = Arg::new("no-browser").short('n');
     println!("try --device-code");
 }
 struct Cli {

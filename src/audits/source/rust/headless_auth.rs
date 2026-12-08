@@ -92,8 +92,9 @@ const NO_BROWSER_LAUNCH: &str = "No call into a browser-launching crate (open, o
 const MISSING_FLAG: &str = "Code opens a browser and no argument definition names --no-browser, \
                             --device-code, --remote, or --headless. Agents cannot open a browser, \
                             so a browser-based sign-in needs a headless path; a browser opened for \
-                            anything but authentication is outside the requirement. Browser \
-                            launches:";
+                            anything but authentication is outside the requirement. Define a \
+                            --no-browser flag that prints the sign-in URL or starts a \
+                            device-code flow instead of opening the browser. Browser launches:";
 
 /// Audit trait implementation for headless auth detection.
 #[derive(Debug)]

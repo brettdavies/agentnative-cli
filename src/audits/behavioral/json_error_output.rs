@@ -5,16 +5,17 @@
 //! This SHOULD checks the stream and that the output parses as JSON; the field
 //! roles belong to `p2-must-json-errors`.
 //!
-//! Applicability gate: vacuous Skip when neither the top-level `--help` nor a
-//! top-level subcommand's declares a JSON mode (`output_flags::json_mode`). Pass
-//! when stderr parses as JSON under the declared mode; Warn when JSON mode is
-//! opted into but the error comes out on stdout or as plain text.
+//! Applicability gate: vacuous Skip when `output_flags::json_mode` finds no JSON
+//! mode: neither the top-level `--help` nor a top-level subcommand's declares
+//! one, and a bad flag's error is not a JSON object. Pass when stderr parses as
+//! JSON under the mode, declared or default; Warn when JSON mode is opted into
+//! but the error comes out on stdout or as plain text.
 
 use crate::audit::Audit;
 use crate::audits::behavioral::error_probe::{
     ErrorStream, NO_JSON_MODE, error_stream, on_stdout_evidence, probe_bad_invocation_json,
 };
-use crate::audits::behavioral::output_flags;
+use crate::audits::behavioral::output_flags::{self, JsonMode};
 use crate::project::Project;
 use crate::runner::RunResult;
 use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence};
@@ -55,7 +56,7 @@ impl Audit for JsonErrorOutputAudit {
                 )),
                 Some(mode) => mode.noted(
                     match probe_bad_invocation_json(project.runner_ref(), &mode) {
-                        Ok(result) => classify_json_error_output(&result, &mode.shown()),
+                        Ok(result) => classify_json_error_output(&result, &mode),
                         Err(skip) => skip,
                     },
                 ),
@@ -76,7 +77,7 @@ impl Audit for JsonErrorOutputAudit {
     }
 }
 
-pub(crate) fn classify_json_error_output(result: &RunResult, mode: &str) -> AuditStatus {
+pub(crate) fn classify_json_error_output(result: &RunResult, mode: &JsonMode) -> AuditStatus {
     match error_stream(result) {
         ErrorStream::Stderr(_) => AuditStatus::Pass,
         ErrorStream::Stdout => AuditStatus::Warn(on_stdout_evidence(
@@ -85,9 +86,10 @@ pub(crate) fn classify_json_error_output(result: &RunResult, mode: &str) -> Audi
             "p4-should-json-error-output",
         )),
         ErrorStream::Neither => AuditStatus::Warn(format!(
-            "errors under `{mode}` are not JSON-formatted. Consumers parsing stdout-as-JSON \
-             cannot recover the failure without a separate text-parsing path; switch the error \
-             writer to honor the active output mode."
+            "errors {} are not JSON-formatted. Consumers parsing stdout-as-JSON cannot recover \
+             the failure without a separate text-parsing path; switch the error writer to honor \
+             the active output mode.",
+            mode.under()
         )),
     }
 }
@@ -112,7 +114,7 @@ mod tests {
     fn pass_on_json_stderr() {
         let stderr = r#"{"error":"BadFlag"}"#;
         assert_eq!(
-            classify_json_error_output(&fake_result(stderr, ""), "--output json"),
+            classify_json_error_output(&fake_result(stderr, ""), &JsonMode::output_json()),
             AuditStatus::Pass
         );
     }
@@ -120,7 +122,10 @@ mod tests {
     #[test]
     fn warn_on_json_stdout_with_plain_text_on_stderr() {
         let stdout = r#"{"error":"BadFlag"}"#;
-        match classify_json_error_output(&fake_result("error: bad flag", stdout), "--output json") {
+        match classify_json_error_output(
+            &fake_result("error: bad flag", stdout),
+            &JsonMode::output_json(),
+        ) {
             AuditStatus::Warn(msg) => assert_eq!(
                 msg,
                 "errors under `--output json` are JSON on stdout, not stderr. P4 sends JSON errors \
@@ -135,7 +140,7 @@ mod tests {
     fn warn_on_json_stdout_with_nothing_on_stderr() {
         let stdout = r#"{"error":"BadFlag"}"#;
         assert!(matches!(
-            classify_json_error_output(&fake_result("", stdout), "--output json"),
+            classify_json_error_output(&fake_result("", stdout), &JsonMode::output_json()),
             AuditStatus::Warn(_)
         ));
     }
@@ -144,7 +149,7 @@ mod tests {
     fn json_on_both_streams_passes_on_stderr() {
         let json = r#"{"error":"BadFlag"}"#;
         assert_eq!(
-            classify_json_error_output(&fake_result(json, json), "--output json"),
+            classify_json_error_output(&fake_result(json, json), &JsonMode::output_json()),
             AuditStatus::Pass
         );
     }
@@ -154,7 +159,7 @@ mod tests {
         // SHOULD is weaker than the MUST — any parseable JSON passes here.
         let stderr = r#"{"reason":"x"}"#;
         assert_eq!(
-            classify_json_error_output(&fake_result(stderr, ""), "--output json"),
+            classify_json_error_output(&fake_result(stderr, ""), &JsonMode::output_json()),
             AuditStatus::Pass
         );
     }
@@ -162,7 +167,7 @@ mod tests {
     #[test]
     fn warn_on_plain_text() {
         let stderr = "error: bad flag\nFor more info, try --help.";
-        match classify_json_error_output(&fake_result(stderr, ""), "--output json") {
+        match classify_json_error_output(&fake_result(stderr, ""), &JsonMode::output_json()) {
             AuditStatus::Warn(msg) => assert!(msg.contains("not JSON-formatted")),
             other => panic!("expected Warn, got {other:?}"),
         }

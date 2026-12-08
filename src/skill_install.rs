@@ -72,9 +72,10 @@ use record::Record;
 include!(concat!(env!("OUT_DIR"), "/generated_hosts.rs"));
 
 /// Snapshot of what `check_destination` found at the resolved path. Drives
-/// the JSON envelope's `destination_status` field. The success path returns
-/// only `Absent`/`EmptyDir`; conflict cases (`NonEmptyDir`, `File`) are
-/// inferred from the corresponding `AppError` variant in the caller.
+/// the JSON envelope's `destination_status` field. `check_destination`
+/// returns only `Absent`/`EmptyDir`; conflict cases (`NonEmptyDir`, `File`)
+/// are inferred from the corresponding `AppError` variant in the caller, and
+/// an update over an installed bundle reports `NonEmptyDir` on success.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DestinationStatus {
     Absent,
@@ -771,9 +772,10 @@ fn emit_envelope(envelope: &InstallEnvelope, output: OutputFormat) {
 /// holds the bundle's `SKILL.md` is replaced. Symlinks, regular files, other
 /// directories, and missing paths fall through to the install envelope where
 /// the typed reasons (`destination-not-empty` / `destination-is-file` /
-/// `home-not-set`) surface. A dry run reads an installed bundle as the
-/// install finds the destination once the update has moved it aside, so its
-/// verdict is the update's.
+/// `home-not-set`) surface. The envelope's `destination_status` is what the
+/// destination holds when the command runs, so an update that replaces an
+/// install reads `non-empty-dir` and one that creates it reads `absent`; a
+/// dry run over an installed bundle reports that status and would succeed.
 pub fn compute_update_envelope(
     host: SkillHost,
     dry_run: bool,
@@ -791,7 +793,7 @@ fn update_one(
         .filter(|dest| holds_bundle(dest));
     let replace = installed.is_some();
     let check: DestCheck = if replace {
-        |_| Ok(DestinationStatus::Absent)
+        |_| Ok(DestinationStatus::NonEmptyDir)
     } else {
         check_destination
     };

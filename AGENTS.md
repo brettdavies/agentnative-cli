@@ -78,8 +78,9 @@ Output envelope (`--output json`) is uniform across success and error and across
 Field-presence rules: `would_succeed` only on `mode: "dry-run"`; `url`, `digest`, and `version` once the record was read
 and accepted; `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`, `0` on a live success,
 and absent on every other reason; `reason` only when `status: "error"`, with one of the typed values below.
-`destination_status` is one of `absent` / `empty-dir` / `non-empty-dir` / `file`. For `update` it is the status the
-install finds once the old install has moved aside, so an update over an installed package reads `absent`.
+`destination_status` is one of `absent` / `empty-dir` / `non-empty-dir` / `file`, and is what the destination holds
+when the command runs. An `update` over an installed package reads `non-empty-dir`, and one that creates the install
+reads `absent`, so an agent tells a replacement from a fresh install.
 
 | `reason`                                       | Retry?                                                  | Next command                                                                                                                                                                                                                                                                                      |
 | ---------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

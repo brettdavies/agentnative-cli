@@ -888,6 +888,37 @@ mod hosted {
         assert_eq!(skills_dir_entries(home.path()), ["agent-native-cli"]);
     }
 
+    /// An update reports the destination as it was found on disk, so a caller
+    /// tells an update that replaces an install from one that creates it.
+    #[test]
+    fn update_reports_the_destination_as_found() {
+        let server = serve(archive(&package()));
+
+        let over_install = tempfile::tempdir().expect("tempdir");
+        installed_bundle(over_install.path());
+        let (code, live) = install_json(over_install.path(), &server, "update", "claude_code");
+        assert_eq!(code, Some(0), "{live}");
+        assert_eq!(live["destination_status"], "non-empty-dir", "live");
+
+        let dry_over_install = tempfile::tempdir().expect("tempdir");
+        installed_bundle(dry_over_install.path());
+        let (code, dry) = run_json(anc(dry_over_install.path(), &server).args([
+            "skill",
+            "update",
+            "claude_code",
+            "--dry-run",
+            "--output",
+            "json",
+        ]));
+        assert_eq!(code, Some(0), "{dry}");
+        assert_eq!(dry["destination_status"], "non-empty-dir", "dry run");
+
+        let over_nothing = tempfile::tempdir().expect("tempdir");
+        let (code, fresh) = install_json(over_nothing.path(), &server, "update", "claude_code");
+        assert_eq!(code, Some(0), "{fresh}");
+        assert_eq!(fresh["destination_status"], "absent", "missing destination");
+    }
+
     /// `--all` reads the record once and downloads the archive once, and
     /// installs for every host.
     #[test]

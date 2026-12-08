@@ -246,19 +246,59 @@ fn is_attribute_or_comment(node: &Node<'_, StrDoc<Rust>>) -> bool {
     )
 }
 
-/// The doc comments and `help` attributes on a field, when it has any.
+/// The doc comments on a field and the `help` and `long_help` values of its
+/// attributes, when it has any.
 fn derive_description(field: &Node<'_, StrDoc<Rust>>) -> Option<String> {
-    let described: Vec<String> = field
-        .prev_all()
-        .take_while(is_attribute_or_comment)
-        .map(|sibling| sibling.text().to_string())
-        .filter(|text| text.starts_with("///") || text.contains("help"))
-        .collect();
-    (!described.is_empty()).then(|| described.join(" "))
+    description(
+        field
+            .prev_all()
+            .take_while(is_attribute_or_comment)
+            .flat_map(|sibling| match sibling.kind().as_ref() {
+                "attribute_item" => help_values(&sibling),
+                _ if sibling.text().starts_with("///") => vec![sibling.text().to_string()],
+                _ => Vec::new(),
+            }),
+    )
 }
 
-/// A builder's `Arg::new("x").long("no-browser")`, described by the rest of its
-/// method chain.
+/// The strings `node` gives `help` and `long_help`, as `help = "..."` in an
+/// attribute or `help("...")` in an attribute or a builder chain.
+fn help_values(node: &Node<'_, StrDoc<Rust>>) -> Vec<String> {
+    node.dfs()
+        .filter(|key| matches!(key.text().as_ref(), "help" | "long_help"))
+        .filter(|key| matches!(key.kind().as_ref(), "identifier" | "field_identifier"))
+        .filter_map(|key| {
+            let value = key.next().or_else(|| key.parent()?.next())?;
+            let value = if value.kind() == "=" {
+                value.next()?
+            } else {
+                value
+            };
+            let literals: Vec<String> = value
+                .dfs()
+                .filter(is_string_literal)
+                .map(|literal| literal.text().to_string())
+                .collect();
+            (!literals.is_empty()).then(|| literals.join(" "))
+        })
+        .collect()
+}
+
+fn is_string_literal(node: &Node<'_, StrDoc<Rust>>) -> bool {
+    matches!(
+        node.kind().as_ref(),
+        "string_literal" | "raw_string_literal"
+    )
+}
+
+/// What a definition says about itself, or `None` when it says nothing.
+fn description(parts: impl IntoIterator<Item = String>) -> Option<String> {
+    let parts: Vec<String> = parts.into_iter().collect();
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+/// A builder's `Arg::new("x").long("no-browser")`, described by the `help` and
+/// `long_help` calls in its method chain.
 fn builder_long_credits(call: &Node<'_, StrDoc<Rust>>) -> bool {
     let Some(function) = call.field("function") else {
         return false;
@@ -283,14 +323,13 @@ fn builder_long_credits(call: &Node<'_, StrDoc<Rust>>) -> bool {
                     )
                 })
                 .last()
-                .map_or_else(|| call.text().to_string(), |top| top.text().to_string());
-            let description = chain.contains(".help(").then_some(chain.as_str());
-            credits(flag, description)
+                .unwrap_or_else(|| call.clone());
+            credits(flag, description(help_values(&chain)).as_deref())
         })
 }
 
 /// `arg!(--headless "Render without a window")`, or `--"no-browser"` for a name
-/// a bare token cannot spell.
+/// a bare token cannot spell. The string after the name is its description.
 fn arg_macro_credits(invocation: &Node<'_, StrDoc<Rust>>) -> bool {
     let Some(name) = invocation.field("macro") else {
         return false;
@@ -303,7 +342,14 @@ fn arg_macro_credits(invocation: &Node<'_, StrDoc<Rust>>) -> bool {
     HEADLESS_FLAGS
         .iter()
         .find(|flag| text.contains(&format!("--{flag}")) || text.contains(&format!("--\"{flag}\"")))
-        .is_some_and(|flag| credits(flag, text.contains(" \"").then_some(text.as_ref())))
+        .is_some_and(|flag| {
+            let help = invocation
+                .dfs()
+                .filter(is_string_literal)
+                .filter(|literal| literal.prev().is_none_or(|before| before.text() != "-"))
+                .map(|literal| literal.text().to_string());
+            credits(flag, description(help).as_deref())
+        })
 }
 
 /// Whether a definition of `flag` counts, given what it says about itself. A
@@ -409,6 +455,32 @@ struct Cli {
             );
             assert_eq!(status(&source), AuditStatus::Pass, "{description}");
         }
+    }
+
+    #[test]
+    fn a_derive_flag_is_read_by_its_doc_comments_and_help_values() {
+        let undescribed = r#"
+fn sign_in(url: &str) {
+    open::that(url);
+}
+struct Cli {
+    // see help below
+    #[arg(long, hide_short_help = true)]
+    remote: bool,
+}
+"#;
+        assert_eq!(status(undescribed), AuditStatus::Pass);
+
+        let rendering = r#"
+fn sign_in(url: &str) {
+    open::that(url);
+}
+struct Cli {
+    #[arg(long, long_help = "Render without a window")]
+    headless: bool,
+}
+"#;
+        assert_warns_naming_the_launch(status(rendering));
     }
 
     #[test]
@@ -530,6 +602,15 @@ fn command() -> Command {
 
         let signing_in = rendering.replace("Render without a window", "Sign in on another device");
         assert_eq!(status(&signing_in), AuditStatus::Pass);
+
+        let long_help_only = rendering.replace(".help(", ".long_help(");
+        assert_warns_naming_the_launch(status(&long_help_only));
+
+        let token_outside_help = rendering.replace(
+            ".long(\"headless\")",
+            ".long(\"headless\").value_name(\"TOKEN\")",
+        );
+        assert_warns_naming_the_launch(status(&token_outside_help));
     }
 
     #[test]
@@ -557,6 +638,13 @@ fn command() -> Command {
 }
 "#;
         assert_warns_naming_the_launch(status(source));
+
+        let token_outside_help = source.replace("--headless", "--headless <TOKEN>");
+        assert_warns_naming_the_launch(status(&token_outside_help));
+
+        let quoted_name_only =
+            source.replace(r#"--headless "Render without a window""#, r#"--"headless""#);
+        assert_eq!(status(&quoted_name_only), AuditStatus::Pass);
     }
 
     #[test]

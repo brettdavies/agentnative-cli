@@ -75,14 +75,14 @@ const SUCCESS_VALUE_STRINGS: &[&str] = &[
 const MAX_TYPE_ID_LEN: usize = 64;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct RoleSet {
+pub(crate) struct RoleSet {
     discriminant: bool,
     type_id: bool,
     message: bool,
 }
 
 impl RoleSet {
-    fn complete(self) -> bool {
+    pub(crate) fn complete(self) -> bool {
         self.discriminant && self.type_id && self.message
     }
 
@@ -101,14 +101,9 @@ impl RoleSet {
     }
 }
 
-fn classify_envelope(obj: &serde_json::Map<String, Value>) -> RoleSet {
+pub(crate) fn classify_envelope(obj: &serde_json::Map<String, Value>) -> RoleSet {
     let mut roles = RoleSet::default();
-    classify_object(obj, 0, &mut roles);
-    roles
-}
-
-fn classify_object(obj: &serde_json::Map<String, Value>, depth: u32, roles: &mut RoleSet) {
-    for (name, value) in obj {
+    for (name, value) in envelope_fields(obj) {
         if !roles.discriminant && is_discriminant(name, value) {
             roles.discriminant = true;
         }
@@ -119,17 +114,20 @@ fn classify_object(obj: &serde_json::Map<String, Value>, depth: u32, roles: &mut
             roles.message = true;
         }
         if roles.complete() {
-            return;
-        }
-        if depth < 1
-            && let Some(nested) = value.as_object()
-        {
-            classify_object(nested, depth + 1, roles);
-            if roles.complete() {
-                return;
-            }
+            break;
         }
     }
+    roles
+}
+
+/// The fields the role classifier reads: the envelope's own, each followed
+/// by the fields of its value when that value is an object.
+pub(crate) fn envelope_fields(
+    obj: &serde_json::Map<String, Value>,
+) -> impl Iterator<Item = (&String, &Value)> {
+    obj.iter().flat_map(|(name, value)| {
+        std::iter::once((name, value)).chain(value.as_object().into_iter().flatten())
+    })
 }
 
 fn is_discriminant(field_name: &str, value: &Value) -> bool {

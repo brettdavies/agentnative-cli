@@ -119,4 +119,4 @@ The full visitor-facing menu lives at [`anc.dev/contribute`](https://anc.dev/con
 - [Spec](https://github.com/brettdavies/agentnative): principle text, pressure-tests, versioning policy
 - This repo: the linter, the scoring engine, the registry
 - [Site](https://github.com/brettdavies/agentnative-site): anc.dev source, leaderboard renderer, live-scoring
-- [Skill bundle](https://github.com/brettdavies/agentnative-skill): agent-facing bundle, install paths
+- [Skill package](https://anc.dev/skill): agent-facing package, install paths; its source lives in the site repo

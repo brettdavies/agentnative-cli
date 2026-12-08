@@ -543,7 +543,7 @@ cargo update -p agentnative
 #    during dev.
 ./scripts/generate-completions.sh
 
-# 3. Refresh the skill.json fixture from upstream and review the diff.
+# 3. Refresh the skill.json fixture (the host destinations) from upstream and review the diff.
 bash scripts/sync-skill-fixture.sh && git diff src/skill_install/skill.json
 
 # 4. Bump the bundled CA set. `anc web` verifies TLS against webpki-roots rather than

@@ -1,0 +1,316 @@
+//! Writes a verified package beside its destination and swaps it in with a
+//! rename, so the destination holds either what it held or the whole new
+//! package, never a part of one.
+//!
+//! The package is written to a hidden sibling of the destination, so the
+//! swap is a rename within one directory.
+
+use std::fs;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+
+use super::archive::PackageFile;
+
+/// A hidden sibling of `dest` for one step of an install, named for this
+/// process so two runs side by side do not share it.
+pub fn sibling(dest: &Path, step: &str) -> PathBuf {
+    let name = dest.file_name().unwrap_or_default().to_string_lossy();
+    dest.with_file_name(format!(".{name}.anc-{step}-{}", std::process::id()))
+}
+
+/// Removes the path it holds when dropped, whatever it is, so a step that
+/// fails or returns early leaves nothing beside the destination. A path that
+/// was renamed away or never created is not an error.
+pub struct Cleanup(pub PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = match fs::symlink_metadata(&self.0) {
+            Ok(meta) if meta.is_dir() => fs::remove_dir_all(&self.0),
+            Ok(_) => fs::remove_file(&self.0),
+            Err(_) => Ok(()),
+        };
+    }
+}
+
+/// Creates an empty file at `path` for a download to write, failing when
+/// anything is already there.
+pub fn create_exclusive(path: &Path) -> io::Result<()> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map(drop)
+}
+
+/// Writes `files` into a new directory at `staging`. Every path was checked
+/// by the archive reader, so each stays inside `staging`. A file that exists
+/// already is an error.
+pub fn write_package(files: &[PackageFile], staging: &Path) -> io::Result<()> {
+    clear(staging)?;
+    fs::create_dir(staging)?;
+    for file in files {
+        let target = staging.join(&file.path);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)?;
+        out.write_all(&file.data)?;
+        set_mode(&out, file.executable)?;
+    }
+    Ok(())
+}
+
+fn clear(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(unix)]
+fn set_mode(file: &fs::File, executable: bool) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = if executable { 0o755 } else { 0o644 };
+    file.set_permissions(fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn set_mode(_file: &fs::File, _executable: bool) -> io::Result<()> {
+    Ok(())
+}
+
+fn context(kind: io::ErrorKind, message: String) -> io::Error {
+    io::Error::new(kind, message)
+}
+
+/// Puts `staging` in place of the install at `dest`. The install moves to
+/// `aside` first, and is deleted only once `staging` is in place. When the
+/// swap fails the install is moved back, and the error says where it is if
+/// even that fails. `rename` is a parameter so a test can fail one of the moves.
+pub fn swap_in(
+    staging: &Path,
+    dest: &Path,
+    aside: &Path,
+    rename: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    rename(dest, aside).map_err(|e| {
+        context(
+            e.kind(),
+            format!(
+                "could not move the install at {} aside to {}, so it was left unchanged: {e}",
+                dest.display(),
+                aside.display()
+            ),
+        )
+    })?;
+    if let Err(e) = rename(staging, dest) {
+        return match rename(aside, dest) {
+            Ok(()) => Err(context(
+                e.kind(),
+                format!(
+                    "could not move the new install into {}, so the install was restored: {e}",
+                    dest.display()
+                ),
+            )),
+            Err(restore) => Err(context(
+                restore.kind(),
+                format!(
+                    "the update failed ({e}) and could not move the install back to {}. The install is at {}; move it back to {} once nothing is there.",
+                    dest.display(),
+                    aside.display(),
+                    dest.display()
+                ),
+            )),
+        };
+    }
+    if let Err(e) = fs::remove_dir_all(aside) {
+        eprintln!(
+            "warning: the update succeeded, but the replaced install at {} could not be removed: {e}",
+            aside.display()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pkg(path: &str, data: &[u8], executable: bool) -> PackageFile {
+        PackageFile {
+            path: path.into(),
+            executable,
+            data: data.to_vec(),
+        }
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir)
+            .expect("read_dir")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_package_is_written_with_nested_directories_and_modes() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let staging = tmp.path().join("stage");
+        let files = [
+            pkg("SKILL.md", b"skill", false),
+            pkg("bin/check-update", b"#!/bin/sh\n", true),
+            pkg("a/b/c.md", b"c", false),
+        ];
+
+        write_package(&files, &staging).expect("write");
+
+        assert_eq!(fs::read(staging.join("a/b/c.md")).expect("read"), b"c");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode =
+                |p: &str| fs::metadata(staging.join(p)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode("bin/check-update"), 0o755);
+            assert_eq!(mode("SKILL.md"), 0o644);
+        }
+    }
+
+    #[test]
+    fn a_stale_staging_directory_is_replaced_not_merged() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let staging = tmp.path().join("stage");
+        fs::create_dir(&staging).expect("mkdir");
+        fs::write(staging.join("stale"), "x").expect("write");
+
+        write_package(&[pkg("SKILL.md", b"s", false)], &staging).expect("write");
+
+        assert_eq!(names(&staging), ["SKILL.md"]);
+    }
+
+    #[test]
+    fn a_download_file_is_created_only_where_nothing_exists() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("download");
+
+        create_exclusive(&path).expect("first create");
+
+        assert!(create_exclusive(&path).is_err());
+    }
+
+    #[test]
+    fn cleanup_removes_a_file_a_directory_and_a_missing_path() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let file = tmp.path().join("f");
+        let dir = tmp.path().join("d");
+        fs::write(&file, "x").expect("write");
+        fs::create_dir_all(dir.join("n")).expect("mkdir");
+
+        drop(Cleanup(file));
+        drop(Cleanup(dir));
+        drop(Cleanup(tmp.path().join("missing")));
+
+        assert_eq!(names(tmp.path()), Vec::<String>::new());
+    }
+
+    fn install_and_staging(tmp: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        let dest = tmp.join("install");
+        let staging = tmp.join("staging");
+        fs::create_dir(&dest).expect("mkdir");
+        fs::write(dest.join("old"), "old").expect("write");
+        fs::create_dir(&staging).expect("mkdir");
+        fs::write(staging.join("new"), "new").expect("write");
+        (dest, staging, tmp.join("aside"))
+    }
+
+    #[test]
+    fn a_swap_puts_the_staging_directory_in_place_and_drops_the_old_install() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (dest, staging, aside) = install_and_staging(tmp.path());
+
+        swap_in(&staging, &dest, &aside, |a, b| fs::rename(a, b)).expect("swap");
+
+        assert_eq!(names(&dest), ["new"]);
+        assert_eq!(names(tmp.path()), ["install"]);
+    }
+
+    #[test]
+    fn a_swap_that_cannot_place_the_staging_directory_restores_the_install() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (dest, staging, aside) = install_and_staging(tmp.path());
+        let missing = staging.clone();
+        let rename = move |from: &Path, to: &Path| {
+            if from == missing {
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            } else {
+                fs::rename(from, to)
+            }
+        };
+
+        let err = swap_in(&staging, &dest, &aside, rename).expect_err("swap fails");
+
+        assert!(
+            err.to_string().contains("the install was restored"),
+            "{err}"
+        );
+        assert_eq!(names(&dest), ["old"]);
+        assert_eq!(names(tmp.path()), ["install", "staging"]);
+    }
+
+    #[test]
+    fn a_swap_that_cannot_restore_says_where_the_install_is() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (dest, staging, aside) = install_and_staging(tmp.path());
+        let (stage_from, aside_from) = (staging.clone(), aside.clone());
+        let rename = move |from: &Path, to: &Path| {
+            if from == stage_from || from == aside_from {
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            } else {
+                fs::rename(from, to)
+            }
+        };
+
+        let err = swap_in(&staging, &dest, &aside, rename).expect_err("swap fails");
+
+        let message = err.to_string();
+        assert!(
+            message.contains(&format!(
+                "The install is at {}; move it back to {} once nothing is there.",
+                aside.display(),
+                dest.display()
+            )),
+            "{message}"
+        );
+        assert_eq!(names(&aside), ["old"]);
+    }
+
+    #[test]
+    fn a_swap_that_cannot_move_the_install_aside_leaves_it_alone() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (dest, staging, aside) = install_and_staging(tmp.path());
+        let rename = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::PermissionDenied));
+
+        let err = swap_in(&staging, &dest, &aside, rename).expect_err("swap fails");
+
+        assert!(
+            err.to_string().contains("so it was left unchanged"),
+            "{err}"
+        );
+        assert_eq!(names(&dest), ["old"]);
+    }
+
+    #[test]
+    fn a_sibling_is_hidden_and_beside_the_destination() {
+        let dest = Path::new("/h/.claude/skills/agent-native-cli");
+        let staged = sibling(dest, "install");
+        assert_eq!(staged.parent(), dest.parent());
+        let name = staged.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with(".agent-native-cli.anc-install-"), "{name}");
+    }
+}

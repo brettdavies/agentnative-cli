@@ -319,13 +319,22 @@ drop its parallel `version` / `scored_at` fields once consumers read those facts
 
 ## Skill Install Verb
 
-`anc skill install <host>` ships the `agentnative-skill` bundle into a host's canonical skills directory. The host map
-is **build-time-generated** from `src/skill_install/skill.json` (a verbatim copy of
-`agentnative-site/src/data/skill.json`) into `$OUT_DIR/generated_hosts.rs` by `build.rs::emit_skill_hosts`.
-`src/skill_install.rs` `include!`s the generated file; there is no hand-maintained host enum or destination table. To
-add or change a host, edit `skill.json` (or run `bash scripts/sync-skill-fixture.sh` to pull the upstream site contract)
-and `cargo build` regenerates the Rust map. There is no `skill.json` parsing in production, no HTTPS fetch at runtime,
-and no allowlist validator; the host map is compile-time data.
+`anc skill install <host>` and `anc skill update <host>` put the hosted skill package into a host's canonical skills
+directory. The package is the gzip-compressed ustar archive that the record at `https://anc.dev/skill.json` names.
+
+Two sources feed the verb, and neither can stand in for the other:
+
+- **Destinations are compile-time data.** The host map is **build-time-generated** from `src/skill_install/skill.json`
+  (a copy of the `destinations` and descriptive keys of `agentnative-site/src/data/skill/skill.json`) into
+  `$OUT_DIR/generated_hosts.rs` by `build.rs::emit_skill_hosts`, which delegates to `build_support/skill_hosts.rs`.
+  `src/skill_install.rs` `include!`s the generated file; there is no hand-maintained host enum or destination table. To
+  add or change a host, edit `skill.json` (or run `bash scripts/sync-skill-fixture.sh` to pull the upstream site
+  contract) and `cargo build` regenerates the Rust map. The checks mirror the site's `loadSkillData`: the required keys
+  are present, `version`, `source`, `install`, `update`, and `anc_min_version` are absent, and every destination starts
+  with `~/`, holds no empty, `.`, or `..` segment, and ends with `/agent-native-cli`. A failure names the key.
+- **The package is read at run time.** `src/skill_install/record.rs` reads `name`, `version`, and
+  `source.{type,url,digest,size}` from the live record, and nothing else. The record cannot name a destination, so a
+  record that changes cannot move where files land.
 
 CI catches drift between the committed fixture and the upstream site contract:
 
@@ -334,39 +343,64 @@ CI catches drift between the committed fixture and the upstream site contract:
   `src/skill_install/skill.json`. Runs on every PR and on push to main/dev.
 
 Drift between the fixture and the generated Rust map cannot occur within a single build: `cargo:rerun-if-changed` on the
-JSON file forces regeneration whenever the fixture moves. The earlier `host_map_matches_site_skill_json` test (test 12)
-was deleted as provably redundant after this refactor.
+JSON file and on `build_support/skill_hosts.rs` forces regeneration whenever either moves.
 
-The `git clone` invocation runs with named-const hardening that defeats ambient git-config and env subversion. The full
-surface lives in `src/skill_install.rs`:
+The module splits by responsibility: `record.rs` parses the record, `fetch.rs` runs `curl`, `archive.rs` reads the
+archive, `stage.rs` writes and swaps directories, and `skill_install.rs` holds the envelope and the verbs.
 
-- `GIT_HARDEN_FLAGS: &[&str]`: five `-c key=value` pairs (`credential.helper=`, `core.askPass=`, `protocol.allow=never`,
-  `protocol.https.allow=always`, `http.followRedirects=false`). Applied via `Command::args` *before* the `clone`
-  subcommand, which is git's required position for top-level `-c` options.
-- `GIT_HARDEN_ENV_REMOVE: &[&str]`: twelve env vars stripped via `env_remove` (`GIT_SSH{,_COMMAND}`,
-  `GIT_PROXY_COMMAND`, `GIT_ASKPASS`, `GIT_EXEC_PATH`, `GIT_TEMPLATE_DIR`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`,
-  `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_COMMON_DIR`). A template's hooks run in the clone,
-  config from the environment can set `core.hooksPath`, and the last four write the checkout, its objects, or its config
-  and hooks outside the destination. `GIT_DIR` and `GIT_ALTERNATE_OBJECT_DIRECTORIES` leave a clone unchanged and stay.
-- `GIT_HARDEN_ENV_SET: &[(&str, &str)]`: three env vars **set** on the spawned process. The
-  `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_SYSTEM=/dev/null` pair disables every layer of user-controlled git
-  config, the actual defense against `insteadOf` URL-rewriting attacks (an earlier draft tried
-  `-c url.<repo>.insteadOf=`, which does the *opposite* of blocking and doubles the clone URL). `GIT_TERMINAL_PROMPT=0`
-  blocks credential prompts; git's default-when-unset is to prompt, which is the wrong default for a non-interactive
-  subcommand.
+**The download.** `fetch.rs` spawns `curl` through `Command::args`, never a shell, with stdin closed. The vector is
+pinned by `the_https_record_vector_is_pinned` and `the_loopback_archive_vector_is_pinned`: `-q` first so no `.curlrc` is
+read; `--proto` and `--proto-redir` set to `=https` (or `=http` for a loopback URL); `--location --max-redirs 0`, so a
+redirect exits 47 where `--fail` alone would exit 0 on a 3xx; `--fail`; `--globoff`, so a URL is one request;
+`--silent --show-error`; `--max-filesize` (the record's 1 MiB cap, or the record's `size` for the archive); and
+`--max-time 60`. The user's proxy variables stay in the environment. A missing `curl` is `curl-not-found`. `SHA-256` is
+`sha2`, gunzip is `flate2`'s Rust backend, and the tar reader is in-process, so the default build carries no TLS stack
+and no C dependency.
+
+**The record rules** (`record.rs`): `name` is `agent-native-cli`; `version` uses `[A-Za-z0-9.+-]`; `source.type` is
+`archive`; `source.digest` is `sha256:` and 64 lowercase hex digits; `source.size` is 1 to 16 MiB; and `source.url` is
+`https://`, or `http://` to `127.0.0.1` or `localhost`, carries no user info, whitespace, control characters, or
+`[ ] { }`, and shares the record's scheme, host, and port. The record is at most 1 MiB. A record that breaks one rule is
+`record-invalid`.
+
+**The archive rules** (`archive.rs`), all checked before a byte reaches disk. The download's length and SHA-256 match
+the record. Every entry is a regular file, with no link, directory, or extended header. Each path is relative and
+`/`-separated, and each segment matches `[A-Za-z0-9._-]+`, is neither `.` nor `..`, does not end in `.`, and is not a
+Windows device name (`NUL`, `CON.txt`, `COM1`). No path repeats, and no path is a directory of another. `SKILL.md` sits
+at the root and its frontmatter names `agent-native-cli`. The archive holds at most 512 files and 16 MiB unpacked, and
+the decompressed stream is bounded too. A length or digest difference is `digest-mismatch`; any other broken rule is
+`package-invalid`.
+
+**The write** (`stage.rs`). The package is written to a hidden sibling of the destination (`.<name>.anc-install-<pid>`;
+an update's old install waits at `.<name>.anc-update-<pid>`), with every file created exclusively, so a stale directory
+is replaced and a file in the way is an error. An install renames the staging directory into place. An update moves the
+old install aside only once staging is complete, renames the staging directory in, and deletes the old install last.
+When the swap fails, the old install is moved back, and the error names where it is if even that fails. A download file
+and a staging directory are removed on every path out.
+
+**`ANC_SKILL_RECORD_URL`** is a test seam read only under `cfg(debug_assertions)`. It replaces the record URL and passes
+the same URL rules as the record's archive URL: `https://`, or loopback `http://`. A release build never reads it, and
+`tests/skill_install.rs::hosted` runs against a loopback server in the debug profile only.
+
+**Envelope.** `skill-install` and `skill-update` envelopes carry `url`, `digest`, and `version` once the record was read
+and accepted. `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`. The reasons are
+`destination-not-empty`, `destination-is-file`, `home-not-set`, `curl-not-found`, `record-unreadable`, `record-invalid`,
+`download-failed`, `digest-mismatch`, and `package-invalid`. The dry-run `command` is `anc skill <verb> <host>`, and
+`would_succeed` covers both the record and the destination. `--all` makes one record request and one archive request for
+every host.
 
 **Rules for changes touching skill install:**
 
-- NEVER call `Command::env_clear()`; it strips PATH and breaks git's helper resolution. Use `env_remove` per var.
-- NEVER use `sh -c` or any shell-mediated invocation. Tokens go directly to `git` via `Command::args`.
-- NEVER reintroduce `skill.json` parsing in production code. The fixture is a build-time codegen input, not a runtime
-  resource.
+- NEVER call `Command::env_clear()`; it strips PATH and breaks `curl`'s helper resolution. Use `env_remove` per var.
+- NEVER use `sh -c` or any shell-mediated invocation. Tokens go directly to `curl` via `Command::args`.
+- NEVER let the record name a destination. Destinations come from the compiled host map only.
+- NEVER read `ANC_SKILL_RECORD_URL` outside `cfg(debug_assertions)`.
+- NEVER write to the destination before the archive passed every rule above. Stage, then rename.
 - NEVER hand-edit `SkillHost`, `KNOWN_HOSTS`, `resolve_host`, or `host_envelope_str` in `src/skill_install.rs`. Those
   identifiers come from the generated `$OUT_DIR/generated_hosts.rs` and any apparent definition in source is the
   `include!` macro. To add a host, edit `src/skill_install/skill.json` (or run the sync script) and rebuild.
-- The codegen rejects malformed install commands at build time. Each `install.<host>` value MUST tokenize as exactly
-  `git clone --depth 1 <url> <dest>` (six whitespace-separated tokens, dest not ending in `.git`). The validation
-  mirrors `agentnative-site/src/build/skill.mjs` so the two binaries reject the same inputs.
+- The codegen rejects a malformed `destinations` map at build time, mirroring `agentnative-site/src/build/skill.mjs`, so
+  the two binaries reject the same inputs.
 
 ## Dogfooding Safety
 

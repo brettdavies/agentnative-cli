@@ -1823,9 +1823,11 @@ fn convention_audit_result_constructed_only_in_run_body() {
 
 // ── JSON envelope intercept (p2-must-json-errors) ─────────────────
 
-/// Bad invocation under `--output json` MUST emit a JSON envelope with
-/// `error`, `kind`, and `message`. Without this, agents that pinned to JSON
-/// can't recover failure mode without a separate text parser.
+/// Bad invocation under `--output json` MUST emit a JSON envelope whose
+/// fields fill the three roles `p2-must-json-errors` names: an error class, a
+/// machine-matchable code, and a human message (here `error`, `kind`, and
+/// `message`). Without this, agents that pinned to JSON can't recover failure
+/// mode without a separate text parser.
 #[test]
 fn test_bad_invocation_emits_json_error_envelope() {
     let assert = cmd()

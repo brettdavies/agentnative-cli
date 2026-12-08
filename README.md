@@ -181,13 +181,16 @@ lowercase. The nearest file that declares `schema_command` supplies it, and an e
 
 `confirm_flags`: `p5-must-force-yes` requires each destructive subcommand's own `--help` to list a confirmation flag.
 The built-in names are `--force`, `--yes`, `-y`, and `-f`. `--auto-approve`, `--assume-yes`, and `--confirm` count when
-the subcommand's help line says the flag confirms without a prompt. A declared flag counts beside them, and only where
-the subcommand's `--help` lists it, so a declaration names the flag and cannot stand in for one. Built-in and declared
-names match whole: `-f` does not match `-force-copy`. In a help that declares no double-dash name, a single-dash name
-matches its double-dash spelling, so terraform's `-auto-approve` meets the built-in `--auto-approve` without a
-declaration, and a declared `--noconfirm` meets a listed `-noconfirm`. An entry written without dashes is read as a
-flag: `noconfirm` is `--noconfirm`, and `y` is `-y`. A pass that needed a declared flag says so in the row's evidence,
-naming the subcommand, the flag, and the file: `destroy accepts --noconfirm via .anc.toml [p5].confirm_flags`.
+the subcommand's help line says the flag confirms without a prompt. A declared flag counts beside them under the same
+test: the subcommand's `--help` lists it and its help line says it confirms without a prompt, so a declaration names the
+flag and cannot stand in for one. A listed flag whose help line says anything else is not applied, and a failing row
+says so: `` In `destroy`, `--nuke` in .anc.toml [p5].confirm_flags was not applied: its help does not describe
+confirming without a prompt. `` Built-in and declared names match whole: `-f` does not match `-force-copy`. In a help
+that declares no double-dash name, a single-dash name matches its double-dash spelling, so terraform's `-auto-approve`
+meets the built-in `--auto-approve` without a declaration, and a declared `--noconfirm` meets a listed `-noconfirm`. An
+entry written without dashes is read as a flag: `noconfirm` is `--noconfirm`, and `y` is `-y`. A pass that needed a
+declared flag says so in the row's evidence, naming the subcommand, the flag, and the file:
+`destroy accepts --noconfirm via .anc.toml [p5].confirm_flags`.
 
 `not_destructive`: P5 defines a destructive operation by its effect: it deletes or overwrites data the tool cannot
 regenerate, or modifies many records at once. `p5-must-force-yes` can only read a name, so it treats a subcommand as

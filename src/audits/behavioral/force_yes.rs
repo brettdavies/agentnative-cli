@@ -392,19 +392,21 @@ fn with_not_destructive(verdict: Verdict, declared: NotDestructive) -> Verdict {
 }
 
 /// The built-in names, the names that count by their description, then each
-/// declared flag with the file it came from.
+/// declared flag with the file it came from, which counts by its description
+/// too.
 fn accepted_flags(declared_flags: &[Sourced<String>]) -> String {
+    const WHEN: &str = "(when its help says it confirms without a prompt)";
     CONFIRM_FLAGS
         .iter()
         .map(|flag| (*flag).to_string())
         .chain(std::iter::once(format!(
-            "{} (when its help says it confirms without a prompt)",
+            "{} {WHEN}",
             DESCRIBED_CONFIRM_FLAGS.join(", ")
         )))
         .chain(
             declared_flags
                 .iter()
-                .map(|flag| format!("{} via {}", flag.value, flag.cite(CONFIRM_FLAGS_KEY))),
+                .map(|flag| format!("{} via {} {WHEN}", flag.value, flag.cite(CONFIRM_FLAGS_KEY))),
         )
         .collect::<Vec<_>>()
         .join(", ")
@@ -736,7 +738,38 @@ mod tests {
             AuditStatus::Fail(msg) => assert!(
                 msg.contains(
                     "--confirm (when its help says it confirms without a prompt), -auto-approve \
-                     via .anc.toml [p5].confirm_flags."
+                     via .anc.toml [p5].confirm_flags (when its help says it confirms without a \
+                     prompt)."
+                ),
+                "{msg}"
+            ),
+            other => panic!("expected Fail, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn each_unlisted_declared_flag_is_accepted_on_the_same_condition() {
+        let subhelp = vec![(
+            "destroy".to_string(),
+            hp("Usage: tool destroy\n\nOptions:\n  -h, --help    Show help.\n"),
+        )];
+
+        match audit_force_yes(
+            &["destroy".to_string()],
+            &subhelp,
+            &[
+                declared("--nuke", "~/.anc.toml"),
+                declared("--noconfirm", ".anc.toml"),
+            ],
+        )
+        .status
+        {
+            AuditStatus::Fail(msg) => assert!(
+                msg.ends_with(
+                    "--nuke via ~/.anc.toml [p5].confirm_flags (when its help says it confirms \
+                     without a prompt), --noconfirm via .anc.toml [p5].confirm_flags (when its \
+                     help says it confirms without a prompt). Irreversible operations must \
+                     require explicit confirmation so they can't be invoked accidentally."
                 ),
                 "{msg}"
             ),
@@ -1108,7 +1141,8 @@ esac"#,
                 "destructive subcommand(s) whose --help lists no confirmation flag: destroy. \
                  Accepted flags: --force, --yes, -y, -f, --auto-approve, --assume-yes, \
                  --confirm (when its help says it confirms without a prompt), --confirm via \
-                 .anc.toml [p5].confirm_flags. Irreversible operations must require explicit \
+                 .anc.toml [p5].confirm_flags (when its help says it confirms without a prompt). \
+                 Irreversible operations must require explicit \
                  confirmation so they can't be invoked accidentally. In `destroy`, `--confirm` \
                  is declared, but its definition (`--confirm <ID>  Confirm a pending order`) \
                  does not mean confirming without a prompt. In `destroy`, `--confirm` in \

@@ -33,9 +33,8 @@ impl Drop for Cleanup {
     }
 }
 
-/// Creates the file at `path` for a download, failing when anything is
-/// already there. The returned handle is dropped by the caller, so the
-/// download writes through its own.
+/// Creates an empty file at `path` for a download to write, failing when
+/// anything is already there.
 pub fn create_exclusive(path: &Path) -> io::Result<()> {
     fs::OpenOptions::new()
         .write(true)

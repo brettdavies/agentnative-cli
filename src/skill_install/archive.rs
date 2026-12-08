@@ -17,11 +17,12 @@ use std::io::Read as _;
 
 use flate2::read::GzDecoder;
 
+use super::SKILL_NAME;
+
 pub const MAX_FILES: usize = 512;
 pub const MAX_UNPACKED_BYTES: u64 = 16 * 1024 * 1024;
 
 const BLOCK: usize = 512;
-const SKILL_NAME: &str = "agent-native-cli";
 
 /// The decompressed stream holds, beyond the file bytes, one header and up to
 /// one block of padding per file, and the two-block end marker.
@@ -45,8 +46,9 @@ pub fn read_package(gzipped: &[u8]) -> Result<Vec<PackageFile>, String> {
 }
 
 /// Whether `path` is an acceptable archive path: relative, `/`-separated,
-/// every segment drawn from `[A-Za-z0-9._-]` and neither `.` nor `..`. Pure,
-/// so it runs the same on every OS.
+/// every segment drawn from `[A-Za-z0-9._-]`, neither `.` nor `..`, not ending
+/// in `.`, and not named for a Windows device (`NUL`, `CON.txt`, `COM1`).
+/// Pure, so it runs the same on every OS.
 pub fn check_path(path: &str) -> Result<(), String> {
     if path.starts_with('/') {
         return Err(format!("{path:?} is an absolute path"));
@@ -61,8 +63,24 @@ pub fn check_path(path: &str) -> Result<(), String> {
                 "{path:?} has a segment outside [A-Za-z0-9._-]+, or one that is . or .."
             ));
         }
+        if segment.ends_with('.') || is_device_name(segment) {
+            return Err(format!(
+                "{path:?} has a segment that ends in . or names a Windows device"
+            ));
+        }
     }
     Ok(())
+}
+
+fn is_device_name(segment: &str) -> bool {
+    let stem = segment.split('.').next().unwrap_or(segment);
+    let upper = stem.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            upper
+                .strip_prefix(prefix)
+                .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
+        })
 }
 
 fn gunzip(gzipped: &[u8]) -> Result<Vec<u8>, String> {
@@ -312,8 +330,35 @@ mod tests {
     #[test]
     fn a_path_outside_the_pattern_is_refused() {
         for path in [
-            "", "/abs", "C:x", "C:/x", "a\\b", "./x", "../x", "a/../b", "a//b", "a/", "a/.",
-            "sp ace", "tab\t", "nul\0x", "ünï", "a/b/",
+            "",
+            "/abs",
+            "C:x",
+            "C:/x",
+            "a\\b",
+            "./x",
+            "../x",
+            "a/../b",
+            "a//b",
+            "a/",
+            "a/.",
+            "sp ace",
+            "tab\t",
+            "nul\0x",
+            "ünï",
+            "a/b/",
+            "NUL",
+            "nul.md",
+            "CON.txt",
+            "aux",
+            "Prn.x",
+            "COM1",
+            "com9.md",
+            "lpt0",
+            "LPT7.log",
+            "dir/NUL.md",
+            "NUL/x",
+            "trailing.",
+            "a./b",
         ] {
             assert!(check_path(path).is_err(), "{path:?} was accepted");
         }
@@ -323,6 +368,10 @@ mod tests {
             "spec/principles/p1-x.md",
             ".hidden",
             "a_b-c.d",
+            "console.md",
+            "nullable.md",
+            "com10.md",
+            "auxiliary/x",
         ] {
             assert!(check_path(path).is_ok(), "{path:?} was refused");
         }
@@ -446,6 +495,14 @@ mod tests {
 
         entries.pop();
         assert!(read_package(&gzip(&stream(&entries))).is_ok());
+    }
+
+    #[test]
+    fn a_valid_stream_followed_by_a_long_zero_run_is_refused_by_the_stream_bound() {
+        let mut bytes = stream(&valid());
+        bytes.resize(bytes.len() + MAX_STREAM_BYTES as usize, 0);
+        let err = read_package(&gzip(&bytes)).expect_err("refused");
+        assert!(err.contains("more than 16 MiB"), "{err}");
     }
 
     #[test]

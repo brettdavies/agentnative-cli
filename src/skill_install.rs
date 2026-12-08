@@ -212,6 +212,10 @@ pub struct InstallEnvelope {
     pub version: Option<String>,
 }
 
+/// The skill's name: the record's `name`, the `SKILL.md` frontmatter name, and
+/// the name the install reports.
+const SKILL_NAME: &str = "agent-native-cli";
+
 const ACTION_INSTALL: &str = "skill-install";
 const ACTION_UPDATE: &str = "skill-update";
 const MODE_DRY_RUN: &str = "dry-run";
@@ -253,9 +257,9 @@ impl Verb {
 #[derive(Debug, Clone)]
 enum Failure {
     CurlNotFound,
-    RecordUnreadable(i32),
+    RecordUnreadable(i32, String),
     RecordInvalid(String),
-    DownloadFailed(i32),
+    DownloadFailed(i32, String),
     DigestMismatch(String),
     PackageInvalid(String),
 }
@@ -264,9 +268,9 @@ impl Failure {
     fn reason(&self) -> &'static str {
         match self {
             Failure::CurlNotFound => "curl-not-found",
-            Failure::RecordUnreadable(_) => "record-unreadable",
+            Failure::RecordUnreadable(..) => "record-unreadable",
             Failure::RecordInvalid(_) => "record-invalid",
-            Failure::DownloadFailed(_) => "download-failed",
+            Failure::DownloadFailed(..) => "download-failed",
             Failure::DigestMismatch(_) => "digest-mismatch",
             Failure::PackageInvalid(_) => "package-invalid",
         }
@@ -275,7 +279,7 @@ impl Failure {
     /// `curl`'s exit status, for the two reasons where `curl` ran and failed.
     fn exit_code(&self) -> Option<i32> {
         match self {
-            Failure::RecordUnreadable(code) | Failure::DownloadFailed(code) => Some(*code),
+            Failure::RecordUnreadable(code, _) | Failure::DownloadFailed(code, _) => Some(*code),
             _ => None,
         }
     }
@@ -284,17 +288,21 @@ impl Failure {
     /// the typed reason.
     fn report(&self) {
         let detail = match self {
-            Failure::CurlNotFound => "curl is not on PATH; install it and run the command again",
-            Failure::RecordInvalid(d) | Failure::DigestMismatch(d) | Failure::PackageInvalid(d) => {
-                d
+            Failure::CurlNotFound => {
+                "curl is not on PATH; install it and run the command again".to_string()
             }
-            Failure::RecordUnreadable(_) | Failure::DownloadFailed(_) => return,
+            Failure::RecordInvalid(d) | Failure::DigestMismatch(d) | Failure::PackageInvalid(d) => {
+                d.clone()
+            }
+            Failure::RecordUnreadable(code, url) | Failure::DownloadFailed(code, url) => {
+                format!("curl exit {code} reading {url}")
+            }
         };
         eprintln!("anc: {}: {detail}", self.reason());
     }
 }
 
-/// The verified package: the record it came from and the files it holds.
+/// The verified package: the files it holds.
 struct Package {
     files: Vec<PackageFile>,
 }
@@ -352,7 +360,7 @@ fn load_record() -> Result<Result<Record, Failure>, AppError> {
             )));
         }
         Err(FetchError::CurlNotFound) => return fail(Failure::CurlNotFound),
-        Err(FetchError::Failed(code)) => return fail(Failure::RecordUnreadable(code)),
+        Err(FetchError::Failed(code)) => return fail(Failure::RecordUnreadable(code, url)),
         Err(FetchError::Io(e)) => return Err(AppError::Io(e)),
     };
     match record::parse_record(&body, &url) {
@@ -374,7 +382,15 @@ fn load_package(record: &Record, dest: &Path) -> Result<Result<Package, Failure>
     match fetch::download(&record.url, record.size, &download) {
         Ok(()) => {}
         Err(FetchError::CurlNotFound) => return fail(Failure::CurlNotFound),
-        Err(FetchError::Failed(code)) => return fail(Failure::DownloadFailed(code)),
+        Err(FetchError::Failed(fetch::CURL_FILESIZE_EXCEEDED)) => {
+            return fail(Failure::DigestMismatch(format!(
+                "the download is larger than the {} bytes the record says",
+                record.size
+            )));
+        }
+        Err(FetchError::Failed(code)) => {
+            return fail(Failure::DownloadFailed(code, record.url.clone()));
+        }
         Err(FetchError::Io(e)) => return Err(AppError::Io(e)),
     }
     let length = fs::metadata(&download)?.len();
@@ -610,7 +626,7 @@ pub fn emit_result_text(env: &InstallEnvelope) -> String {
             // Dry-run success: just the command, captures via `eval $(...)`.
             "dry-run" => env.command.clone(),
             // Live install success: short confirmation line on stdout.
-            _ => format!("Installed agent-native-cli into {}", env.destination),
+            _ => format!("Installed {SKILL_NAME} into {}", env.destination),
         }
     } else {
         let reason = env.reason.unwrap_or("unknown");
@@ -665,10 +681,10 @@ pub fn run_install_multi(
 }
 
 /// Refresh an existing install by swapping the downloaded package in for
-/// the destination directory. The swap is gated on the destination being a
-/// directory holding the bundle's `SKILL.md` — refuses to operate on
-/// regular files or nonexistent paths (which `compute_install_envelope`
-/// already handles via the typed `DestNotEmpty` / `DestIsFile` reasons).
+/// the destination directory. Only a directory holding the bundle's
+/// `SKILL.md` is swapped; a missing destination gets a fresh install, and a
+/// regular file or other populated directory surfaces `destination-is-file`
+/// or `destination-not-empty`.
 pub fn run_update_multi(
     host: Option<SkillHost>,
     all: bool,
@@ -705,13 +721,38 @@ fn run_for_all_hosts(
     let source = PackageSource::new();
     let mut worst = 0;
     for host in SkillHost::value_variants() {
-        let envelope = op(*host, dry_run, &source)?;
-        emit_envelope(&envelope, output.clone());
-        if envelope.status != STATUS_SUCCESS {
-            worst = worst.max(1);
+        match op(*host, dry_run, &source) {
+            Ok(envelope) => {
+                emit_envelope(&envelope, output.clone());
+                if envelope.status != STATUS_SUCCESS {
+                    worst = worst.max(1);
+                }
+            }
+            Err(e) => {
+                report_host_error(&e, output.clone());
+                worst = worst.max(2);
+            }
         }
     }
     Ok(worst)
+}
+
+/// An I/O failure at one host, rendered as `main` renders any `AppError`, so
+/// the hosts after it still run.
+fn report_host_error(e: &AppError, output: OutputFormat) {
+    match output {
+        OutputFormat::Text => eprintln!("error: {e}"),
+        OutputFormat::Json => eprintln!(
+            "{}",
+            crate::json_error::render_error(
+                "runtime",
+                "app-error",
+                &e.to_string(),
+                2,
+                &crate::json_error::NextStep::show_help("anc skill --help".to_string()),
+            )
+        ),
+    }
 }
 
 fn emit_envelope(envelope: &InstallEnvelope, output: OutputFormat) {
@@ -943,9 +984,17 @@ mod tests {
     fn failures_map_to_the_closed_reason_set() {
         let cases = [
             (Failure::CurlNotFound, "curl-not-found", None),
-            (Failure::RecordUnreadable(22), "record-unreadable", Some(22)),
+            (
+                Failure::RecordUnreadable(22, String::new()),
+                "record-unreadable",
+                Some(22),
+            ),
             (Failure::RecordInvalid("x".into()), "record-invalid", None),
-            (Failure::DownloadFailed(7), "download-failed", Some(7)),
+            (
+                Failure::DownloadFailed(7, String::new()),
+                "download-failed",
+                Some(7),
+            ),
             (Failure::DigestMismatch("x".into()), "digest-mismatch", None),
             (Failure::PackageInvalid("x".into()), "package-invalid", None),
         ];

@@ -402,9 +402,8 @@ fn update_leaves_a_symlinked_install_in_place() {
     );
 }
 
-/// The live install against anc.dev, for vetting a release once the site
-/// serves the hosted record. It clears the record override the other tests
-/// set.
+/// The live install against anc.dev, for vetting a release. It clears the
+/// record override the other tests set.
 #[test]
 #[ignore = "network: installs the package anc.dev serves"]
 fn live_install_downloads_the_published_package() {
@@ -476,8 +475,25 @@ mod host_map {
     }
 
     #[test]
+    fn a_destination_that_climbs_out_of_the_home_directory_is_refused_naming_the_key() {
+        for bad in [
+            "~/../x/agent-native-cli",
+            "~/a/../../agent-native-cli",
+            "~/./agent-native-cli",
+            "~//agent-native-cli",
+            "~/a//agent-native-cli",
+        ] {
+            let message = refused(|m| m["destinations"]["cursor"] = bad.into());
+            assert!(
+                message.contains("destinations.\"cursor\""),
+                "{bad}: {message}"
+            );
+        }
+    }
+
+    #[test]
     fn a_key_the_site_builds_from_the_package_is_refused() {
-        for key in ["version", "source", "install", "update"] {
+        for key in ["version", "source", "install", "update", "anc_min_version"] {
             let message = refused(|m| m[key] = "x".into());
             assert!(message.contains(key), "{key}: {message}");
         }
@@ -895,6 +911,45 @@ mod hosted {
         }
     }
 
+    /// A host whose directory cannot be written ends neither the run nor the
+    /// installs after it: its error is reported, the run exits 2, and the
+    /// other hosts get the package.
+    #[cfg(unix)]
+    #[test]
+    fn all_hosts_go_on_past_one_whose_directory_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let claude = home.path().join(".claude");
+        std::fs::create_dir(&claude).expect("mkdir");
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        let writable = std::fs::create_dir(claude.join("probe")).is_ok();
+        let server = serve(archive(&package()));
+
+        let out = anc(home.path(), &server)
+            .args(["skill", "install", "--all", "--output", "json"])
+            .output()
+            .expect("anc spawn");
+
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        if writable {
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "stderr: {stderr}");
+        assert!(stderr.contains("\"app-error\""), "stderr: {stderr}");
+        for &host in agentnative::skill_install::KNOWN_HOSTS {
+            let template = destination_template(host);
+            let dest = home.path().join(template.strip_prefix("~/").unwrap());
+            assert_eq!(
+                dest.join("SKILL.md").is_file(),
+                host != "claude_code",
+                "{host}"
+            );
+        }
+        assert_eq!(hits(&server), ["/skill.json", ARCHIVE_PATH]);
+    }
+
     /// An invalid package under `--all` is refused for every host, with one
     /// download.
     #[test]
@@ -1056,6 +1111,9 @@ mod hosted {
             .env("HOME", home.path())
             .env("ANC_SKILL_RECORD_URL", record_url(&server))
             .env("NO_PROXY", "127.0.0.1,localhost")
+            .env("no_proxy", "127.0.0.1,localhost")
+            .env_remove("http_proxy")
+            .env_remove("HTTP_PROXY")
             .output()
             .expect("sh");
 
@@ -1124,9 +1182,10 @@ mod hosted {
         assert_eq!(skills_dir_entries(home.path()), Vec::<String>::new());
     }
 
-    /// An archive longer than the record's `size` stops at curl's limit.
+    /// An archive longer than the record's `size` stops at curl's limit, and
+    /// is a length difference like any other.
     #[test]
-    fn an_archive_longer_than_its_size_fails_the_download() {
+    fn an_archive_longer_than_its_size_is_a_digest_mismatch() {
         let home = tempfile::tempdir().expect("tempdir");
         let bytes = archive(&package());
         let claimed = bytes.len() - 10;
@@ -1137,8 +1196,8 @@ mod hosted {
         let (code, v) = install_json(home.path(), &server, "install", "claude_code");
 
         assert_eq!(code, Some(1));
-        assert_eq!(v["reason"], "download-failed");
-        assert_eq!(v["exit_code"], 63, "curl: maximum file size exceeded");
+        assert_eq!(v["reason"], "digest-mismatch");
+        assert!(v.get("exit_code").is_none(), "{v}");
         assert_eq!(skills_dir_entries(home.path()), Vec::<String>::new());
     }
 
@@ -1335,6 +1394,26 @@ mod hosted {
                 "a relative archive URL",
                 Box::new(|r| r["source"]["url"] = ARCHIVE_PATH.into()),
             ),
+            (
+                "a set in the archive URL",
+                Box::new(|r| {
+                    let url = r["source"]["url"]
+                        .as_str()
+                        .unwrap()
+                        .replace(".tar.gz", "{a,b}.tar.gz");
+                    r["source"]["url"] = url.into();
+                }),
+            ),
+            (
+                "a range in the archive URL",
+                Box::new(|r| {
+                    let url = r["source"]["url"]
+                        .as_str()
+                        .unwrap()
+                        .replace(".tar.gz", "[1-3].tar.gz");
+                    r["source"]["url"] = url.into();
+                }),
+            ),
         ];
 
         for (name, edit) in cases {
@@ -1439,6 +1518,52 @@ mod hosted {
         assert_eq!(v["exit_code"], 47, "curl: no redirects allowed");
         assert_eq!(hits(&moved), ["/skill.json"]);
         assert!(hits(&server).is_empty());
+    }
+
+    /// A failed request names the URL it asked for on stderr, because
+    /// `curl`'s own line does not.
+    #[test]
+    fn a_failed_request_names_its_url_on_stderr() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let missing = common::spawn(|_req: &RawRequest| RawResponse::new(404, &[], b"no"));
+        let out = cmd_with_home(home.path())
+            .env("ANC_SKILL_RECORD_URL", record_url(&missing))
+            .args(["skill", "install", "claude_code"])
+            .output()
+            .expect("anc spawn");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(&format!(
+                "anc: record-unreadable: curl exit 22 reading {}",
+                record_url(&missing)
+            )),
+            "stderr: {stderr}"
+        );
+
+        let bytes = archive(&package());
+        let record = Arc::new(OnceLock::<String>::new());
+        let seen = Arc::clone(&record);
+        let server = common::spawn(move |req: &RawRequest| {
+            if req.target == "/skill.json" {
+                let origin = seen.get().expect("origin");
+                RawResponse::new(200, &[], good_record(origin, &bytes).to_string().as_bytes())
+            } else {
+                RawResponse::new(404, &[], b"")
+            }
+        });
+        record.set(format!("http://{}", server.addr)).expect("set");
+        let out = anc(home.path(), &server)
+            .args(["skill", "install", "claude_code"])
+            .output()
+            .expect("anc spawn");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(&format!(
+                "anc: download-failed: curl exit 22 reading http://{}{ARCHIVE_PATH}",
+                server.addr
+            )),
+            "stderr: {stderr}"
+        );
     }
 
     /// An archive request that fails is `download-failed` with curl's status.

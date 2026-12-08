@@ -26,7 +26,7 @@ const REQUIRED_KEYS: &[&str] = &[
 ];
 
 /// Keys the site builds from the package, so the vendored source holds none.
-const PACKAGE_KEYS: &[&str] = &["version", "source", "install", "update"];
+const PACKAGE_KEYS: &[&str] = &["version", "source", "install", "update", "anc_min_version"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Host {
@@ -65,6 +65,14 @@ pub fn parse_hosts(manifest: &Value) -> Result<Vec<Host>, String> {
             .ok_or_else(|| format!("destinations.{key:?} must be a string starting with \"~/\""))?;
         if !destination.ends_with(&suffix) {
             return Err(format!("destinations.{key:?} must end with {suffix:?}"));
+        }
+        if destination[2..]
+            .split('/')
+            .any(|segment| matches!(segment, "" | "." | ".."))
+        {
+            return Err(format!(
+                "destinations.{key:?} must not hold an empty, \".\", or \"..\" segment"
+            ));
         }
         let variant = pascal_case(key)
             .map_err(|e| format!("destinations.{key:?} is not a valid Rust identifier: {e}"))?;

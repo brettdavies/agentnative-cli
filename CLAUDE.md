@@ -330,8 +330,8 @@ Two sources feed the verb, and neither can stand in for the other:
   `src/skill_install.rs` `include!`s the generated file; there is no hand-maintained host enum or destination table. To
   add or change a host, edit `skill.json` (or run `bash scripts/sync-skill-fixture.sh` to pull the upstream site
   contract) and `cargo build` regenerates the Rust map. The checks mirror the site's `loadSkillData`: the required keys
-  are present, `version`, `source`, `install`, and `update` are absent, and every destination starts with `~/` and ends
-  with `/agent-native-cli`. A failure names the key.
+  are present, `version`, `source`, `install`, `update`, and `anc_min_version` are absent, and every destination starts
+  with `~/`, holds no empty, `.`, or `..` segment, and ends with `/agent-native-cli`. A failure names the key.
 - **The package is read at run time.** `src/skill_install/record.rs` reads `name`, `version`, and
   `source.{type,url,digest,size}` from the live record, and nothing else. The record cannot name a destination, so a
   record that changes cannot move where files land.
@@ -351,23 +351,25 @@ archive, `stage.rs` writes and swaps directories, and `skill_install.rs` holds t
 **The download.** `fetch.rs` spawns `curl` through `Command::args`, never a shell, with stdin closed. The vector is
 pinned by `the_https_record_vector_is_pinned` and `the_loopback_archive_vector_is_pinned`: `-q` first so no `.curlrc` is
 read; `--proto` and `--proto-redir` set to `=https` (or `=http` for a loopback URL); `--location --max-redirs 0`, so a
-redirect exits 47 where `--fail` alone would exit 0 on a 3xx; `--fail`; `--silent --show-error`; `--max-filesize` (the
-record's 1 MiB cap, or the record's `size` for the archive); and `--max-time 60`. The user's proxy variables stay in the
-environment. A missing `curl` is `curl-not-found`. `SHA-256` is `sha2`, gunzip is `flate2`'s Rust backend, and the tar
-reader is in-process, so the default build carries no TLS stack and no C dependency.
+redirect exits 47 where `--fail` alone would exit 0 on a 3xx; `--fail`; `--globoff`, so a URL is one request;
+`--silent --show-error`; `--max-filesize` (the record's 1 MiB cap, or the record's `size` for the archive); and
+`--max-time 60`. The user's proxy variables stay in the environment. A missing `curl` is `curl-not-found`. `SHA-256` is
+`sha2`, gunzip is `flate2`'s Rust backend, and the tar reader is in-process, so the default build carries no TLS stack
+and no C dependency.
 
 **The record rules** (`record.rs`): `name` is `agent-native-cli`; `version` uses `[A-Za-z0-9.+-]`; `source.type` is
 `archive`; `source.digest` is `sha256:` and 64 lowercase hex digits; `source.size` is 1 to 16 MiB; and `source.url` is
-`https://`, or `http://` to `127.0.0.1` or `localhost`, carries no user info, whitespace, or control characters, and
-shares the record's scheme, host, and port. The record is at most 1 MiB. A record that breaks one rule is
+`https://`, or `http://` to `127.0.0.1` or `localhost`, carries no user info, whitespace, control characters, or
+`[ ] { }`, and shares the record's scheme, host, and port. The record is at most 1 MiB. A record that breaks one rule is
 `record-invalid`.
 
 **The archive rules** (`archive.rs`), all checked before a byte reaches disk. The download's length and SHA-256 match
 the record. Every entry is a regular file, with no link, directory, or extended header. Each path is relative and
-`/`-separated, and each segment matches `[A-Za-z0-9._-]+` and is neither `.` nor `..`. No path repeats, and no path is a
-directory of another. `SKILL.md` sits at the root and its frontmatter names `agent-native-cli`. The archive holds at
-most 512 files and 16 MiB unpacked, and the decompressed stream is bounded too. A length or digest difference is
-`digest-mismatch`; any other broken rule is `package-invalid`.
+`/`-separated, and each segment matches `[A-Za-z0-9._-]+`, is neither `.` nor `..`, does not end in `.`, and is not a
+Windows device name (`NUL`, `CON.txt`, `COM1`). No path repeats, and no path is a directory of another. `SKILL.md` sits
+at the root and its frontmatter names `agent-native-cli`. The archive holds at most 512 files and 16 MiB unpacked, and
+the decompressed stream is bounded too. A length or digest difference is `digest-mismatch`; any other broken rule is
+`package-invalid`.
 
 **The write** (`stage.rs`). The package is written to a hidden sibling of the destination (`.<name>.anc-install-<pid>`;
 an update's old install waits at `.<name>.anc-update-<pid>`), with every file created exclusively, so a stale directory

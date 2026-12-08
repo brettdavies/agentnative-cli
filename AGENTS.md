@@ -78,19 +78,21 @@ Output envelope (`--output json`) is uniform across success and error and across
 Field-presence rules: `would_succeed` only on `mode: "dry-run"`; `url`, `digest`, and `version` once the record was read
 and accepted; `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`, `0` on a live success,
 and absent on every other reason; `reason` only when `status: "error"`, with one of the typed values below.
-`destination_status` is one of `absent` / `empty-dir` / `non-empty-dir` / `file`.
+`destination_status` is one of `absent` / `empty-dir` / `non-empty-dir` / `file`. For `update` it is the status the
+install finds once the old install has moved aside, so an update over an installed package reads `absent`.
 
-| `reason`                                       | Retry?                                                  | Next command                                                      |
-| ---------------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------- |
-| `destination-not-empty`, `destination-is-file` | No                                                      | `anc skill update <host>` for an install, or move the path away   |
-| `home-not-set`                                 | No                                                      | Set `HOME`, then run the same command                             |
-| `curl-not-found`                               | No                                                      | Install `curl`, then run the same command                         |
-| `record-unreadable`, `download-failed`         | When `exit_code` is 6, 7, or 28 (DNS, connect, timeout) | The same command; on 22 (an HTTP error), once after a few minutes |
-| `record-invalid`                               | No                                                      | Upgrade `anc`, or unset a debug build's `ANC_SKILL_RECORD_URL`    |
-| `digest-mismatch`, `package-invalid`           | No                                                      | Report it on the site repo's issues                               |
+| `reason`                                       | Retry?                                                  | Next command                                                                                                                                                                                                                                                                                      |
+| ---------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `destination-not-empty`, `destination-is-file` | No                                                      | `anc skill update <host>` when the path is a skill install; for a symlink, another directory, or a file, move the path away                                                                                                                                                                       |
+| `home-not-set`                                 | No                                                      | Set `HOME`, then run the same command                                                                                                                                                                                                                                                             |
+| `curl-not-found`                               | No                                                      | Install `curl`, then run the same command                                                                                                                                                                                                                                                         |
+| `record-unreadable`, `download-failed`         | When `exit_code` is 6, 7, or 28 (DNS, connect, timeout) | The same command; on 22 (an HTTP error), once after a few minutes, then report it on the site repo's issues; on 47 (a refused redirect), report it there at once; on any other code (TLS, a reset), curl's stderr line names it, and the manual install on `https://anc.dev/skill` needs no `anc` |
+| `record-invalid`                               | No                                                      | Upgrade `anc`, or install by hand from `https://anc.dev/skill`; unset a debug build's `ANC_SKILL_RECORD_URL`; report a record the site serves wrong on the site repo's issues                                                                                                                     |
+| `digest-mismatch`, `package-invalid`           | No                                                      | Report it on the site repo's issues (a download longer than the record's `size` is a `digest-mismatch`)                                                                                                                                                                                           |
 
 Exit codes follow the P4 convention: `0` for success, `1` for any envelope error (typed `reason` set), `2` for clap
-usage errors (unknown host, missing positional, bare `anc skill`).
+usage errors (unknown host, missing positional, bare `anc skill`) and for an I/O error while staging the package, which
+prints an `app-error` JSON envelope on stderr and, under `--all`, does not stop the remaining hosts.
 
 The download runs `curl` through `Command::args`, with no shell and no `env_clear`, restricted to `https` (or `http` to
 a loopback URL) with no redirect followed, and bounded in size and time. The record names the archive; the install reads

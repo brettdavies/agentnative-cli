@@ -5,8 +5,8 @@
 //! The command line fixes what a download may do. `-q` comes first, so no
 //! `.curlrc` is read. The protocol flags allow `https` only, or `http` to a
 //! loopback URL, and follow no redirect. `--fail` turns an HTTP error status
-//! into an exit status, and `--max-filesize` and `--max-time` bound the
-//! transfer. The user's proxy variables stay in the environment.
+//! into an exit status, `--globoff` keeps a URL one request, and
+//! `--max-filesize` and `--max-time` bound the transfer. The user's proxy variables stay in the environment.
 
 use std::ffi::OsString;
 use std::io::Read as _;
@@ -18,7 +18,8 @@ use crate::spawn_env::withhold_anc_secrets;
 use super::record::MAX_RECORD_BYTES;
 
 const MAX_TIME_SECONDS: &str = "60";
-const CURL_FILESIZE_EXCEEDED: i32 = 63;
+/// `curl`'s exit status when a body is larger than `--max-filesize`.
+pub const CURL_FILESIZE_EXCEEDED: i32 = 63;
 
 /// Why a download did not produce its bytes.
 #[derive(Debug)]
@@ -49,6 +50,7 @@ pub fn curl_args(url: &str, max_filesize: u64, output: Option<&Path>) -> Vec<OsS
         "--max-redirs",
         "0",
         "--fail",
+        "--globoff",
         "--silent",
         "--show-error",
         "--max-filesize",
@@ -151,6 +153,7 @@ mod tests {
                 "--max-redirs",
                 "0",
                 "--fail",
+                "--globoff",
                 "--silent",
                 "--show-error",
                 "--max-filesize",
@@ -180,6 +183,7 @@ mod tests {
                 "--max-redirs",
                 "0",
                 "--fail",
+                "--globoff",
                 "--silent",
                 "--show-error",
                 "--max-filesize",

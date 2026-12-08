@@ -7,6 +7,7 @@
 
 use serde_json::Value;
 
+use super::SKILL_NAME;
 use super::archive::MAX_UNPACKED_BYTES;
 
 /// Where the package record is published.
@@ -14,8 +15,6 @@ pub const RECORD_URL: &str = "https://anc.dev/skill.json";
 
 /// The largest record the install reads.
 pub const MAX_RECORD_BYTES: usize = 1024 * 1024;
-
-const SKILL_NAME: &str = "agent-native-cli";
 
 /// The fields of the record the install acts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,8 +106,9 @@ fn is_digest(digest: &str) -> bool {
 }
 
 /// Whether `url` may be fetched: `https://`, or `http://` to the loopback
-/// names `127.0.0.1` and `localhost`, with no user info, whitespace, or
-/// control characters anywhere in it.
+/// names `127.0.0.1` and `localhost`, with no user info, whitespace, control
+/// characters, backslashes, or the `[ ] { }` that `curl` reads as a request
+/// range or set anywhere in it.
 pub fn check_url(url: &str) -> Result<(), String> {
     let (scheme, authority) = split(url).ok_or("not an http(s) URL with a host")?;
     if authority.contains('@') {
@@ -128,7 +128,10 @@ fn origin(url: &str) -> Option<(String, String)> {
 }
 
 fn split(url: &str) -> Option<(&str, &str)> {
-    if url.bytes().any(|b| !b.is_ascii_graphic() || b == b'\\') {
+    if url
+        .bytes()
+        .any(|b| !b.is_ascii_graphic() || matches!(b, b'\\' | b'[' | b']' | b'{' | b'}'))
+    {
         return None;
     }
     let (scheme, rest) = url.split_once("://")?;
@@ -278,6 +281,12 @@ mod tests {
             "https://anc.dev/a b",
             "https://anc.dev/a\tb",
             "https://anc.dev\\@example.com/",
+            "https://anc.dev/{a,b}.tar.gz",
+            "https://anc.dev/a[1-9].tar.gz",
+            "https://anc.dev/a]b",
+            "https://anc.dev/a}b",
+            "http://127.0.0.1:8787/[0-9]",
+            "https://anc.dev/?q={a}",
         ] {
             assert!(check_url(url).is_err(), "{url:?} was accepted");
         }

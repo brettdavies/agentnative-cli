@@ -45,6 +45,7 @@ complete -c anc -n "__fish_anc_using_subcommand audit" -l repo -d 'Read `.anc.to
 complete -c anc -n "__fish_anc_using_subcommand audit" -l principle -d 'Filter audits by principle number (1-8)' -r
 complete -c anc -n "__fish_anc_using_subcommand audit" -l output -d 'Output format' -r -f -a "text\t''
 json\t''"
+complete -c anc -n "__fish_anc_using_subcommand audit" -l jobs -d 'Threads that read source files for source analysis, at least 1. Default: one per available core, capped to bound memory, and never more than the files read' -r
 complete -c anc -n "__fish_anc_using_subcommand audit" -l audit-profile -d 'Exemption category for the target. Suppresses audits that do not apply to this class of tool — e.g., TUI apps legitimately intercept the TTY, so `--audit-profile human-tui` skips the interactive-prompt MUSTs. Suppressed audits emit `Skip` with structured evidence so readers see what was excluded' -r -f -a "human-tui\t'TUI-by-design tools (lazygit, k9s, btop). Suppresses interactive-prompt MUSTs and SIGPIPE — their contract is the TTY'
 file-traversal\t'File-traversal utilities (fd, find). Reserved for subcommand-structure relaxations as those audits land'
 posix-utility\t'POSIX utilities (cat, sed, awk). P1 interactive-prompt MUSTs satisfied vacuously via stdin-primary input'
@@ -116,7 +117,7 @@ complete -c anc -n "__fish_anc_using_subcommand skill; and not __fish_seen_subco
 complete -c anc -n "__fish_anc_using_subcommand skill; and not __fish_seen_subcommand_from install update help" -l raw -d 'Strip section headers, evidence lines, summary line, and badge hint — emit only `id<TAB>status` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in `--output json` mode'
 complete -c anc -n "__fish_anc_using_subcommand skill; and not __fish_seen_subcommand_from install update help" -s h -l help -d 'Print help (see more with \'--help\')'
 complete -c anc -n "__fish_anc_using_subcommand skill; and not __fish_seen_subcommand_from install update help" -f -a "install" -d 'Install the skill bundle into a host\'s canonical skills directory'
-complete -c anc -n "__fish_anc_using_subcommand skill; and not __fish_seen_subcommand_from install update help" -f -a "update" -d 'Refresh an installed skill bundle to the latest upstream revision'
+complete -c anc -n "__fish_anc_using_subcommand skill; and not __fish_seen_subcommand_from install update help" -f -a "update" -d 'Refresh an installed skill bundle to the latest published version'
 complete -c anc -n "__fish_anc_using_subcommand skill; and not __fish_seen_subcommand_from install update help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from install" -l output -d 'Output format for the result envelope' -r -f -a "text\t''
 json\t''"
@@ -124,7 +125,7 @@ complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcomman
 always\t''
 never\t''"
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from install" -l all -d 'Install into every known host in one invocation'
-complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from install" -l dry-run -d 'Print the resolved git command without spawning. Captures cleanly via `eval $(anc skill install --dry-run <host>)`'
+complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from install" -l dry-run -d 'Read the package record and print the install command, writing nothing. Captures cleanly via `eval $(anc skill install --dry-run <host>)`'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from install" -s q -l quiet -d 'Suppress non-essential output. Default: false (warnings and progress notes are written to stderr). `AGENTNATIVE_QUIET` turns it on for any value but `0`, `false`, `no`, `off`, or empty'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from install" -s v -l verbose -d 'Escalate diagnostic detail. `-v` is shorthand for `--verbose`. Mutually exclusive with `--quiet`; the last flag on the command line wins when both appear. `AGENTNATIVE_VERBOSE` turns it on for any value but `0`, `false`, `no`, `off`, or empty'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from install" -l examples -d 'Print a curated examples block and exit. Pairs with `--output json` (or `--json`) so structured-output consumers can fetch the examples without parsing the full `--help` body'
@@ -137,15 +138,15 @@ complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcomman
 always\t''
 never\t''"
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -l all -d 'Refresh every known host in one invocation'
-complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -l dry-run -d 'Print the resolved commands without spawning'
+complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -l dry-run -d 'Read the package record and print the update command, writing nothing'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -s q -l quiet -d 'Suppress non-essential output. Default: false (warnings and progress notes are written to stderr). `AGENTNATIVE_QUIET` turns it on for any value but `0`, `false`, `no`, `off`, or empty'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -s v -l verbose -d 'Escalate diagnostic detail. `-v` is shorthand for `--verbose`. Mutually exclusive with `--quiet`; the last flag on the command line wins when both appear. `AGENTNATIVE_VERBOSE` turns it on for any value but `0`, `false`, `no`, `off`, or empty'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -l examples -d 'Print a curated examples block and exit. Pairs with `--output json` (or `--json`) so structured-output consumers can fetch the examples without parsing the full `--help` body'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -l json -d 'Emit JSON output. Short alias for `--output json` on subcommands that support it. Per the agent-native convention (`p2-should-json-aliases`), the short form works alongside the canonical `--output` enum'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -l raw -d 'Strip section headers, evidence lines, summary line, and badge hint — emit only `id<TAB>status` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in `--output json` mode'
-complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -s h -l help -d 'Print help'
+complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -s h -l help -d 'Print help (see more with \'--help\')'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from help" -f -a "install" -d 'Install the skill bundle into a host\'s canonical skills directory'
-complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from help" -f -a "update" -d 'Refresh an installed skill bundle to the latest upstream revision'
+complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from help" -f -a "update" -d 'Refresh an installed skill bundle to the latest published version'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
 complete -c anc -n "__fish_anc_using_subcommand help; and not __fish_seen_subcommand_from audit completions emit skill help" -f -a "audit" -d 'Audit a CLI project or binary for agent-readiness'
 complete -c anc -n "__fish_anc_using_subcommand help; and not __fish_seen_subcommand_from audit completions emit skill help" -f -a "completions" -d 'Generate shell completions'
@@ -155,4 +156,4 @@ complete -c anc -n "__fish_anc_using_subcommand help; and not __fish_seen_subcom
 complete -c anc -n "__fish_anc_using_subcommand help; and __fish_seen_subcommand_from emit" -f -a "coverage-matrix" -d 'Render the spec coverage matrix (registry → audits → artifact)'
 complete -c anc -n "__fish_anc_using_subcommand help; and __fish_seen_subcommand_from emit" -f -a "schema" -d 'Print the scorecard JSON Schema (draft 2020-12) to stdout'
 complete -c anc -n "__fish_anc_using_subcommand help; and __fish_seen_subcommand_from skill" -f -a "install" -d 'Install the skill bundle into a host\'s canonical skills directory'
-complete -c anc -n "__fish_anc_using_subcommand help; and __fish_seen_subcommand_from skill" -f -a "update" -d 'Refresh an installed skill bundle to the latest upstream revision'
+complete -c anc -n "__fish_anc_using_subcommand help; and __fish_seen_subcommand_from skill" -f -a "update" -d 'Refresh an installed skill bundle to the latest published version'

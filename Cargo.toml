@@ -1,6 +1,6 @@
 [package]
 name = "agentnative"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 description = "The agent-native CLI linter — audit whether your CLI follows agent-readiness principles"
 license = "MIT OR Apache-2.0"
@@ -11,7 +11,7 @@ keywords = ["cli", "linter", "agent", "ast-grep", "developer-tools"]
 categories = ["command-line-utilities", "development-tools"]
 authors = ["Brett Davies <pm8fp22mbg@privaterelay.appleid.com>"]
 readme = "README.md"
-rust-version = "1.89"
+rust-version = "1.96.0"
 exclude = [
     ".claude/",
     ".context/",
@@ -77,6 +77,12 @@ libc = "0.2"
 # `Rfc3339` well-known description; default `std` feature is required for
 # `OffsetDateTime::now_utc`.
 time = { version = "=0.3.55", default-features = false, features = ["std", "formatting"] }
+
+# `anc skill install` checks the downloaded archive's SHA-256, then gunzips
+# it with the pure-Rust miniz_oxide backend, so no C toolchain joins the
+# default build for one download.
+sha2 = { version = "0.11", default-features = false }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [features]
 default = []

@@ -213,6 +213,32 @@ fn test_completions_bash() {
         .stdout(predicate::str::is_empty().not());
 }
 
+#[test]
+fn test_completions_bash_completes_command_from_path() {
+    let output = cmd()
+        .args(["completions", "bash"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let script = String::from_utf8(output).expect("completions are UTF-8");
+    let block: Vec<&str> = script
+        .lines()
+        .skip_while(|line| line.trim() != "--command)")
+        .take_while(|line| line.trim() != ";;")
+        .collect();
+    assert!(
+        !block.is_empty(),
+        "bash completions carry no --command case"
+    );
+    let block = block.join("\n");
+    assert!(
+        block.contains("compgen -c") && !block.contains("compgen -f"),
+        "--command must complete command names, not files:\n{block}"
+    );
+}
+
 // ── Environment variable test ──────────────────────────────────────
 
 #[test]
@@ -605,6 +631,148 @@ fn code_unwrap_evidence(fixture: &str, extra_args: &[&str]) -> Vec<String> {
         .lines()
         .map(str::to_string)
         .collect()
+}
+
+#[test]
+fn test_multi_file_evidence_follows_path_order_on_every_run() {
+    // Five files each call `std::process::exit`, so a per-process file order
+    // would match path order about once in 120 runs.
+    let path = fixture_path("multi-file-evidence");
+    let expected = ["alpha.rs", "bravo.rs", "charlie.rs", "delta.rs", "echo.rs"];
+    for run in 0..2 {
+        let output = cmd()
+            .args(["audit", &path, "--source", "--output", "json"])
+            .output()
+            .expect("anc should run");
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("output should be valid JSON");
+        let row = parsed["results"]
+            .as_array()
+            .expect("results should be an array")
+            .iter()
+            .find(|r| r["id"].as_str() == Some("p4-process-exit"))
+            .expect("results should include a p4-process-exit row");
+        let files: Vec<String> = row["evidence"]
+            .as_str()
+            .expect("p4-process-exit fail must carry evidence")
+            .lines()
+            .map(|line| {
+                let location = line.split(':').next().expect("evidence line has a path");
+                location.rsplit('/').next().unwrap_or(location).to_string()
+            })
+            .collect();
+        assert_eq!(files, expected, "run {run}: evidence out of path order");
+    }
+}
+
+/// `anc audit <path> --source --output json` with `envs` and `args`: the exit
+/// code and the scorecard with the run's invocation and timing removed.
+fn masked_source_scorecard(
+    path: &str,
+    envs: &[(&str, &str)],
+    args: &[&str],
+) -> (Option<i32>, serde_json::Value) {
+    let output = cmd()
+        .envs(envs.iter().copied())
+        .args(["audit", path, "--source", "--output", "json"])
+        .args(args)
+        .output()
+        .expect("anc should run");
+    let mut card: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|e| panic!("scorecard JSON: {e}; {output:?}"));
+    let run = card["run"].as_object_mut().expect("run block");
+    for key in ["invocation", "started_at", "duration_ms"] {
+        run.remove(key);
+    }
+    (output.status.code(), card)
+}
+
+#[test]
+fn test_source_scorecard_is_the_same_at_every_worker_count() {
+    for fixture in ["multi-file-evidence", "multi-file-python"] {
+        let path = fixture_path(fixture);
+        let at = |jobs: &str| masked_source_scorecard(&path, &[("AGENTNATIVE_JOBS", jobs)], &[]);
+        let one = at("1");
+        assert_eq!(at("2"), one, "{fixture}: 2 workers");
+        assert_eq!(at("8"), one, "{fixture}: 8 workers");
+    }
+}
+
+#[test]
+fn test_agentnative_jobs_sets_jobs_and_the_flag_overrides_it() {
+    let path = fixture_path("multi-file-evidence");
+    let from_env = cmd()
+        .env("AGENTNATIVE_JOBS", "0")
+        .args(["audit", &path, "--source", "--output", "json"])
+        .output()
+        .expect("anc should run");
+    assert_eq!(from_env.status.code(), Some(2), "{from_env:?}");
+    let envelope: serde_json::Value =
+        serde_json::from_slice(&from_env.stderr).expect("usage envelope on stderr");
+    assert_eq!(envelope["argument"], "--jobs <N>", "{envelope}");
+
+    let (_, card) = masked_source_scorecard(&path, &[("AGENTNATIVE_JOBS", "0")], &["--jobs", "2"]);
+    assert!(card["results"].is_array(), "the flag wins: {card}");
+}
+
+#[test]
+fn test_jobs_zero_is_a_usage_error_before_any_audit_runs() {
+    let path = fixture_path("multi-file-evidence");
+    let output = cmd()
+        .args([
+            "audit", &path, "--source", "--output", "json", "--jobs", "0",
+        ])
+        .output()
+        .expect("anc should run");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "no scorecard: {output:?}");
+    let envelope: serde_json::Value =
+        serde_json::from_slice(&output.stderr).expect("usage envelope on stderr");
+    assert_eq!(envelope["error"], "value-validation", "{envelope}");
+    assert_eq!(envelope["argument"], "--jobs <N>", "{envelope}");
+}
+
+/// Relies on an 8 MiB main-thread stack, which Windows does not give.
+#[test]
+#[cfg(unix)]
+fn test_deeply_nested_file_audits_the_same_on_a_worker_thread() {
+    // code-unwrap's walk recurses once per tree level: in a debug build 4000
+    // nested parentheses need about 4 MiB of stack, over a spawned thread's
+    // 2 MiB default and well under the main thread's 8 MiB.
+    let depth = 4000;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir(tmp.path().join("src")).expect("src dir");
+    std::fs::write(
+        tmp.path().join("Cargo.toml"),
+        "[package]\nname = \"deep\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .expect("write Cargo.toml");
+    std::fs::write(tmp.path().join("src/main.rs"), "mod deep;\nfn main() {}\n")
+        .expect("write main.rs");
+    let nested = format!(
+        "pub fn f(x: Option<u8>) -> u8 {{\n    {}x.unwrap(){}\n}}\n",
+        "(".repeat(depth),
+        ")".repeat(depth)
+    );
+    std::fs::write(tmp.path().join("src/deep.rs"), nested).expect("write deep.rs");
+
+    let path = tmp.path().to_str().expect("utf8 path");
+    let (one_code, one) = masked_source_scorecard(path, &[], &["--jobs", "1"]);
+    let (two_code, two) = masked_source_scorecard(path, &[], &["--jobs", "2"]);
+    assert_eq!(two_code, one_code);
+    assert_eq!(two, one);
+    let unwrap = one["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .find(|row| row["id"] == "code-unwrap")
+        .expect("a code-unwrap row");
+    assert!(
+        unwrap["evidence"]
+            .as_str()
+            .is_some_and(|evidence| evidence.contains("deep.rs:2:")),
+        "the nested call is reported: {unwrap}"
+    );
 }
 
 #[test]
@@ -1041,16 +1209,15 @@ fn test_subcommand_flag_alone_injects_audit() {
 
 #[test]
 fn test_command_flag_value_matching_subcommand_name() {
-    // `anc --command audit` — `audit` is the value of `--command`. Should
-    // try to resolve a binary named "audit" on PATH (which doesn't exist on
-    // a typical system) and surface a clean "not found" error.
+    // `anc --command emit`: `emit` is the value of `--command`. Should try
+    // to resolve a binary named "emit" on PATH and surface a clean "not
+    // found" error. `emit` rather than `audit`, which macOS ships as
+    // `/usr/sbin/audit`.
     cmd()
-        .args(["--command", "audit"])
+        .args(["--command", "emit"])
         .assert()
         .code(2)
-        .stderr(predicate::str::contains(
-            "command 'audit' not found on PATH",
-        ));
+        .stderr(predicate::str::contains("command 'emit' not found on PATH"));
 }
 
 // ── POSIX `--` separator ─────────────────────────────────────────
@@ -1121,6 +1288,98 @@ fn test_broken_python_fixture() {
     );
 }
 
+#[test]
+fn test_mixed_language_source_pass_folds_shared_audits() {
+    // Rust and Python each run an audit under these ids. A source audit that
+    // takes findings its language was never prepared with trips a debug
+    // assertion, which this debug binary turns into a panic.
+    let path = fixture_path("mixed-no-root");
+    let output = cmd()
+        .args(["audit", &path, "--source", "--output", "json"])
+        .output()
+        .expect("anc should run");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_ne!(
+        output.status.code(),
+        Some(RUST_PANIC_EXIT_CODE),
+        "anc panicked: {stderr}"
+    );
+    assert!(!stderr.contains("panicked"), "anc panicked: {stderr}");
+
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("output should be valid JSON");
+    let results = parsed["results"]
+        .as_array()
+        .expect("results should be an array");
+    for audit_id in ["p6-no-color", "p4-enumerate-valid-set", "p6-sigterm"] {
+        let rows = results
+            .iter()
+            .filter(|r| r["audit_id"].as_str() == Some(audit_id))
+            .count();
+        assert_eq!(rows, 1, "{audit_id} must fold into one row, got {rows}");
+    }
+}
+
+// ── p8-should-bundle-exists rows ───────────────────────────────────
+
+const BUNDLE_WITH_FRONTMATTER: &str = "---\nname: tool\n---\n\n# tool\n";
+
+/// The `(audit_id, status)` of every `p8-should-bundle-exists` row anc reports
+/// for a directory holding `files`.
+fn bundle_rows(files: &[(&str, &str)], flags: &[&str]) -> Vec<(String, String)> {
+    let dir = integration_tempdir();
+    for (name, body) in files {
+        std::fs::write(dir.join(name), body).expect("write repo file");
+    }
+    let output = cmd()
+        .arg("audit")
+        .arg(&dir)
+        .args(flags)
+        .args(["--output", "json"])
+        .output()
+        .expect("spawn anc");
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON scorecard");
+    parsed["results"]
+        .as_array()
+        .expect("results array")
+        .iter()
+        .filter(|row| row["id"] == "p8-should-bundle-exists")
+        .map(|row| {
+            (
+                row["audit_id"].as_str().expect("audit_id").to_string(),
+                row["status"].as_str().expect("status").to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn bundle_requirement_gets_one_row_from_p8_bundle_exists() {
+    let cases: [(&[(&str, &str)], &str); 4] = [
+        (&[("SKILL.md", BUNDLE_WITH_FRONTMATTER)], "pass"),
+        (&[("AGENTS.md", BUNDLE_WITH_FRONTMATTER)], "pass"),
+        (&[("AGENTS.md", "# tool\n")], "warn"),
+        (&[("README.md", "# tool\n")], "opt_out"),
+    ];
+    for (files, status) in cases {
+        assert_eq!(
+            bundle_rows(files, &[]),
+            [("p8-bundle-exists".to_string(), status.to_string())],
+            "repo files: {files:?}"
+        );
+    }
+}
+
+#[test]
+fn principle_6_reports_no_row_for_the_bundle_requirement() {
+    let rows = bundle_rows(
+        &[("SKILL.md", BUNDLE_WITH_FRONTMATTER)],
+        &["--principle", "6"],
+    );
+    assert!(rows.is_empty(), "rows under --principle 6: {rows:?}");
+}
+
 /// Convention enforcement: audit_x() functions must return AuditStatus, not AuditResult.
 ///
 /// The Audit trait's run() method is the sole constructor of AuditResult. If audit_x()
@@ -1154,7 +1413,7 @@ fn test_audit_profile_echoed_in_json_output() {
     let json_str = String::from_utf8(output).expect("utf8 stdout");
     let parsed: serde_json::Value = serde_json::from_str(&json_str).expect("valid JSON");
     assert_eq!(parsed["audit_profile"], "human-tui");
-    assert_eq!(parsed["schema_version"], "0.9");
+    assert_eq!(parsed["schema_version"], "0.10");
 }
 
 #[test]
@@ -1340,7 +1599,7 @@ fn test_scorecard_json_has_stable_top_level_keys() {
     );
 
     // Fixed enumerations also pin against the renderer contract.
-    assert_eq!(obj["schema_version"], "0.9");
+    assert_eq!(obj["schema_version"], "0.10");
 }
 
 #[test]
@@ -1564,9 +1823,11 @@ fn convention_audit_result_constructed_only_in_run_body() {
 
 // ── JSON envelope intercept (p2-must-json-errors) ─────────────────
 
-/// Bad invocation under `--output json` MUST emit a JSON envelope with
-/// `error`, `kind`, and `message`. Without this, agents that pinned to JSON
-/// can't recover failure mode without a separate text parser.
+/// Bad invocation under `--output json` MUST emit a JSON envelope whose
+/// fields fill the three roles `p2-must-json-errors` names: an error class, a
+/// machine-matchable code, and a human message (here `error`, `kind`, and
+/// `message`). Without this, agents that pinned to JSON can't recover failure
+/// mode without a separate text parser.
 #[test]
 fn test_bad_invocation_emits_json_error_envelope() {
     let assert = cmd()
@@ -1854,4 +2115,396 @@ fn a_boolean_env_var_is_on_for_any_value_but_a_falsey_one() {
             "AGENTNATIVE_QUIET={off:?} is no -q"
         );
     }
+}
+
+// ── Inherited environment ──────────────────────────────────────────
+
+/// A token exported for `anc web` stays with anc: the binary an audit
+/// spawns, which could be anyone's, starts without it.
+#[test]
+#[cfg(unix)]
+fn an_audited_binary_never_inherits_the_web_token() {
+    let dump = tempfile::NamedTempFile::new().expect("temp file");
+    cmd()
+        .args([
+            "audit",
+            &fixture_path("env-dump/probe.sh"),
+            "--output",
+            "json",
+        ])
+        .env("ANC_WEB_TOKEN", "fixture-token-must-not-leak")
+        .env("ANC_TEST_ENV_DUMP", dump.path())
+        .output()
+        .expect("anc runs");
+    let seen = std::fs::read_to_string(dump.path()).expect("the fixture's dump");
+    assert!(
+        seen.contains("ANC_TEST_ENV_DUMP="),
+        "the fixture never ran: {seen:?}"
+    );
+    assert!(
+        !seen.contains("ANC_WEB_TOKEN") && !seen.contains("fixture-token-must-not-leak"),
+        "an audited binary inherited the web token:\n{seen}"
+    );
+}
+
+/// A probe never reaches a display, so a GUI app run as `tool -V` cannot
+/// open a window, even on a headless X server the operator's shell exports.
+#[test]
+#[cfg(unix)]
+fn an_audited_binary_never_inherits_a_display() {
+    let dump = tempfile::NamedTempFile::new().expect("temp file");
+    cmd()
+        .args([
+            "audit",
+            &fixture_path("env-dump/probe.sh"),
+            "--output",
+            "json",
+        ])
+        .env("DISPLAY", ":99")
+        .env("WAYLAND_DISPLAY", "wayland-99")
+        .env("XAUTHORITY", "/fixture/.Xauthority")
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/fixture/bus")
+        .env("ANC_TEST_ENV_DUMP", dump.path())
+        .output()
+        .expect("anc runs");
+    let seen = std::fs::read_to_string(dump.path()).expect("the fixture's dump");
+    assert!(
+        seen.contains("ANC_TEST_ENV_DUMP="),
+        "the fixture never ran: {seen:?}"
+    );
+    let operators = [
+        "DISPLAY=:99",
+        "WAYLAND_DISPLAY=wayland-99",
+        "XAUTHORITY=/fixture/.Xauthority",
+        "DBUS_SESSION_BUS_ADDRESS=unix:path=/fixture/bus",
+    ];
+    let leaked: Vec<&str> = seen
+        .lines()
+        .filter(|line| {
+            operators.contains(line)
+                || line.starts_with("DISPLAY=")
+                || line.starts_with("XAUTHORITY=")
+        })
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "an audited binary inherited a display: {leaked:?}"
+    );
+    // Unset, a Wayland or D-Bus client connects to the default socket in
+    // $XDG_RUNTIME_DIR, so both point at an address nothing listens on.
+    for unreachable in [
+        "WAYLAND_DISPLAY=/dev/null",
+        "DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null",
+    ] {
+        assert!(
+            seen.lines().any(|line| line == unreachable),
+            "an audited binary was not given {unreachable}:\n{seen}"
+        );
+    }
+}
+
+// ── Probe lifetime ─────────────────────────────────────────────────
+
+/// The pids the `probe-leftovers` fixture appended to `file`.
+#[cfg(unix)]
+fn recorded_pids(file: &std::path::Path) -> Vec<libc::pid_t> {
+    std::fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.trim().parse().ok())
+        .collect()
+}
+
+/// Of `pids`, the processes still alive once a killed one has had time to
+/// be reaped. Each survivor is then killed, so a failing test leaves nothing
+/// behind.
+#[cfg(unix)]
+fn survivors(pids: &[libc::pid_t]) -> Vec<libc::pid_t> {
+    use std::time::{Duration, Instant};
+
+    // SAFETY: signal 0 only checks that the process exists.
+    let is_alive = |pid: libc::pid_t| unsafe { libc::kill(pid, 0) == 0 };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut alive = pids.to_vec();
+    alive.retain(|&pid| is_alive(pid));
+    while !alive.is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        alive.retain(|&pid| is_alive(pid));
+    }
+    for &pid in &alive {
+        // SAFETY: kill only sends a signal.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    alive
+}
+
+/// Start `anc audit` on a fixture whose every probe hangs, with each signal
+/// in `ignored` set to be ignored, as `nohup` sets SIGHUP, and `env` added to
+/// anc's environment, and return once a probe is running.
+#[cfg(unix)]
+fn audit_until_a_probe_runs(
+    pids: &std::path::Path,
+    ignored: &'static [libc::c_int],
+    env: &[(&str, &str)],
+) -> std::process::Child {
+    use std::os::unix::process::CommandExt;
+    use std::time::{Duration, Instant};
+
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_anc"));
+    command
+        .args([
+            "audit",
+            &fixture_path("probe-leftovers/probe.sh"),
+            "--output",
+            "json",
+        ])
+        .env("AGENTNATIVE_HOME_CONFIG", common::empty_home_config())
+        .env("ANC_TEST_PID_FILE", pids)
+        .env("ANC_TEST_PROBE_HANG", "1")
+        .envs(env.iter().copied())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // SAFETY: the closure runs between fork and exec and calls only signal,
+    // which is async-signal-safe.
+    unsafe {
+        command.pre_exec(move || {
+            for &signal in ignored {
+                libc::signal(signal, libc::SIG_IGN);
+            }
+            Ok(())
+        });
+    }
+    let anc = command.spawn().expect("anc starts");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while recorded_pids(pids).len() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    anc
+}
+
+/// Interrupting anc while a probe runs ends the probe and what it started,
+/// not only anc, and anc still dies by the signal it was sent.
+#[test]
+#[cfg(unix)]
+fn interrupting_an_audit_ends_the_probe_it_was_running() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let pids = tempfile::NamedTempFile::new().expect("temp file");
+    let mut anc = audit_until_a_probe_runs(pids.path(), &[], &[]);
+    // SAFETY: kill only sends a signal.
+    unsafe { libc::kill(anc.id() as libc::pid_t, libc::SIGINT) };
+    let status = anc.wait().expect("anc exits");
+
+    let started = recorded_pids(pids.path());
+    let survivors = survivors(&started);
+    assert!(!started.is_empty(), "no probe ran before the deadline");
+    assert_eq!(
+        status.signal(),
+        Some(libc::SIGINT),
+        "anc exited with {status:?}"
+    );
+    assert!(
+        survivors.is_empty(),
+        "these probe processes outlived the interrupted audit: {survivors:?}"
+    );
+}
+
+/// A signal anc was started ignoring stays ignored, and the others still
+/// end the running probe.
+#[test]
+#[cfg(unix)]
+fn a_signal_anc_was_started_ignoring_stays_ignored() {
+    use std::os::unix::process::ExitStatusExt;
+    use std::time::Duration;
+
+    let pids = tempfile::NamedTempFile::new().expect("temp file");
+    let mut anc = audit_until_a_probe_runs(pids.path(), &[libc::SIGINT], &[]);
+    // SAFETY: kill only sends a signal.
+    unsafe { libc::kill(anc.id() as libc::pid_t, libc::SIGINT) };
+    std::thread::sleep(Duration::from_millis(300));
+    let after_interrupt = anc.try_wait().expect("anc's status");
+    // SAFETY: kill only sends a signal.
+    unsafe { libc::kill(anc.id() as libc::pid_t, libc::SIGTERM) };
+    let status = anc.wait().expect("anc exits");
+
+    let started = recorded_pids(pids.path());
+    let survivors = survivors(&started);
+    assert!(
+        after_interrupt.is_none(),
+        "an ignored SIGINT ended anc: {after_interrupt:?}"
+    );
+    assert_eq!(
+        status.signal(),
+        Some(libc::SIGTERM),
+        "anc exited with {status:?}"
+    );
+    assert!(
+        survivors.is_empty(),
+        "these probe processes outlived the terminated audit: {survivors:?}"
+    );
+}
+
+/// A SIGKILL to anc reaches no handler, so the running probe is set to die
+/// with anc instead. What the probe started is not covered.
+#[test]
+#[cfg(target_os = "linux")]
+fn killing_anc_ends_the_probe_it_was_running() {
+    let pids = tempfile::NamedTempFile::new().expect("temp file");
+    let mut anc = audit_until_a_probe_runs(pids.path(), &[], &[]);
+    // SAFETY: kill only sends a signal.
+    unsafe { libc::kill(anc.id() as libc::pid_t, libc::SIGKILL) };
+    anc.wait().expect("anc exits");
+
+    let started = recorded_pids(pids.path());
+    let survivors = survivors(&started);
+    let probe = *started.get(1).expect("the probe recorded its own pid");
+    assert!(
+        !survivors.contains(&probe),
+        "the probe {probe} outlived anc"
+    );
+}
+
+/// A signal that ends anc while a probe runs also ends what the probe moved
+/// out of its process group, which anc adopted as the probe died.
+#[test]
+#[cfg(target_os = "linux")]
+fn terminating_an_audit_ends_what_a_probe_moved_out_of_its_group() {
+    use std::time::{Duration, Instant};
+
+    let pids = tempfile::NamedTempFile::new().expect("temp file");
+    let mut anc = audit_until_a_probe_runs(pids.path(), &[], &[("ANC_TEST_PROBE_SETSID", "1")]);
+    let started = recorded_pids(pids.path());
+    // The fixture records the leftover's pid when it forks it, before the
+    // leftover calls `setsid`, and until then the group kill would end it.
+    let left_its_group = || {
+        // SAFETY: getpgid only reads another process's group.
+        let pgid = unsafe { libc::getpgid(started[0]) };
+        pgid > 0 && pgid != started[1]
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while started.len() == 2 && !left_its_group() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let escaped = started.len() == 2 && left_its_group();
+    // SAFETY: kill only sends a signal.
+    unsafe { libc::kill(anc.id() as libc::pid_t, libc::SIGTERM) };
+    anc.wait().expect("anc exits");
+
+    let survivors = survivors(&started);
+    assert!(
+        escaped,
+        "the leftover never left the probe's group: {started:?}"
+    );
+    assert!(
+        survivors.is_empty(),
+        "these processes outlived the terminated audit: {survivors:?}"
+    );
+}
+
+/// A process a probe moves out of its process group with `setsid`, as a
+/// detached GUI app does, escapes the group kill. On Linux anc adopts it as
+/// a child subreaper and ends it with the probe.
+#[test]
+#[cfg(target_os = "linux")]
+fn an_audit_ends_what_a_probe_moved_out_of_its_group() {
+    let pids = tempfile::NamedTempFile::new().expect("temp file");
+    cmd()
+        .args([
+            "audit",
+            &fixture_path("probe-leftovers/probe.sh"),
+            "--output",
+            "json",
+        ])
+        .env("ANC_TEST_PID_FILE", pids.path())
+        .env("ANC_TEST_PROBE_SETSID", "1")
+        .output()
+        .expect("anc runs");
+    let started = recorded_pids(pids.path());
+    let survivors = survivors(&started);
+    assert!(!started.is_empty(), "the fixture never ran");
+    assert!(
+        survivors.is_empty(),
+        "these processes outlived the audit: {survivors:?}"
+    );
+}
+
+/// Where anc is no child subreaper, as on macOS, nothing ends a process a
+/// probe moves out of its group with `setsid`, so one left holding the
+/// probe's output must not keep the audit waiting on that output.
+#[test]
+#[cfg(unix)]
+fn a_leftover_holding_a_probes_output_does_not_hold_the_audit() {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pids = dir.path().join("pids");
+    let escaped = dir.path().join("escaped");
+    let tool = dir.path().join("tool");
+    // `setsid(1)` is Linux-only; perl's POSIX::setsid runs on macOS too. The
+    // tool exits only once its child has left the group, so the probe's kill
+    // can never reach the child before it detaches.
+    let script = format!(
+        "#!/bin/sh\n\
+         perl -MPOSIX -e 'pipe(my $r, my $w) or die; my $pid = fork() // die; \
+         if ($pid == 0) {{ close $r; POSIX::setsid() or die; \
+         open(my $f, q{{>>}}, q{{{escaped}}}) or die; print $f \"$$ \", getpgrp(), \"\\n\"; close $f; \
+         close $w; sleep 300; exit 0 }} \
+         close $w; <$r>; open(my $p, q{{>>}}, q{{{pids}}}) or die; print $p \"$pid\\n\"; close $p;'\n\
+         echo \"usage: tool [--help] [--version]\"\n",
+        escaped = escaped.display(),
+        pids = pids.display()
+    );
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o755)
+        .open(&tool)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, script.as_bytes()))
+        .expect("write the tool");
+
+    let mut anc = std::process::Command::new(env!("CARGO_BIN_EXE_anc"))
+        .args([
+            "audit",
+            tool.to_str().expect("utf-8 path"),
+            "--output",
+            "json",
+        ])
+        .env("AGENTNATIVE_HOME_CONFIG", common::empty_home_config())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("anc starts");
+    let started = Instant::now();
+    let bound = Duration::from_secs(30);
+    let ended = loop {
+        if anc.try_wait().expect("anc's status").is_some() {
+            break true;
+        }
+        if started.elapsed() >= bound {
+            let _ = anc.kill();
+            let _ = anc.wait();
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let leftovers = recorded_pids(&pids);
+    let groups: Vec<(i64, i64)> = std::fs::read_to_string(&escaped)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace().map(|t| t.parse::<i64>().ok());
+            Some((it.next()??, it.next()??))
+        })
+        .collect();
+    survivors(&leftovers);
+    assert!(!leftovers.is_empty(), "the tool never ran");
+    assert!(
+        groups.len() == leftovers.len() && groups.iter().all(|(pid, pgrp)| pid == pgrp),
+        "the leftover never left the probe's group: {groups:?}"
+    );
+    assert!(
+        ended,
+        "anc audit was still running after {bound:?}, held by a leftover with the probe's output"
+    );
 }

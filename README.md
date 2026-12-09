@@ -44,8 +44,10 @@ Releases up to 0.6.0 carry no attestation; compare those against the release's `
 
 ## Install the skill
 
-`anc` ships a companion skill bundle (`agentnative-skill`) that teaches AI coding agents how to operate the linter and
-where to apply the principles. Install it with one command per host:
+`anc` installs a companion skill package, published at [anc.dev/skill](https://anc.dev/skill), that teaches AI coding
+agents how to operate the linter and where to apply the principles. The install downloads the package, checks its length
+and SHA-256 against the record at `https://anc.dev/skill.json`, and writes it only when every check passes. It needs
+`curl` on `PATH`. Install it with one command per host:
 
 ```bash
 anc skill install claude_code   # ~/.claude/skills/agent-native-cli
@@ -56,11 +58,14 @@ anc skill install kiro          # ~/.kiro/skills/agent-native-cli      (Kiro)
 anc skill install opencode      # ~/.config/opencode/skills/agent-native-cli
 ```
 
-Inspect the resolved command before running it:
+`anc skill update <host>` replaces an install with the current package, so local edits in the install directory are
+lost. `anc skill install --all` and `anc skill update --all` cover every host from one download.
+
+Inspect the command before running it. A dry run reads the record, prints the command, and writes nothing:
 
 ```bash
 anc skill install --dry-run claude_code
-# git clone --depth 1 https://github.com/brettdavies/agentnative-skill.git /home/you/.claude/skills/agent-native-cli
+# anc skill install claude_code
 ```
 
 JSON output (modes `dry-run` and `install`, success and error) shares one envelope shape. Agents parse the same fields
@@ -70,13 +75,13 @@ on every outcome:
 anc skill install --dry-run claude_code --output json
 ```
 
-If the site adds a host before this `anc` release knows about it, fall back to a manual `git clone`:
+If the site adds a host before this `anc` release knows about it, or `curl` is not available, follow the manual
+installation steps on [anc.dev/skill](https://anc.dev/skill), which verify the download before unpacking it.
 
-```bash
-git clone --depth 1 https://github.com/brettdavies/agentnative-skill.git <host-skills-dir>/agent-native-cli
-```
-
-The host map is hardcoded in this binary; new hosts ship via patch release after the site updates `skill.json`.
+The destinations are compiled into this binary; new hosts ship in the `anc` release after the site publishes them. An
+install failure names a `reason` (`curl-not-found`, `record-unreadable`, `record-invalid`, `download-failed`,
+`digest-mismatch`, `package-invalid`, or a destination reason), and `AGENTS.md` § Skill install gives each one's retry
+answer.
 
 ## Quick Start
 
@@ -139,9 +144,9 @@ domain_verbs = ["post", "like", "repost", "timeline"]
 
 ### The settings
 
-`json_probe`: `p2-must-output-flag` accepts an output flag that takes a format, `--output`, `--format`, or
-`--output-format` where its definition names `json`, and the `--json` and `--jsonl` aliases the spec names, when an
-option definition in the help declares one. It checks the flag by passing `json` to it (an alias goes alone), spelled as
+`json_probe`: `p2-must-output-flag` accepts `--output`, a `--format` or `--output-format` whose definition names `json`,
+and the `--json` and `--jsonl` aliases the spec names, when an option definition in the help declares one. It checks
+the flag by passing `json` to it (an alias goes alone), spelled as
 the help prints it, beside `--help` and `--version`, the only calls `anc` makes unprompted. A `--json` that takes a
 value, such as a field list, is not the alias. Most tools answer those calls in text, and then the row is `skip`: `anc`
 could not check, so the row is not scored. A declared probe is the call `anc` runs instead, exactly as written: no
@@ -164,22 +169,38 @@ not list leaves the row failing, and the evidence says so. A built-in `schema` s
 lowercase. The nearest file that declares `schema_command` supplies it, and an empty list declares nothing.
 
 `confirm_flags`: `p5-must-force-yes` requires each destructive subcommand's own `--help` to list a confirmation flag.
-The built-in names are `--force`, `--yes`, `-y`, `-f`, `--auto-approve`, `--assume-yes`, and `--confirm`. A declared
-flag counts beside them, and only where the subcommand's `--help` lists it, so a declaration names the flag and cannot
-stand in for one. Built-in and declared names match whole: `-f` does not match `-force-copy`. In a help that declares no
-double-dash name, a single-dash name matches its double-dash spelling, so terraform's `-auto-approve` meets the built-in
-`--auto-approve` without a declaration, and a declared `--noconfirm` meets a listed `-noconfirm`. An entry written
-without dashes is read as a flag: `noconfirm` is `--noconfirm`, and `y` is `-y`. A pass that needed a declared flag says
-so in the row's evidence, naming the subcommand, the flag, and the file:
+The built-in names are `--force`, `--yes`, `-y`, and `-f`. `--auto-approve`, `--assume-yes`, and `--confirm` count when
+the subcommand's help line says the flag confirms without a prompt. A declared flag counts beside them under the same
+test: the subcommand's `--help` lists it and its help line says it confirms without a prompt, so a declaration names the
+flag and cannot stand in for one. A listed flag whose help line says anything else is not applied, and a failing row
+says so: `` In `destroy`, `--nuke` in .anc.toml [p5].confirm_flags was not applied: its help does not describe
+confirming without a prompt. `` Built-in and declared names match whole: `-f` does not match `-force-copy`. In a help
+that declares no double-dash name, a single-dash name matches its double-dash spelling, so terraform's `-auto-approve`
+meets the built-in `--auto-approve` without a declaration, and a declared `--noconfirm` meets a listed `-noconfirm`. An
+entry written without dashes is read as a flag: `noconfirm` is `--noconfirm`, and `y` is `-y`. A pass that needed a
+declared flag says so in the row's evidence, naming the subcommand, the flag, and the file:
 `destroy accepts --noconfirm via .anc.toml [p5].confirm_flags`.
 
-`not_destructive`: `p5-must-force-yes` treats a subcommand as destructive by its name (`delete`, `rm`, `purge`, `clean`,
-and names built on them). A tool whose `clean` clears regenerable caches, for one, declares it here, and the audit
-leaves it out of the destructive set. Entries are lowercase; they are compared with the lowercased subcommand name. The
-row's evidence names each subcommand left out and the file that declared it:
-`declared not destructive: clean via .anc.toml [p5].not_destructive`. When every destructive subcommand is declared, the
-row is `skip`, as for a tool with none. A declared subcommand still counts as a write for
+`not_destructive`: P5 defines a destructive operation by its effect: it deletes or overwrites data the tool cannot
+regenerate, or modifies many records at once. `p5-must-force-yes` can only read a name, so it treats a subcommand as
+destructive by its name (`delete`, `rm`, `purge`, `clean`, and names built on them). A tool whose `clean` clears
+regenerable caches, for one, declares it here, and the audit applies that as the author's claim and leaves it out of the
+destructive set. A false declaration is the author's published statement. Entries are lowercase; they are compared with
+the lowercased subcommand name. The row's evidence names each subcommand left out and the file that declared it,
+`declared not destructive: clean via .anc.toml [p5].not_destructive`, and its `waivers` field lists them as
+`{subcommand, file}`. Text mode prints that evidence under the row, on a pass as well. When every destructive subcommand
+is declared, the row is `skip`, as for a tool with none. A declared subcommand still counts as a write for
 `p5-must-read-write-distinction`, because clearing a cache changes state.
+
+An entry that is not lowercase, or that names no subcommand the help lists, is not applied, and the row's evidence says
+so: `` `Clean` in .anc.toml [p5].not_destructive was not applied: entries are lowercase, so write `clean` `` or
+`` `rmdir` in .anc.toml [p5].not_destructive was not applied: the help lists no such subcommand ``. An entry for a
+listed subcommand whose name does not read as destructive has nothing to waive and changes nothing.
+
+`anc` refuses an entry for `delete`, `destroy`, `purge`, or `wipe`, in any case and whether or not the help lists it. P5
+says a declaration cannot cover those names, so the subcommand stays in the audit and needs a confirmation flag. The
+row's evidence says `` `delete` in .anc.toml [p5].not_destructive was refused `` and gives that reason. The refusal
+compares the whole name: `delete-key` or `purge-cache` can still be declared.
 
 `domain_verbs`: `p6-may-standard-names` passes when most subcommand names are standard verbs. A declared verb counts
 beside the built-in list. Entries are lowercase; they are compared with the lowercased subcommand name. A pass that
@@ -346,11 +367,11 @@ agentnative audits your CLI against eight agent-readiness principles:
 | # | Principle | What It Means |
 | - | --------- | ------------- |
 | P1 | Non-Interactive by Default | No prompts, no browser popups, stdin from `/dev/null` works |
-| P2 | Structured Output | `--output json` exists, produces valid JSON, and the shape is discoverable via `schema` subcommand or `--schema` flag |
+| P2 | Structured Output | `--output json` exists, produces valid JSON, and the output schema is discoverable at runtime (`schema` subcommand or `--schema` flag) |
 | P3 | Progressive Help | `--help` has examples, `--version` works |
 | P4 | Actionable Errors | Structured error types, named exit codes, no `.unwrap()` |
 | P5 | Safe Retries | `--dry-run` for write operations |
-| P6 | Composable Structure | SIGPIPE handled, NO_COLOR respected, shell completions, `AGENTS.md`, SIGTERM cleanup |
+| P6 | Composable Structure | SIGPIPE handled, NO_COLOR respected, shell completions, SIGTERM cleanup |
 | P7 | Bounded Responses | `--quiet` flag, no unbounded list output, clamped pagination |
 | P8 | Discoverable Skill Bundle | Top-level `AGENTS.md` / `SKILL.md` with YAML frontmatter, `tool skill install [<host>]` for agent runtimes |
 
@@ -358,36 +379,42 @@ agentnative audits your CLI against eight agent-readiness principles:
 
 ```text
 P1 — Non-Interactive by Default
-  [PASS] Non-interactive by default (p1-non-interactive)
-  [PASS] Flags advertise env-var bindings in --help (p1-env-hints)
-  [PASS] Secret-bearing flags expose stdin or *-file companion (p1-secret-non-leaky-path)
-  [PASS] TTY detection for color output (p1-tty-detection-source)
-  [PASS] No interactive prompt dependencies (p1-non-interactive-source)
+  [PASS] Non-interactive by default (p1-must-no-interactive) (must)
+  [PASS] Flags advertise env-var bindings in --help (p1-must-env-var) (must)
+  [PASS] Secret-bearing flags expose stdin or *-file companion (p1-must-secret-non-leaky-path) (must)
+  [N/A ] Headless auth supported (p1-must-no-browser) (must)
+         No call into a browser-launching crate (open, opener, webbrowser) found. The requirement applies to tools that authenticate through a browser-based flow; static credentials fall under p1-must-secret-non-leaky-path.
+  [N/A ] Prompt calls guarded by a stdin TTY check (p1-should-tty-detection) (should)
+         No call into a prompt library (dialoguer, inquire, rpassword, rustyline) found, so there is no prompt to suppress.
+  [PASS] No interactive prompt dependencies (p1-must-no-interactive) (must)
 
 P2 — Structured Output
-  [PASS] Structured-output CLI exposes its schema at runtime (p2-schema-print)
-  [PASS] --json / --jsonl short aliases for --output (p2-json-aliases)
-  [PASS] Output schema exported to a stable file path (p2-schema-file)
+  [PASS] Structured-output CLI exposes its schema at runtime (p2-must-schema-print) (must)
+  [PASS] --json / --jsonl short aliases for --output (p2-should-json-aliases) (should)
+  [PASS] Output schema exported to a stable file path (p2-should-schema-file) (should)
 
 P6 — Composable Structure
-  [PASS] Handles SIGPIPE gracefully (p6-sigpipe)
-  [PASS] Subcommand verbs follow community-standard names (p6-standard-names)
-  [PASS] Long-running CLI handles SIGTERM (p6-sigterm)
-  [PASS] Shell completions support (p6-completions)
+  [PASS] Handles SIGPIPE gracefully (p6-must-sigpipe) (must)
+  [PASS] Subcommand verbs follow community-standard names (p6-may-standard-names) (may)
+  [PASS] TTY detection for color output (p6-must-no-color) (must)
+  [PASS] Long-running CLI handles SIGTERM (p6-must-sigterm) (must)
+  [PASS] Shell completions support (p6-must-completions) (must)
 
 P8 — Discoverable Skill Bundles
-  [PASS] Skill bundle has install path (`tool skill install [<host>]`) (p8-bundle-install)
-  [PASS] Top-level AGENTS.md / SKILL.md bundle present (p8-bundle-exists)
+  [PASS] Skill bundle has install path (`tool skill install [<host>]`) (p8-must-bundle-install) (must)
+  [PASS] Top-level AGENTS.md / SKILL.md bundle present (p8-should-bundle-exists) (should)
 
 Code Quality
   [PASS] No .unwrap() in source (code-unwrap)
 
-69 audits: 59 pass, 0 warn, 0 fail, 0 opt_out, 0 n_a, 10 skip, 0 error
+70 audits: 60 pass, 0 warn, 0 fail, 0 opt_out, 2 n_a, 8 skip, 0 error
 
 🏆 Score: 100% — your tool qualifies for the agent-native badge.
    Embed in your README:
      [![agent-native](https://anc.dev/badge/anc.svg)](https://anc.dev/score/anc)
    Convention: https://anc.dev/badge
+
+exit 0: every applicable audit passed
 ```
 
 The badge hint appears in `text` output when a tool scores at or above the 70% eligibility floor. Below the floor, `anc`
@@ -407,6 +434,34 @@ agentnative uses three layers to analyze your CLI:
 
 `--binary` and `--source` are useful when one layer regresses and you want a focused gate (CI step for source quality,
 release-gate against the compiled artifact). Without either flag, all three layers run together.
+
+### How a behavioral probe runs
+
+`anc` runs the binary directly, never through a shell, with stdin closed, a timeout, and a fixed terminal: `TERM=dumb`,
+`COLUMNS=80`, `PAGER=cat`, and `NO_COLOR=1`. A probe inherits the rest of your environment except `ANC_WEB_TOKEN` and
+your display and desktop session bus. `DISPLAY`, `XAUTHORITY`, and `WAYLAND_SOCKET` are removed, and `WAYLAND_DISPLAY`
+and `DBUS_SESSION_BUS_ADDRESS` point at `/dev/null`, because a client left without them connects to the default socket
+in `$XDG_RUNTIME_DIR`. On Linux and other X11 or Wayland systems, a GUI app probed with a flag it does not handle cannot
+open a window or start a session service. On macOS a GUI app reaches the window server without any environment variable,
+so there the process groups below are the containment.
+
+On Unix each probe runs in a process group of its own. When the probe exits or times out, `anc` kills the group, so a
+launcher that exits while the app it started keeps running takes the app with it. On Linux `anc` is also a child
+subreaper while it audits: a process a probe moves out of its group, with `setsid` or a double fork as a detached GUI
+app does, is reparented to `anc` and killed when the probe ends. macOS has no equivalent.
+
+An interrupt, hangup, quit, or terminate signal sent to `anc` kills every running probe group before `anc` exits; a
+signal `anc` was started ignoring, as under `nohup`, stays ignored. On Linux the handler also kills what the running
+probe has already moved out of its group; elsewhere it does not reach such a process. A `SIGKILL` sent to `anc`, or to
+its process group, reaches no probe group; on Linux the running probe itself is set to die with `anc`, but not what it
+started, so send `SIGTERM` first.
+
+`p3-version` runs `--version`, then a short alias (`-V`, `-v`, `-version`) only where the help declares it as a version
+flag: on the `--version` definition, as in `-v, --version  Print version` or `--version (-V)  Print version`, or with a
+description that names the version, as in less's `-V  ........  --version`. `-v, --verbose` declares no version alias.
+An alias the help does not declare is never run. `p3-must-version` judges `--version` alone, and
+`p3-should-version-short` judges the aliases, so a working `--version` with no alias passes the first row and warns on
+the second. A `--version` that times out or crashes fails the first row and runs no alias, so the second row skips.
 
 ### How behavioral audits read `--help`
 
@@ -431,15 +486,25 @@ spelling:
 | `-h,-H,--help,-help,-usage,/? = Print usage information and exit.` (cmake)          | `-h`, `-H`, `--help`, `-help`, `-usage`, `/?` |
 | `-W<category>                 = Enable the specified category of warnings.` (cmake) | `-W`                                          |
 | `-0, --http1.0                     Use HTTP/1.0` (curl)                             | `-0`, `--http1.0`                             |
+| `-V/--version  Print the version`                                                   | `-V`, `--version`                             |
+| `--version (-V)  Print the version`                                                 | `--version`, `-V`                             |
 | `-cd   --print-config-dir   Print the config directory` (lazygit)                   | `-cd`, `--print-config-dir`                   |
 | `-f FORMAT, -r FORMAT  --from=FORMAT, --read=FORMAT` (pandoc)                       | `-f`, `-r`, `--from`, `--read`                |
 | `--ignore-files-only   --ignore option only ignores files` (files-to-prompt)        | `--ignore-files-only`                         |
+
+A slash with no space around it joins two names, and names in parentheses one space after a flag's names are its
+aliases, so `-V/--version` and `--version (-V)` each declare `-V` and `--version`. A slash before anything other than a
+flag name, as in `-C/tmp`, joins nothing, and parentheses that hold anything but names, such as `(0-9)` or `(or -h)`,
+are not aliases. Neither declares a name inside a description: ripgrep's `-e/--regexp flag, then ...` carries on the
+description above it.
 
 A value placeholder (`<FILE>`, `=false`, `N`, `[=WHEN]`) is never part of a name. A single letter matches only the same
 letter: `-f` is not `-force-copy`, and `-v` is not `-version`. A single letter also counts for an audit only when its
 own definition means what the audit asks for, through a long name the audit accepts on the same line or a description
 that names the meaning: `-v  Increase verbosity` is a verbose flag, and `-v, --version  Print version` is not. A row
-that sets a declared letter aside quotes the definition it read.
+that sets a declared letter aside quotes the definition it read. This is the spec's rule, stated in its
+`principles/flag-names.md`: a letter's definition is the line whose leading names declare it, so unzip's `-q`, printed
+after `-n`'s description in `-n  never overwrite existing files         -q  quiet mode`, declares nothing.
 
 Names can sit in a second column with no comma between the columns, as lazygit and pandoc print them. After a gap, text
 that leads with a flag name and holds only names and placeholders is another column; text that reads on as a sentence is
@@ -549,14 +614,14 @@ on tier:
 `anc` runs the same scoring on itself. Because the public score is behavioral-only, a source-only run has no rows to
 score. It reports `0%` and ineligible by design, since there is no shipped-binary behavior to measure:
 
-| Mode                   | Audits | Pass | Skip | Behavioral rows | Score | Eligible |
-| ---------------------- | -----: | ---: | ---: | --------------: | ----: | -------- |
-| `anc audit . --binary` |     43 |   34 |    9 |              43 |  100% | yes      |
-| `anc audit . --source` |     26 |   25 |    1 |               0 |    0% | no       |
-| `anc audit .` (full)   |     69 |   59 |   10 |              43 |  100% | yes      |
+| Mode                   | Audits | Pass | Warn | Skip | Behavioral rows | Score | Eligible |
+| ---------------------- | -----: | ---: | ---: | ---: | --------------: | ----: | -------- |
+| `anc audit . --binary` |     44 |   36 |    0 |    8 |              44 |  100% | yes      |
+| `anc audit . --source` |     25 |   24 |    1 |    0 |               0 |    0% | no       |
+| `anc audit .` (full)   |     69 |   60 |    1 |    8 |              44 |  100% | yes      |
 
 The score is identical in `--binary` and full mode: source and project audits add scorecard rows but never change the
-number. The nine behavioral skips are probe limitations (`skip`), excluded from the denominator, so they neither help
+number. The eight behavioral skips are probe limitations (`skip`), excluded from the denominator, so they neither help
 nor hurt the score.
 
 ## CLI Reference
@@ -583,6 +648,8 @@ Options:
       --output <OUTPUT>          Output format [default: text] [possible values: text, json]
   -q, --quiet                    Suppress non-essential output [env: AGENTNATIVE_QUIET=]
       --include-tests            Include test code in source analysis
+      --jobs <N>                 Threads that read source files for source analysis, at least 1
+                                 [env: AGENTNATIVE_JOBS=]
       --audit-profile <CATEGORY> Exemption category for the target [possible values:
                                  human-tui, file-traversal, posix-utility, diagnostic-only]
   -h, --help                     Print help
@@ -663,61 +730,68 @@ Pre-generated scripts are also available in `completions/`.
 anc audit . --output json
 ```
 
-Produces a self-describing scoring run record (`schema_version: "0.5"`) with results, summary, coverage against the
+Produces a self-describing scoring run record (`schema_version: "0.10"`) with results, summary, coverage against the
 eight principles, plus contextual metadata identifying which tool was scored, by which `anc` build, on which platform,
 and how. Each scorecard conforms to the JSON Schema emitted by `anc emit schema` (also committed at
 `schema/scorecard.schema.json`):
 
 ```json
 {
-  "schema_version": "0.5",
+  "schema_version": "0.10",
   "results": [
     {
-      "id": "p3-help",
+      "id": "p3-must-top-level-examples",
       "label": "Help flag produces useful output",
       "group": "P3",
       "layer": "behavioral",
       "status": "pass",
       "evidence": null,
-      "confidence": "high"
+      "confidence": "high",
+      "tier": "must",
+      "audit_id": "p3-help"
     }
   ],
   "summary": {
-    "total": 33,
-    "pass": 28,
-    "warn": 1,
-    "fail": 0,
-    "skip": 4,
+    "total": 44,
+    "pass": 16,
+    "warn": 7,
+    "fail": 2,
+    "opt_out": 0,
+    "n_a": 4,
+    "skip": 15,
     "error": 0
   },
   "coverage_summary": {
-    "must":   { "total": 27, "verified": 21 },
-    "should": { "total": 20, "verified": 6  },
-    "may":    { "total": 10, "verified": 3  }
+    "must":   { "total": 28, "verified": 19 },
+    "should": { "total": 22, "verified": 14 },
+    "may":    { "total": 10, "verified": 10 }
   },
   "audience": "agent-optimized",
   "audit_profile": null,
-  "spec_version": "0.4.0",
-  "tool":   { "name": "ripgrep", "binary": "rg", "version": "ripgrep 15.1.0" },
-  "anc":    { "version": "0.4.0" },
+  "spec_version": "0.8.0",
+  "tool":   { "name": "rg", "binary": "rg", "version": "ripgrep 15.2.0" },
+  "anc":    { "version": "0.7.0" },
   "run":    {
     "invocation": "anc audit --command rg --output json",
-    "started_at": "2026-04-29T16:00:00Z",
-    "duration_ms": 412,
+    "started_at": "2026-10-28T22:45:22.88779231Z",
+    "duration_ms": 218,
     "platform":   { "os": "linux", "arch": "x86_64" }
   },
   "target": { "kind": "command", "path": null, "command": "rg" },
   "badge":  {
     "eligible": true,
-    "score_pct": 97,
-    "embed_markdown": "[![agent-native](https://anc.dev/badge/ripgrep.svg)](https://anc.dev/score/ripgrep)",
-    "scorecard_url":  "https://anc.dev/score/ripgrep",
-    "badge_url":      "https://anc.dev/badge/ripgrep.svg",
+    "score_pct": 78,
+    "embed_markdown": "[![agent-native](https://anc.dev/badge/rg.svg)](https://anc.dev/score/rg)",
+    "scorecard_url":  "https://anc.dev/score/rg",
+    "badge_url":      "https://anc.dev/badge/rg.svg",
     "convention_url": "https://anc.dev/badge"
   }
 }
 ```
 
+- `results`: one row per requirement an audit that ran covers. `id` is the requirement ID from the spec registry,
+  `tier` its level (`must`, `should`, or `may`), and `audit_id` the audit that produced the row; an audit that covers
+  several requirements produces one row for each. `status` is one of the seven in [Scoring](#scoring).
 - `coverage_summary`: how many MUSTs/SHOULDs/MAYs the audits that ran actually verified, against the spec registry's
   totals. See `docs/coverage-matrix.md` for the per-requirement breakdown. Audits suppressed by `--audit-profile` do
   **not** count toward `verified`. Suppression means the requirement was not verified, even when the audit shows as Skip
@@ -737,9 +811,9 @@ and how. Each scorecard conforms to the JSON Schema emitted by `anc emit schema`
   basename, manifest package name, project directory basename) that matches the site registry's slug convention.
   `binary` is the executable basename when one is located; `null` for project-mode runs without a built artifact.
   `version` is best-effort: project-mode prefers the manifest version (`Cargo.toml`/`pyproject.toml`), command/binary
-  mode probes `<bin> --version` then `-V`. `null` when probing failed or was declined by the self-spawn guard. The
-  site's `registry.yaml` `version_extract` snippets remain authoritative for tools whose self-report is unreliable.
-  Schema `0.4` addition.
+  mode probes `<bin> --version`, then each short alias its help declares as a version flag. `null` when probing failed
+  or was declined by the self-spawn guard. The site's `registry.yaml` `version_extract` snippets remain authoritative
+  for tools whose self-report is unreliable. Schema `0.4` addition.
 - `anc`: identifies the `anc` build that produced the scorecard. `version` is the crate version at compile time.
   Informational, not a signed provenance signal. Pair with a Sigstore-signed release artifact when provenance is
   required. Schema `0.4` addition.
@@ -763,7 +837,8 @@ and how. Each scorecard conforms to the JSON Schema emitted by `anc emit schema`
 - `evidence` on a `pass` row: what the audit matched, for an audit that names it (`p7-limit` names each list command and
   its limit flag), then, when an `.anc.toml` setting decided the pass, the setting, what it contributed, and the file
   that supplied it, such as `destroy accepts --noconfirm via .anc.toml [p5].confirm_flags`. The two parts are joined by
-  a semicolon. `null` when the pass carries neither. See [Configuration](#configuration-anctoml).
+  a semicolon. A `p5-must-force-yes` row also names each `not_destructive` entry `anc` did not apply. `null` when the
+  pass carries none of these. See [Configuration](#configuration-anctoml).
 - `config_hint`: present only on a `p6-may-standard-names` warning when no `.anc.toml` declared `domain_verbs`. `files`
   lists where the setting can go, each as `{file, scope}`: `file` is `.anc.toml`, `~/.anc.toml`, or
   `$AGENTNATIVE_HOME_CONFIG` (never an absolute path), and `scope` is `repository` (the root of the repository this
@@ -771,6 +846,10 @@ and how. Each scorecard conforms to the JSON Schema emitted by `anc emit schema`
   outside any repository; read from a checkout or through `--repo`), or `user` (applies to every audit on the machine).
   The repository's file comes first. `domain_verbs` lists the flagged verbs to add under `[p6]`, and `docs` links
   [Configuration](#configuration-anctoml). Schema `0.9` addition.
+- `waivers`: present only on a `p5-must-force-yes` row, of any status, where `[p5] not_destructive` took a subcommand out
+  of the audit. One `{subcommand, file}` per subcommand: `subcommand` as the help lists it, and `file` as evidence names
+  it (`.anc.toml`, a repo-relative path, `~/.anc.toml`, or `$AGENTNATIVE_HOME_CONFIG`; never an absolute path). See
+  [Configuration](#configuration-anctoml). Schema `0.10` addition.
 
 > Publishing a scorecard? `run.invocation` may carry usernames or absolute paths from the machine that produced the
 > scorecard. `target.path` is intentionally the basename only and is safe to commit. Review `run.invocation` before

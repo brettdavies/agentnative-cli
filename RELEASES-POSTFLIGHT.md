@@ -1,3 +1,4 @@
+<!-- Canonical version: 2026.11.03 (generic) -->
 # Post-release verification: `agentnative`
 
 Operational post-flight checklist. Runs **after** the `release/v<version> → main` PR merges and you push the tag
@@ -27,16 +28,16 @@ deployed HTTP surface).
 
 Sub-commands let you re-run one verification in isolation:
 
-| Sub-command   | What it checks                                                                                               | Source of truth                           |
-| ------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------- |
-| `release`     | `release.yml` on the tag push: `gh run view ... --json conclusion` is `"success"`                            | `gh run view`                             |
-| `tap`         | `brettdavies/homebrew-tap` `update-formula` (repository_dispatch) + `Publish formula` (workflow_run) SUCCESS | `gh run list -R brettdavies/homebrew-tap` |
-| `finalize`    | `finalize-release.yml` callback ran in this repo (cross-repo dispatch loop closed)                           | `gh run list -e repository_dispatch`      |
-| `make-latest` | GitHub Release `vX.Y.Z` is non-draft, non-prerelease, and `releases/latest` resolves to it                   | `gh api /releases/latest`                 |
-| `crates`      | `crates.io` shows `agentnative vX.Y.Z` published                                                             | `crates.io` index API                     |
-| `tags`        | Each workspace library's tag sits on the binary tag's commit; SKIPs for anc, which publishes no library      | `git rev-parse`                           |
-| `backport`    | a merged PR to `dev` with the version in its title                                                           | `gh pr list --base dev --state merged`    |
-| `all`         | every above                                                                                                  | all of the above                          |
+| Sub-command   | What it checks                                                                                                                             | Source of truth                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- |
+| `release`     | the `release.yml` run titled `Release vX.Y.Z`, which the tag's push dispatches onto `main`, concluded `"success"`                          | `gh run view`                             |
+| `tap`         | `brettdavies/homebrew-tap`'s `update-formula` run titled `Update agentnative to vX.Y.Z` ran SUCCESS; it lands the bump on the tap's `main` | `gh run list -R brettdavies/homebrew-tap` |
+| `finalize`    | `finalize-release.yml` callback ran in this repo (cross-repo dispatch loop closed)                                                         | `gh run list -e repository_dispatch`      |
+| `make-latest` | GitHub Release `vX.Y.Z` is non-draft, non-prerelease, and `releases/latest` resolves to it                                                 | `gh api /releases/latest`                 |
+| `crates`      | `crates.io` shows `agentnative vX.Y.Z` published                                                                                           | `crates.io` index API                     |
+| `tags`        | Each workspace library's tag sits on the binary tag's commit; SKIPs for anc, which publishes no library                                    | `git rev-parse`                           |
+| `backport`    | the subject `chore(release): sync dev after vX.Y.Z` on `dev`'s first-parent history or a merged PR's title                                 | `git log`, `gh pr list --base dev`        |
+| `all`         | every above                                                                                                                                | all of the above                          |
 
 Flags:
 
@@ -48,20 +49,23 @@ Flags:
 
 ## Checklist
 
-Run immediately after the tag push triggers `release.yml`.
+Run once the tag is pushed.
 
-- [ ] **`release.yml` green end-to-end.** `gh run watch <id> --exit-status` then verify with
+- [ ] **`release.yml` green end-to-end.** The run is the one titled `Release vX.Y.Z`, which `gh run list --workflow
+  release.yml --event workflow_dispatch --limit 3` lists. `gh run watch <id> --exit-status` then verify with
   `gh run view <id> --json conclusion --jq .conclusion` because the watcher exit code alone is not authoritative (a
   completed watcher is not a green watcher). Builds the seven cross-compile targets, publishes to crates.io via OIDC
   Trusted Publishing, and dispatches `update-formula` into the homebrew-tap. Run `scripts/release/postflight.sh release`
   for the automated check.
 - [ ] **Homebrew-tap dispatch landed.** `gh run list -R brettdavies/homebrew-tap --limit 5` should show a recent
-  `update-formula` (event=repository_dispatch) and a `Publish formula` (event=workflow_run) both SUCCESS. The publish
-  workflow pushes the formula bump to tap `main` as one `chore(agentnative): bump to v<version>` commit, with no bottle:
+  `Update agentnative to v<version>` run SUCCESS. Its `land` job pushes the formula bump to tap `main` as one
+  `chore(agentnative): bump to v<version>` commit, with no bottle:
   the formula installs this release's archives. Run `scripts/release/postflight.sh tap` for the automated check.
 - [ ] **`finalize-release.yml` callback ran.** After the formula lands, the tap dispatches back to this repo and the
-  callback flips the GitHub Release `make_latest: true`. Check `gh run list -e repository_dispatch --limit 3`; expect a
-  `finalize-release` SUCCESS. Run `scripts/release/postflight.sh finalize` for the automated check.
+  callback flips the GitHub Release `make_latest: true`, then its `warm-main` job dispatches CI's warm run on `main`.
+  Check `gh run list -e repository_dispatch --limit 3`; expect a `finalize-release` SUCCESS, and
+  `gh run list --workflow ci.yml --branch main --event workflow_dispatch --limit 1` lists the warm run. Run
+  `scripts/release/postflight.sh finalize` for the automated check.
 - [ ] **GitHub Release marked latest.** `gh api repos/brettdavies/agentnative-cli/releases/latest --jq .tag_name`
   returns `vX.Y.Z`, not the previous tag. Confirms `finalize-release.yml` actually flipped the flag. Run
   `scripts/release/postflight.sh make-latest` for the automated check.
@@ -101,7 +105,7 @@ Run immediately after the tag push triggers `release.yml`.
 - [ ] **Rollback path confirmed.** If this release is bad, roll back at the surface first (`cargo yank`,
   `gh release edit --latest`, formula revert on the tap), then land a `fix` or `revert` through the normal `dev` to
   `release/*` to `main` flow so `main` reconverges with what is live.
-- [ ] **Backport `main` → `dev`** via a **merged PR to `dev` with the version in its title.**
+- [ ] **Backport `main` → `dev`** via the PR `scripts/sync-dev-after-release.sh` opens, merged to `dev`.
   `scripts/sync-dev-after-release.sh vX.Y.Z` cuts `chore/sync-dev-after-vX.Y.Z`, writes the released version into
   `Cargo.toml`, refreshes the workspace entries in `Cargo.lock` offline, copies `CHANGELOG.md` from `main`, and opens
   the PR. Other release-only edits (generator config, README polish, `RELEASES.md` meta-edits) are discovered, not added
@@ -111,9 +115,13 @@ Run immediately after the tag push triggers `release.yml`.
   set with `--dry-run`, which creates no branch and leaves the tree clean. Keeps the next release's PREFLIGHT `diff-B`
   step quiet so a real missed change stands out instead of hiding in expected divergence noise.
 
-  The gate (`scripts/release/postflight.sh backport`) is signal-agnostic about which files moved: it searches merged PRs
-  to `dev` by the tag (the search index tokenizes `v0.2.0` as one word, so a bare `0.2.0` misses it) and accepts either
-  spelling in the title. Its SKIP names the sync command to run.
+  The gate (`scripts/release/postflight.sh backport`) is signal-agnostic about which files moved: it looks for the
+  subject the script gives the backport, `chore(release): sync dev after <tag>` (its PR title and squash commit) or
+  `chore(release): backport <tag> artifacts to dev` (its commit), first on `dev`'s first-parent history, so a backport
+  committed without a PR counts, then among merged PRs to `dev`. A feature PR that only mentions the version does not
+  count. A release that withholds `anc web` takes the hand backport in
+  [`RELEASES.md` § After publish](./RELEASES.md#after-publish-sync-dev-with-the-release) under the same title, so the
+  gate finds it the same way. Its SKIP and FAIL name the sync command to run.
 
 ## Related docs
 

@@ -1,3 +1,4 @@
+<!-- Canonical version: 2026.11.03 (generic) -->
 # Pre-release verification: `agentnative`
 
 Operational pre-flight checklist. Walk it before step 1 of
@@ -12,8 +13,8 @@ This checklist covers what CI structurally can't:
 
 - Breaking changes to the scorecard JSON that downstream consumers must adapt to.
 - Real-world behavior against external CLIs (CI only dogfoods `anc` against itself).
-- Distribution paths that only exercise on real artifacts (cross-compile binaries, `git clone` to a real skill-bundle
-  destination, `cargo install` from a clean machine).
+- Distribution paths that only exercise on real artifacts (cross-compile binaries, a skill install from anc.dev into a
+  real destination, `cargo install` from a clean machine).
 - What `agentnative-site` needs to know about a release, and which `agentnative-spec` version the release vendors. The
   site pins `anc` by release and catches up after it, so a release here never waits for the site.
 
@@ -44,7 +45,7 @@ Sub-commands let you re-run one section in isolation:
 | `drift`              | Commits on `main` that `dev` lacks, `.github/` parity, lockfile packages `main` has newer                                   | `scripts/release/drift.sh`                                     |
 | `surface`            | Commits since the last release reached `dev`, files changed since the last tag, breaking markers                            | `git log`, `git diff`                                          |
 | `smoke`              | Schema parity, multi-target audit runs, scorecard validation, negative control                                              | `scripts/release/smoke.sh`                                     |
-| `mechanics`          | Version, lockfile, toolchain age, advisories, leak check, unguarded docs, diff-B                                            | `Cargo.toml`, `CHANGELOG.md`, `cargo deny`, `guarded-paths.sh` |
+| `mechanics`          | Version, lockfile, toolchain age, advisories, leak check, unguarded docs, diff-B, migration guide                           | `Cargo.toml`, `CHANGELOG.md`, `cargo deny`, `guarded-paths.sh` |
 | `changelog-sections` | No PR merged into `dev` since the last release leaves its changelog entry to its title for want of a `## Changelog` section | `generate-changelog.py --audit-sections`, `gh`                 |
 | `semver`             | cargo-semver-checks against the release type the version bump claims over the last `v` tag                                  | `cargo semver-checks`                                          |
 | `all`                | Every above sequentially, drift first                                                                                       |                                                                |
@@ -81,11 +82,22 @@ git log "$SINCE..origin/dev" --grep '^[a-z]\+\(([^)]*)\)\?!:' --oneline   # Conv
 
 Every release squash-merges into `main`, so the tag shares no recent history with `dev`, and a log from the tag counts
 `dev`'s whole past. The window opens at the commit that synced the tag back into `dev`, whose subject reads
-`chore(release): sync dev after vX.Y.Z`: the boundary `generate-changelog.py` uses. The file list compares trees, so it
-reads from the tag directly, minus the guarded set `dev` carries but never ships. With no commit syncing the tag back,
-`preflight.sh surface` SKIPs, and the surface is `origin/main..origin/dev`.
+`chore(release): sync dev after vX.Y.Z`. The file list compares trees, so it reads from the tag directly, minus the
+guarded set `dev` carries but never ships. With no commit syncing the tag back, `preflight.sh surface` SKIPs, and the
+surface is `origin/main..origin/dev`.
 
-Every `!:` commit drives the major-version decision and gets a row in the release's `### Breaking changes` section.
+The previous release branch took `dev` before that sync commit merged, so a PR that merged between the cut and the sync
+went out in neither release, and the log above does not show it. `generate-changelog.py` reads it: it also reads the PRs
+between the sync commit before that one and this one, and leaves out every PR `CHANGELOG.md` already lists. When this
+sync commit is the first, it reads the PRs after the newest one the previous section cites instead, and a previous
+section that cites no PR, such as hand-written notes, carries nothing over. The generated section is the complete list,
+and a breaking PR merged in that gap appears in its `### Breaking changes` rather than in the tally. No section cites a
+PR the previous release left out of its notes on purpose either, such as a `(web)` PR while `anc web` stays off `main`,
+so it comes back in this section; leave it out the same way.
+
+A `!:` commit is a cross-check hint only: the PRs' changelog sections set the bump
+([`RELEASES.md` § Versioning](./RELEASES.md#versioning)). A `!:` commit whose PR filed no `### Breaking changes` bullet
+is a question for its author, not a major on its own.
 
 ## Checklist
 
@@ -97,17 +109,32 @@ Security PRs, hotfixes, and config edits land on `main` first. The release branc
 `dev`'s changes, so anything `main` holds that `dev` never received is reverted by the release or collides with it, and
 Dependabot raises the same fix again.
 
-- [ ] The previous release's bookkeeping (`Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`) reached `dev` (gate 0 fails when
-  it never did; run `scripts/sync-dev-after-release.sh v<version>` and merge its PR first).
-- [ ] Every commit on `main` since the last release has its changes on `dev` (gate 1 lists the ones that do not, as
-  `differs` or `missing`). Backport them by PR into `dev` first, merge, and rerun.
-- [ ] Nothing under `.github/` on `main` is missing from `dev` (gate 2). `.github/` reaches `main` through the release,
-  so config that has reached `dev` and not `main` is what this release delivers, and the gate counts it. The gate fails
-  on the other direction, where `main` holds workflow or ruleset config `dev` never received, and names each path as
-  `missing` or `differs`.
-- [ ] No `Cargo.lock` package resolves newer on `main` than on `dev` (gate 3). The one benign case is a version still
-  inside a release-age window when the advisory is already patched at `dev`'s version.
+<!-- canonical:begin drift-gate -->
+
+- [ ] The previous release's own bookkeeping reached `dev` (gate 0).
+
+  Gate 0 checks the version carriers and `CHANGELOG.md` as the release left them. It fails when a backport never ran;
+  run `scripts/sync-dev-after-release.sh v<previous>`, merge its PR, and rerun.
+
+- [ ] Every commit on `main` since the last release has its changes on `dev` (gate 1).
+
+  Gate 1 lists each commit that does not, as `differs` or `missing`. Backport them by PR into `dev` first, merge, and
+  rerun.
+
+- [ ] Nothing under `.github/` on `main` is missing from `dev` (gate 2).
+
+  `.github/` reaches `main` through the release, so config that has reached `dev` and not `main` is what this release
+  delivers, and the gate counts it. The gate fails on the other direction, where `main` holds workflow or ruleset
+  config `dev` never received, and names each path as `missing` or `differs`.
+
+- [ ] No lockfile package resolves newer on `main` than on `dev` (gate 3).
+
+  Gate 3 reads `package-lock.json`, `bun.lock`, and `Cargo.lock`. The one benign case is a version still inside the
+  local package manager's release-age window when the advisory is already patched at `dev`'s version.
+
 - [ ] `dev`-newer packages are the routine updates this release ships; the gate counts them and does not list them.
+
+<!-- canonical:end drift-gate -->
 
 ### Dependabot preflight
 
@@ -126,18 +153,27 @@ declined first.
 - [ ] (Optional) Have Dependabot open PRs for whatever the preflight surfaced: Insights → Dependency graph → Dependabot
   → "Check for updates". Merge anything that passes CI on `dev`.
 
+### Command-surface contract
+
+The contract is what [`RELEASES.md` § What the contract is](./RELEASES.md#what-the-contract-is) names. Confirm it
+against the previous release before tagging; `scripts/check-surface-bump.sh` holds each PR to the same rule.
+
+- [ ] `anc --help` and each subcommand's `--help` list the same subcommands and flags as `$LAST_TAG`'s, plus the
+  additions the release's `### Added` names. Every removed or renamed command or flag has a `### Breaking changes`
+  bullet starting "Remove" in the release changelog.
+
 ### Cross-repo blast radius
 
 - [ ] Scorecard JSON diff: emit a scorecard on `$LAST_TAG` and on `dev` against the same target, `diff` the JSON. Every
-  field renamed / added / removed / shape-changed becomes a row in the release's `### Breaking changes` (consumers
-  feature-detect from this list).
+  field renamed, removed, or retyped becomes a `### Breaking changes` bullet and every added field an `### Added`
+  bullet (consumers feature-detect from these lists).
 - [ ] When `schema_version` changes, `agentnative-site` has the release's `### Breaking changes` before the tag. The
   site adds a schema version to its `SUPPORTED_SCHEMA_VERSIONS` before it moves its `anc` pin, so it catches up on its
   own schedule; the tag does not wait for it.
 - [ ] `agentnative-spec` `VERSION` matches `src/principles/spec/VERSION`. If you bumped one without the other, the
   `spec_version` field in the scorecard lies.
-- [ ] Every host URL in `src/skill_install/skill.json` resolves (the destination repo exists, the branch the install
-  command targets exists).
+- [ ] The record at `https://anc.dev/skill.json` resolves, and the archive URL it names downloads. Every destination in
+  `src/skill_install/skill.json` matches the record's site copy (`scripts/sync-skill-fixture.sh --check`).
 
 ### Real-world smoke (multi-target)
 
@@ -174,9 +210,9 @@ The release builds cross-compiled binaries and the homebrew tap dispatches downs
   `anc audit <some-repo>`. Confirms the archive layout (binary + completions + README + licenses) still works without
   the project's toolchain. Install of the **newly** published artifact happens post-tag in
   [`RELEASES-POSTFLIGHT.md`](./RELEASES-POSTFLIGHT.md).
-- [ ] `anc skill install <host>` for each host slug in `src/skill_install/skill.json`, against a clean per-host
-  destination directory. Confirms the hardened `git clone` reaches the live skill-bundle repo, not just the test
-  fixture.
+- [ ] `anc skill install <host>` for each host slug in `src/skill_install/skill.json`, with `HOME` set to a clean
+  temporary directory. Confirms the install reads the live record at `https://anc.dev/skill.json`, downloads the archive
+  it names, and passes every check, not just the test fixture.
 
 ### Release mechanics sanity
 
@@ -198,12 +234,14 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
   or revert it before tagging.
 - [ ] No unmerged dependency advisories from `cargo deny check advisories`. The full local pre-push check
   (`scripts/hooks/pre-push`) mirrors CI; run it explicitly before pushing the release branch.
-- [ ] The latest `Release matrix check` run on a PR to `dev` is green
-  (`gh run list --workflow release-matrix-check.yml --event pull_request --limit 5`). The tag's build is the release's
-  one build of the cross-compiled targets, and nothing builds them for the release branch. No ruleset can require the
-  check: it is path-filtered on PRs, and a required context that never reports leaves a PR pending, so a dependency or
-  toolchain PR can merge with it red. `gh workflow run release-matrix-check.yml --ref release/v<version>` rehearses the
-  matrix on the release branch when the release wants one.
+- [ ] The `Release matrix check` run of the newest pull request merged to `dev` that ran the check is green.
+  `gh run list --workflow release-matrix-check.yml --event pull_request --limit 10 --json headBranch,conclusion,createdAt`
+  lists each run with its branch; read the newest whose branch `gh pr list --base dev --state merged --limit 20` shows
+  merged. A run on a branch that has not merged says nothing about the tree `dev` will tag. The tag's build is the
+  release's one build of the cross-compiled targets, and nothing builds them for the release branch. No ruleset requires
+  the check, because it is path-filtered and a required context that never reports leaves a PR pending, so a dependency
+  or toolchain PR can merge with it red. `gh workflow run release-matrix-check.yml --ref release/v<version>` rehearses
+  the matrix on the release branch when the release wants one.
 - [ ] `scripts/release/cut-release-branch.sh` exited 0, so its check A held: the staged tree equals `origin/dev`'s apart
   from the version carriers and the guarded paths. A cherry-pick release runs the triple diff in `RELEASES.md` §
   Exception: cherry-pick instead, with `HEAD..origin/dev` filtered by the guarded set (not all of `docs/`, since a
@@ -231,6 +269,19 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
   ```
 
 - [ ] `CHANGELOG.md` versioned section has no `[Unreleased]` placeholder and matches the bumped version.
+- [ ] **The version is the one the changelog sections call for.** `scripts/release/cut-release-branch.sh` prints the
+  version `scripts/generate-changelog.py --bump` computes beside the one it was given
+  ([`RELEASES.md` § Versioning](./RELEASES.md#versioning)); a difference is the maintainer's call, made before the
+  release commit.
+- [ ] **A 1.0+ release that keeps its major ships a migration guide for its breaking changes.**
+  `scripts/release/preflight.sh mechanics` fails a release whose changelog carries `### Breaking changes` when it keeps
+  the previous tag's major and has no `docs/migrating/v<version>.md` opening with a line that names the small-break
+  exception. A 0.x release needs no guide.
+- [ ] **The public API change fits the version bump.** `scripts/release/preflight.sh semver` runs cargo-semver-checks
+  against the release type the bump itself claims, with the last `v` tag as its baseline, so a break shipped without
+  the bump it needs fails here rather than downstream. Before 1.0 the positions shift as Cargo reads them: a `0.y`
+  middle-number bump is the breaking one and a last-number bump a minor. Skips cleanly when cargo-semver-checks is
+  absent.
 
 ### Post-tag verification
 

@@ -11,12 +11,6 @@ pub enum AppError {
     #[error("HOME environment variable is not set")]
     MissingHome,
 
-    #[error("`git` not found on PATH")]
-    GitNotFound,
-
-    #[error("`git clone` failed with exit code {code}")]
-    GitCloneFailed { code: i32 },
-
     #[error("destination exists as a regular file: {path}")]
     DestIsFile { path: std::path::PathBuf },
 

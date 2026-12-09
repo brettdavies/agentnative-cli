@@ -42,7 +42,7 @@ anc . --audit-profile human-tui
 
 # Install the companion skill bundle into your host's skills dir
 anc skill install claude_code             # ~/.claude/skills/agent-native-cli
-anc skill install --dry-run codex         # print resolved git command, don't run
+anc skill install --dry-run codex         # read the package record, print the install command, write nothing
 anc skill install factory --output json   # emit envelope on success and error
 ```
 
@@ -52,9 +52,10 @@ exits 2.
 
 ## Skill install
 
-`anc skill install <host>` clones the `agentnative-skill` bundle into a host's canonical skills directory. Six hosts
-ship at v0.1: `claude_code`, `codex`, `cursor`, `factory`, `kiro`, `opencode`. `--help` enumerates them; the JSON
-envelope's `host` field reports the chosen one verbatim.
+`anc skill install <host>` downloads the hosted skill package from `https://anc.dev/skill.json` into a host's canonical
+skills directory, and `anc skill update <host>` replaces an install with the current package. Both need `curl` on
+`PATH`. Six hosts ship: `claude_code`, `codex`, `cursor`, `factory`, `kiro`, `opencode`. `--help` enumerates them; the
+JSON envelope's `host` field reports the chosen one verbatim. `--all` installs or updates every host from one download.
 
 Output envelope (`--output json`) is uniform across success and error and across `--dry-run` and live install:
 
@@ -63,33 +64,53 @@ Output envelope (`--output json`) is uniform across success and error and across
   "action": "skill-install",
   "host": "claude_code",
   "mode": "dry-run",
-  "command": "git clone --depth 1 <url> <dest>",
+  "command": "anc skill install claude_code",
   "destination": "<resolved-dest>",
   "destination_status": "absent",
   "status": "success",
-  "would_succeed": true
+  "would_succeed": true,
+  "url": "https://anc.dev/.well-known/agent-skills/agent-native-cli/<version>.tar.gz",
+  "digest": "sha256:<64 hex digits>",
+  "version": "<version>"
 }
 ```
 
-Field-presence rules: `would_succeed` only on `mode: "dry-run"`; `exit_code` only on `mode: "install"` AND only when
-`git` actually spawned (e.g. `git-not-found` leaves it absent); `reason` only when `status: "error"`, with one of the
-typed values `destination-not-empty` / `destination-is-file` / `home-not-set` / `git-not-found` / `git-clone-failed`.
-`destination_status` is one of `absent` / `empty-dir` / `non-empty-dir` / `file`.
+Field-presence rules: `would_succeed` only on `mode: "dry-run"`; `url`, `digest`, and `version` once the record was read
+and accepted; `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`, `0` on a live success,
+and absent on every other reason; `reason` only when `status: "error"`, with one of the typed values below.
+`destination_status` is one of `absent` / `empty-dir` / `non-empty-dir` / `file`, and is what the destination holds
+when the command runs. An `update` over an installed package reads `non-empty-dir`, and one that creates the install
+reads `absent`, so an agent tells a replacement from a fresh install.
+
+| `reason`                                       | Retry?                                                  | Next command                                                                                                                                                                                                                                                                                      |
+| ---------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `destination-not-empty`, `destination-is-file` | No                                                      | `anc skill update <host>` when the path is a skill install; for a symlink, another directory, or a file, move the path away                                                                                                                                                                       |
+| `home-not-set`                                 | No                                                      | Set `HOME`, then run the same command                                                                                                                                                                                                                                                             |
+| `curl-not-found`                               | No                                                      | Install `curl`, then run the same command                                                                                                                                                                                                                                                         |
+| `record-unreadable`, `download-failed`         | When `exit_code` is 6, 7, or 28 (DNS, connect, timeout) | The same command; on 22 (an HTTP error), once after a few minutes, then report it on the site repo's issues; on 47 (a refused redirect), report it there at once; on any other code (TLS, a reset), curl's stderr line names it, and the manual install on `https://anc.dev/skill` needs no `anc` |
+| `record-invalid`                               | No                                                      | Upgrade `anc`, or install by hand from `https://anc.dev/skill`; unset a debug build's `ANC_SKILL_RECORD_URL`; report a record the site serves wrong on the site repo's issues                                                                                                                     |
+| `digest-mismatch`, `package-invalid`           | No                                                      | Report it on the site repo's issues (a download longer than the record's `size` is a `digest-mismatch`)                                                                                                                                                                                           |
 
 Exit codes follow the P4 convention: `0` for success, `1` for any envelope error (typed `reason` set), `2` for clap
-usage errors (unknown host, missing positional, bare `anc skill`).
+usage errors (unknown host, missing positional, bare `anc skill`) and for an I/O error while staging the package, which
+prints an `app-error` JSON envelope on stderr and, under `--all`, does not stop the remaining hosts.
 
-The `git clone` invocation runs with named-const hardening (`GIT_HARDEN_FLAGS`, `GIT_HARDEN_ENV_REMOVE`,
-`GIT_HARDEN_ENV_SET`; the last includes `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_SYSTEM=/dev/null` to disable
-user-controlled git config, plus `GIT_TERMINAL_PROMPT=0`). No `sh -c`, no `env_clear`. Defense against `insteadOf`
-URL-rewriting comes from disabling user config wholesale, not from a `-c url.<repo>.insteadOf=` flag (which would do the
-opposite of blocking).
+The download runs `curl` through `Command::args`, with no shell and no `env_clear`, restricted to `https` (or `http` to
+a loopback URL) with no redirect followed, and bounded in size and time. The record names the archive; the install reads
+only `name`, `version`, and `source.{type,url,digest,size}`, accepts an archive URL only on the record's own origin, and
+takes destinations from the compiled host map, never from the record. The archive's length and SHA-256 must match the
+record, and every entry must be a regular file at a plain relative path before any byte reaches the destination. The
+package is staged beside the destination and renamed in, so a failed install or update leaves the destination as it was.
+`CLAUDE.md` § Skill Install Verb lists every rule.
 
-The host map (`SkillHost` enum, `KNOWN_HOSTS`, `resolve_host`, `host_envelope_str`) is **build-time-generated** from
-`src/skill_install/skill.json` by `build.rs::emit_skill_hosts`. To add or change a host, edit the JSON (or run
-`bash scripts/sync-skill-fixture.sh` to pull the upstream site contract) and `cargo build` regenerates the Rust map; no
-hand edits to `src/skill_install.rs` are required. CI's `skill-fixture-drift.yml` runs `--check` on every PR to catch
-fixture vs upstream drift.
+`ANC_SKILL_RECORD_URL` replaces the record URL in a debug build only (an `https://` URL, or a loopback `http://` one
+whose archive shares its origin); a release build never reads it.
+
+The host map (`SkillHost` enum, `KNOWN_HOSTS`, `resolve_host`, `host_envelope_str`) is **build-time-generated** from the
+`destinations` of `src/skill_install/skill.json` by `build.rs::emit_skill_hosts`. To add or change a host, edit the JSON
+(or run `bash scripts/sync-skill-fixture.sh` to pull the upstream site contract) and `cargo build` regenerates the Rust
+map; no hand edits to `src/skill_install.rs` are required. CI's `skill-fixture-drift.yml` runs `--check` on every PR to
+catch fixture vs upstream drift.
 
 ## Agent-facing JSON surface
 
@@ -111,8 +132,8 @@ fields beyond the base `results` / `summary`:
   `src/principles/spec/VERSION` by `build.rs`; reads `"unknown"` if that file was missing at build time. Pin against
   this to know which spec contract the scorecard's requirement IDs reference.
 - `tool`: `{ name, binary, version }`. Identifies what was scored. `version` is best-effort (manifest field for project
-  mode, `<bin> --version` / `-V` for binary/command mode); `null` when probing fails or is declined by the self-spawn
-  guard. Schema `0.4` addition.
+  mode; for binary/command mode, `<bin> --version`, then each short alias the help declares as a version flag); `null`
+  when probing fails or is declined by the self-spawn guard. Schema `0.4` addition.
 - `anc`: `{ version, commit }`. Identifies the `anc` build that produced the scorecard. `commit` is `null` for builds
   outside a Git checkout. Informational, not signed provenance. Schema `0.4` addition.
 - `run`: `{ invocation, started_at, duration_ms, platform: { os, arch } }`. `invocation` reflects what the user typed
@@ -166,7 +187,7 @@ contract.
   (`cargo_target.rs`), binary selection (`select.rs`), and the per-language source cache (`mod.rs`)
 - `src/scorecard.rs`: output formatting (text and JSON)
 - `src/types.rs`: AuditResult, AuditStatus, AuditGroup, AuditLayer
-- `src/principles/registry.rs`: single source of truth linking spec requirements (P1–P7 MUSTs/SHOULDs/MAYs) to the
+- `src/principles/registry.rs`: single source of truth linking spec requirements (P1–P8 MUSTs/SHOULDs/MAYs) to the
   audits that verify them
 - `src/principles/matrix.rs`: coverage-matrix generator + drift detector
 
@@ -177,7 +198,7 @@ contract.
    verifies requirements in `src/principles/registry.rs` (return a `&'static [&'static str]` of requirement IDs)
 3. Register in the layer's `mod.rs` (e.g., `all_rust_audits()`)
 4. Add inline `#[cfg(test)]` tests
-5. Regenerate the coverage matrix: `cargo run -- generate coverage-matrix` (produces `docs/coverage-matrix.md` +
+5. Regenerate the coverage matrix: `cargo run -- emit coverage-matrix` (produces `docs/coverage-matrix.md` +
    `coverage/matrix.json`, both tracked in git)
 
 See `CLAUDE.md` §"Principle Registry" and §"`covers()` Declaration" for the registry conventions and drift-detector

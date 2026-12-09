@@ -1,3 +1,5 @@
+# Canonical version: 2026.11.03 (generic)
+# canonical:begin shared-config
 # git-cliff configuration.
 #
 # Two-stage pipeline driven by `scripts/generate-changelog.py`:
@@ -7,7 +9,8 @@
 #   2. The script's Python post-processor fetches each PR body from the
 #      GitHub API, extracts its `## Changelog` section (a workspace member's
 #      own `## Changelog (<crate>)`) -> `### Breaking changes / Added /
-#      Changed / Deprecated / Fixed / Documentation` subsections, and rewrites
+#      Changed / Deprecated / Fixed / Documentation` subsections, the six
+#      headings of github-repo-setup's references/versioning.md, and rewrites
 #      the skeleton bullets with the richer PR-body content. Author + PR links
 #      remain.
 #
@@ -20,10 +23,13 @@
 # can't mangle what we never read.
 
 [changelog]
+# canonical:repo-begin
+# The repo's own: it matches the header atop the repo's CHANGELOG.md, which --prepend keeps.
 header = """
 # Changelog\n
 All notable changes to this project will be documented in this file.\n
 """
+# canonical:repo-end
 body = """
 {% if version %}\
     ## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
@@ -47,9 +53,14 @@ footer = ""
 conventional_commits = true
 filter_unconventional = true
 split_commits = false
+# canonical:repo-begin
+# The repo's own: a CalVer repo names its YYYY.MM.DD[.N] tags here, and a site
+# widens it to its deploy stamps (references/versioning.md):
+#   tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+(-g[0-9a-f]{7})?$"
 # Only unprefixed `vX.Y.Z` tags mark releases; anchored so a tag such as
 # `sdk-v1.0.0` or `v1.0.0-rc1` is not a release boundary.
 tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+# canonical:repo-end
 sort_commits = "oldest"
 
 commit_parsers = [
@@ -75,5 +86,6 @@ commit_parsers = [
 ]
 
 [remote.github]
+# canonical:end shared-config
 owner = "brettdavies"
 repo = "agentnative-cli"

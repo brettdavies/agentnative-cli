@@ -1,5 +1,5 @@
 //! Flat `&'static [Requirement]` registry covering every MUST, SHOULD, and
-//! MAY across P1–P7. The registry is the single source of truth linking
+//! MAY across P1–P8. The registry is the single source of truth linking
 //! spec requirements to the audits that verify them via `Audit::covers()`.
 //!
 //! IDs follow the pattern `p{N}-{level}-{key}`. They are stable and must
@@ -220,6 +220,9 @@ pub static SUPPRESSION_TABLE: &[(ExceptionCategory, &[&str])] = &[
             "p1-non-interactive-source",
             // p1-should-tty-detection — satisfied vacuously by the TUI
             // contract (the app's event loop is its TTY handler).
+            "p1-prompt-tty-source",
+            // p6-must-no-color's TTY half — same rationale: a TUI draws to the
+            // terminal it owns.
             "p1-tty-detection-source",
             // p6-must-sigpipe — TUIs routinely install their own signal
             // handlers to redraw or exit cleanly; the default-disposition
@@ -237,10 +240,10 @@ pub static SUPPRESSION_TABLE: &[(ExceptionCategory, &[&str])] = &[
         &[
             // No current audit verifies subcommand-examples or
             // subcommand-operations for tools-without-subcommands. The
-            // `If: CLI uses subcommands` applicability on existing audits
-            // already produces the right Skip outcome for fd/find-style
-            // tools. Kept as a table entry so future audits can be added
-            // without a schema change.
+            // subcommand-gated applicability on existing audits already
+            // produces the right Skip outcome for fd/find-style tools. Kept
+            // as a table entry so future audits can be added without a
+            // schema change.
         ],
     ),
     (

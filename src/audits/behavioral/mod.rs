@@ -15,7 +15,7 @@ mod env_hints;
 mod error_probe;
 mod examples_subcommand;
 mod flag_existence;
-mod flag_meaning;
+pub(crate) mod flag_meaning;
 mod flag_presence;
 mod force_yes;
 mod help;
@@ -46,10 +46,12 @@ mod subcommand_arguments;
 mod subcommand_examples;
 mod subcommand_help;
 mod subcommand_operations;
-mod timeout_behavioral;
+pub(crate) mod timeout_behavioral;
 mod unprefixed_command_list;
 mod verbose_flag;
 mod version;
+
+pub use version::declared_short_aliases;
 
 use crate::audit::Audit;
 
@@ -146,6 +148,7 @@ pub(crate) mod tests {
             include_tests: false,
             parsed_files: OnceLock::new(),
             help_output: OnceLock::new(),
+            prepared_findings: Default::default(),
             anc_config: Default::default(),
             inventory: Default::default(),
         }
@@ -194,6 +197,7 @@ pub(crate) mod tests {
             include_tests: false,
             parsed_files: OnceLock::new(),
             help_output: OnceLock::new(),
+            prepared_findings: Default::default(),
             anc_config: Default::default(),
             inventory: Default::default(),
         }

@@ -128,8 +128,9 @@ impl NextStep {
     }
 }
 
-/// Render a JSON error envelope as a single-line string. Required keys are
-/// `error`, `kind`, and `message` per `p2-must-json-errors`. `exit_code` is
+/// Render a JSON error envelope as a single-line string. `error`, `kind`, and
+/// `message` fill the three roles `p2-must-json-errors` names: an error class,
+/// a machine-matchable code, and a human message. `exit_code` is
 /// added so consumers can branch on it without re-deriving from the host
 /// process's exit status, and `next_step` so they can recover without
 /// parsing `message`.

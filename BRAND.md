@@ -79,12 +79,12 @@ The shared identity above applies to every channel. Each channel adds register a
 
 Each channel's repo carries its own narrow stack on top of this universal `BRAND.md`. The canonical layout:
 
-| Channel      | `PRODUCT.md` location          | Deep tier-3                                            | Vale rule pack            | `BRAND.md` copy                   |
-| ------------ | ------------------------------ | ------------------------------------------------------ | ------------------------- | --------------------------------- |
-| Spec         | `agentnative-spec/PRODUCT.md`  | `principles/`, `docs/architecture/`, `docs/decisions/` | `styles/spec/` (dev-only) | that repository's own arrangement |
-| Site         | `agentnative-site/PRODUCT.md`  | `DESIGN.md` (root)                                     | (none yet)                | that repository's own arrangement |
-| CLI (`anc`)  | `agentnative-cli/PRODUCT.md`   | `src/` (Rust source IS the artifact)                   | (planned)                 | maintained in this repository     |
-| Skill bundle | `agentnative-skill/PRODUCT.md` | `bundle/`                                              | (planned)                 | that repository's own arrangement |
+| Channel      | `PRODUCT.md` location               | Deep tier-3                                            | Vale rule pack            | `BRAND.md` copy                   |
+| ------------ | ----------------------------------- | ------------------------------------------------------ | ------------------------- | --------------------------------- |
+| Spec         | `agentnative-spec/PRODUCT.md`       | `principles/`, `docs/architecture/`, `docs/decisions/` | `styles/spec/` (dev-only) | that repository's own arrangement |
+| Site         | `agentnative-site/PRODUCT.md`       | `DESIGN.md` (root)                                     | (none yet)                | that repository's own arrangement |
+| CLI (`anc`)  | `agentnative-cli/PRODUCT.md`        | `src/` (Rust source IS the artifact)                   | (planned)                 | maintained in this repository     |
+| Skill bundle | `agentnative-site/skill/PRODUCT.md` | `skill/agent-native-cli/`                              | (planned)                 | that repository's own arrangement |
 
 Every channel has earned a `PRODUCT.md` today: each holds channel-specific decisions (visual system, error rubric,
 instructional voice, etc.) that the universal `BRAND.md` cannot carry.

@@ -1,8 +1,7 @@
 //! Audit: `p2-must-json-errors`.
 //!
-//! When `--output json` is active, errors MUST be emitted as JSON to stderr
-//! (or stdout, for tools that diverge from the spec's stderr placement) with
-//! enough structure for an agent to dispatch on. A plain-text error inside a
+//! When a JSON output mode is active, errors MUST be emitted as JSON to stderr
+//! with enough structure for an agent to dispatch on. A plain-text error inside a
 //! JSON run breaks the consumer's parser on the only shape it was told to
 //! expect.
 //!
@@ -30,16 +29,18 @@
 //! names anc didn't anticipate AND catches CLIs that have the right names
 //! with the wrong shapes.
 //!
-//! Applicability gate: vacuous Skip when the top-level `--help` declares no
-//! JSON mode (`output_flags::json_mode`); the probe selects JSON with the
-//! flag the help declares. The MUST attaches to JSON
-//! mode, so CLIs that never opted into the JSON contract are out of scope.
+//! Applicability gate: vacuous Skip when `output_flags::json_mode` finds no JSON
+//! mode: neither the top-level `--help` nor a top-level subcommand's declares
+//! one, and a bad flag's error is not a JSON object. The probe selects JSON with
+//! the flag the help declares, and with none for a CLI whose errors are JSON by
+//! default. The MUST attaches to JSON mode, so CLIs that never opted into the
+//! JSON contract are out of scope.
 
 use crate::audit::Audit;
 use crate::audits::behavioral::error_probe::{
-    NO_JSON_MODE, parse_error_envelope, probe_bad_invocation_json, shown,
+    ErrorStream, NO_JSON_MODE, error_stream, on_stdout_evidence, probe_bad_invocation_json,
 };
-use crate::audits::behavioral::output_flags;
+use crate::audits::behavioral::output_flags::{self, JsonMode};
 use crate::project::Project;
 use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence};
 use serde_json::Value;
@@ -76,14 +77,14 @@ const SUCCESS_VALUE_STRINGS: &[&str] = &[
 const MAX_TYPE_ID_LEN: usize = 64;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct RoleSet {
+pub(crate) struct RoleSet {
     discriminant: bool,
     type_id: bool,
     message: bool,
 }
 
 impl RoleSet {
-    fn complete(self) -> bool {
+    pub(crate) fn complete(self) -> bool {
         self.discriminant && self.type_id && self.message
     }
 
@@ -102,14 +103,9 @@ impl RoleSet {
     }
 }
 
-fn classify_envelope(obj: &serde_json::Map<String, Value>) -> RoleSet {
+pub(crate) fn classify_envelope(obj: &serde_json::Map<String, Value>) -> RoleSet {
     let mut roles = RoleSet::default();
-    classify_object(obj, 0, &mut roles);
-    roles
-}
-
-fn classify_object(obj: &serde_json::Map<String, Value>, depth: u32, roles: &mut RoleSet) {
-    for (name, value) in obj {
+    for (name, value) in envelope_fields(obj) {
         if !roles.discriminant && is_discriminant(name, value) {
             roles.discriminant = true;
         }
@@ -120,17 +116,20 @@ fn classify_object(obj: &serde_json::Map<String, Value>, depth: u32, roles: &mut
             roles.message = true;
         }
         if roles.complete() {
-            return;
-        }
-        if depth < 1
-            && let Some(nested) = value.as_object()
-        {
-            classify_object(nested, depth + 1, roles);
-            if roles.complete() {
-                return;
-            }
+            break;
         }
     }
+    roles
+}
+
+/// The fields the role classifier reads: the envelope's own, each followed
+/// by the fields of its value when that value is an object.
+pub(crate) fn envelope_fields(
+    obj: &serde_json::Map<String, Value>,
+) -> impl Iterator<Item = (&String, &Value)> {
+    obj.iter().flat_map(|(name, value)| {
+        std::iter::once((name, value)).chain(value.as_object().into_iter().flatten())
+    })
 }
 
 fn is_discriminant(field_name: &str, value: &Value) -> bool {
@@ -224,7 +223,7 @@ impl Audit for JsonErrorsAudit {
     }
 
     fn label(&self) -> &'static str {
-        "Errors emit JSON envelope with discriminant + type id + message roles under `--output json`"
+        "Errors emit JSON envelope on stderr with discriminant + type id + message roles under a JSON output mode"
     }
 
     fn group(&self) -> AuditGroup {
@@ -246,14 +245,16 @@ impl Audit for JsonErrorsAudit {
     fn run(&self, project: &Project) -> anyhow::Result<AuditResult> {
         let status = match project.help_output() {
             None => AuditStatus::Skip("could not probe --help".into()),
-            Some(help) => match output_flags::json_mode(help) {
+            Some(help) => match output_flags::json_mode(project.runner_ref(), help) {
                 None => AuditStatus::Skip(format!(
                     "{NO_JSON_MODE}; MUST applies only to CLIs that opt into the JSON contract."
                 )),
-                Some(mode) => {
-                    let result = probe_bad_invocation_json(project.runner_ref(), &mode);
-                    classify_json_error(&result, &shown(&mode))
-                }
+                Some(mode) => mode.noted(
+                    match probe_bad_invocation_json(project.runner_ref(), &mode) {
+                        Ok(result) => classify_json_error(&result, &mode),
+                        Err(skip) => skip,
+                    },
+                ),
             },
         };
         Ok(AuditResult {
@@ -265,24 +266,36 @@ impl Audit for JsonErrorsAudit {
             confidence: Confidence::High,
             mitigation: None,
             config_hint: None,
+            row_statuses: Vec::new(),
             pass_evidence: None,
         })
     }
 }
 
-pub(crate) fn classify_json_error(result: &crate::runner::RunResult, mode: &str) -> AuditStatus {
-    let Some((value, channel)) = parse_error_envelope(result) else {
-        return AuditStatus::Fail(format!(
-            "bad invocation under `{mode}` produced no parseable JSON on stderr or stdout. \
-             JSON mode must emit a JSON error envelope, not plain text."
-        ));
+pub(crate) fn classify_json_error(
+    result: &crate::runner::RunResult,
+    mode: &JsonMode,
+) -> AuditStatus {
+    let value = match error_stream(result) {
+        ErrorStream::Stderr(value) => value,
+        ErrorStream::Stdout => {
+            return AuditStatus::Fail(on_stdout_evidence(mode, "P2", "p2-must-json-errors"));
+        }
+        ErrorStream::Neither => {
+            return AuditStatus::Fail(format!(
+                "bad invocation {} produced no parseable JSON on stderr or stdout. JSON mode must \
+                 emit a JSON error envelope, not plain text.",
+                mode.under()
+            ));
+        }
     };
 
     let Some(obj) = value.as_object() else {
-        return AuditStatus::Fail(format!(
-            "{channel} parsed as JSON but the top-level value is not an object. \
-             Error envelopes must be `{{...}}` with named fields."
-        ));
+        return AuditStatus::Fail(
+            "stderr parsed as JSON but the top-level value is not an object. Error envelopes \
+             must be `{...}` with named fields."
+                .into(),
+        );
     };
 
     let roles = classify_envelope(obj);
@@ -291,7 +304,7 @@ pub(crate) fn classify_json_error(result: &crate::runner::RunResult, mode: &str)
     } else {
         let missing = roles.missing_names();
         AuditStatus::Fail(format!(
-            "JSON error envelope on {channel} is missing role(s): {}. \
+            "JSON error envelope on stderr is missing role(s): {}. \
              The spec requires three semantic roles (discriminant, type \
              identifier, human-readable message) — the field names don't \
              matter as long as the value shapes do.",
@@ -341,7 +354,7 @@ mod tests {
     fn pass_with_all_three_keys_on_stderr() {
         let stderr = r#"{"error":"BadFlag","kind":"usage","message":"unknown flag --bad"}"#;
         assert_eq!(
-            classify_json_error(&fake_result(stderr, ""), "--output json"),
+            classify_json_error(&fake_result(stderr, ""), &JsonMode::output_json()),
             AuditStatus::Pass
         );
     }
@@ -350,25 +363,66 @@ mod tests {
     fn pass_with_extra_keys() {
         let stderr = r#"{"error":"BadFlag","kind":"usage","message":"unknown flag.","exit_code":2,"docs_url":"https://example.com/docs"}"#;
         assert_eq!(
-            classify_json_error(&fake_result(stderr, ""), "--output json"),
+            classify_json_error(&fake_result(stderr, ""), &JsonMode::output_json()),
             AuditStatus::Pass
         );
     }
 
+    /// An envelope that fills all three roles.
+    const COMPLETE_ENVELOPE: &str =
+        r#"{"error":"X","kind":"usage","message":"unknown flag found."}"#;
+
     #[test]
-    fn pass_when_envelope_on_stdout() {
-        let stdout = r#"{"error":"X","kind":"usage","message":"unknown flag found."}"#;
+    fn fail_when_a_complete_envelope_is_on_stdout_with_plain_text_on_stderr() {
+        match classify_json_error(
+            &fake_result("error: bad flag", COMPLETE_ENVELOPE),
+            &JsonMode::output_json(),
+        ) {
+            AuditStatus::Fail(msg) => assert_eq!(
+                msg,
+                "errors under `--output json` are JSON on stdout, not stderr. P2 sends JSON errors \
+                 to stderr (`p2-must-json-errors`), so an agent reads them from one known stream; \
+                 write them to stderr."
+            ),
+            other => panic!("expected Fail, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn fail_when_a_complete_envelope_is_on_stdout_with_nothing_on_stderr() {
+        assert!(matches!(
+            classify_json_error(
+                &fake_result("", COMPLETE_ENVELOPE),
+                &JsonMode::output_json()
+            ),
+            AuditStatus::Fail(_)
+        ));
+    }
+
+    #[test]
+    fn the_roles_are_read_from_stderr_when_both_streams_carry_json() {
+        let incomplete = r#"{"message":"Something went wrong."}"#;
         assert_eq!(
-            classify_json_error(&fake_result("", stdout), "--output json"),
+            classify_json_error(
+                &fake_result(COMPLETE_ENVELOPE, incomplete),
+                &JsonMode::output_json()
+            ),
             AuditStatus::Pass
         );
+        assert!(matches!(
+            classify_json_error(
+                &fake_result(incomplete, COMPLETE_ENVELOPE),
+                &JsonMode::output_json()
+            ),
+            AuditStatus::Fail(_)
+        ));
     }
 
     #[test]
     fn fail_missing_type_id_role() {
         // Two prose-shaped fields, no kebab/snake identifier value.
         let stderr = r#"{"error":"Bad flag.","message":"unknown flag --bad."}"#;
-        match classify_json_error(&fake_result(stderr, ""), "--output json") {
+        match classify_json_error(&fake_result(stderr, ""), &JsonMode::output_json()) {
             AuditStatus::Fail(msg) => {
                 assert!(msg.contains("type identifier"));
                 assert!(msg.contains("missing"));
@@ -384,7 +438,7 @@ mod tests {
         // message="..." (message). Plus an extra exit_code for color.
         let stderr = r#"{"status":"error","reason":"invalid-args","exit_code":2,"message":"unexpected argument '--bogus'"}"#;
         assert_eq!(
-            classify_json_error(&fake_result(stderr, ""), "--output json"),
+            classify_json_error(&fake_result(stderr, ""), &JsonMode::output_json()),
             AuditStatus::Pass
         );
     }
@@ -394,7 +448,7 @@ mod tests {
         // Discriminant via `ok: false`, type_id via "code", message via "detail".
         let stderr = r#"{"ok":false,"code":"auth-required","detail":"Please authenticate."}"#;
         assert_eq!(
-            classify_json_error(&fake_result(stderr, ""), "--output json"),
+            classify_json_error(&fake_result(stderr, ""), &JsonMode::output_json()),
             AuditStatus::Pass
         );
     }
@@ -407,7 +461,7 @@ mod tests {
         // these values from filling the discriminant role, and none of the
         // values are identifier-shaped (they're all in the success vocab).
         let stderr = r#"{"error":"ok","kind":"OK","message":"ok"}"#;
-        match classify_json_error(&fake_result(stderr, ""), "--output json") {
+        match classify_json_error(&fake_result(stderr, ""), &JsonMode::output_json()) {
             AuditStatus::Fail(_) => {}
             other => panic!("expected Fail, got {other:?}"),
         }
@@ -427,7 +481,7 @@ mod tests {
         let stderr =
             r#"{"status":"error","error":{"code":"NOT_FOUND","detail":"The post was not found."}}"#;
         assert_eq!(
-            classify_json_error(&fake_result(stderr, ""), "--output json"),
+            classify_json_error(&fake_result(stderr, ""), &JsonMode::output_json()),
             AuditStatus::Pass
         );
     }
@@ -435,7 +489,7 @@ mod tests {
     #[test]
     fn fail_only_message() {
         let stderr = r#"{"message":"Something went wrong."}"#;
-        match classify_json_error(&fake_result(stderr, ""), "--output json") {
+        match classify_json_error(&fake_result(stderr, ""), &JsonMode::output_json()) {
             AuditStatus::Fail(_) => {} // missing discriminant + type_id
             other => panic!("expected Fail, got {other:?}"),
         }
@@ -444,7 +498,7 @@ mod tests {
     #[test]
     fn fail_only_type_id() {
         let stderr = r#"{"reason":"auth-required"}"#;
-        match classify_json_error(&fake_result(stderr, ""), "--output json") {
+        match classify_json_error(&fake_result(stderr, ""), &JsonMode::output_json()) {
             AuditStatus::Fail(_) => {} // missing message; discriminant is the named field
             other => panic!("expected Fail, got {other:?}"),
         }
@@ -453,7 +507,7 @@ mod tests {
     #[test]
     fn fail_plain_text_error() {
         let stderr = "error: unknown flag --bad";
-        match classify_json_error(&fake_result(stderr, ""), "--output json") {
+        match classify_json_error(&fake_result(stderr, ""), &JsonMode::output_json()) {
             AuditStatus::Fail(msg) => assert!(msg.contains("no parseable JSON")),
             other => panic!("expected Fail, got {other:?}"),
         }
@@ -462,7 +516,7 @@ mod tests {
     #[test]
     fn fail_when_top_level_is_array() {
         let stderr = r#"["error","kind","message"]"#;
-        match classify_json_error(&fake_result(stderr, ""), "--output json") {
+        match classify_json_error(&fake_result(stderr, ""), &JsonMode::output_json()) {
             AuditStatus::Fail(msg) => assert!(msg.contains("not an object")),
             other => panic!("expected Fail, got {other:?}"),
         }

@@ -1,18 +1,23 @@
+mod group;
 pub mod help_probe;
+#[cfg(target_os = "linux")]
+mod orphans;
 
 pub use help_probe::{CommandBlock, HelpOutput};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::Read as _;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use anyhow::Context;
 use anyhow::{Result, bail};
+
+use crate::spawn_env::{withhold_anc_secrets, withhold_display};
+use group::ProbeGroup;
 
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
@@ -88,6 +93,19 @@ const PROBE_ENV: &[(&str, &str)] = &[
     ("PAGER", "cat"),
 ];
 
+/// Have the runner end what its probes orphan. On Linux anc becomes a child
+/// subreaper, so a process a probe moved out of its process group, with
+/// `setsid` or a double fork, is reparented to anc rather than to PID 1, and
+/// the runner kills it once the probe ends. Elsewhere this does nothing, and
+/// the process-group kill is the containment.
+///
+/// Call it only where every child anc starts from then on is a probe: after
+/// each probe the runner kills every other child of anc it finds.
+pub fn adopt_orphans() {
+    #[cfg(target_os = "linux")]
+    orphans::adopt();
+}
+
 impl BinaryRunner {
     /// Create a new runner, validating the binary exists and is executable.
     pub fn new(binary: PathBuf, timeout: Duration) -> Result<Self> {
@@ -146,78 +164,88 @@ impl BinaryRunner {
     }
 
     /// Run the binary but read only `read_bytes` from stdout, then drop the
-    /// handle (triggering SIGPIPE on the child). Not cached.
+    /// handle (triggering SIGPIPE on the child). The status says how the probe
+    /// ended, `Timeout` when the runner killed it at its deadline. Not cached.
     pub fn run_partial(&self, args: &[&str], read_bytes: usize) -> RunResult {
-        let mut cmd = Command::new(&self.binary);
-        cmd.args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .envs(PROBE_ENV.iter().copied());
+        let mut cmd = self.probe_command(args);
 
-        let mut child = match Self::spawn_with_retry(&mut cmd) {
-            Ok(c) => c,
+        let (mut child, mut group) = match ProbeGroup::spawn(|| Self::spawn_with_retry(&mut cmd)) {
+            Ok(started) => started,
             Err(e) => return Self::classify_spawn_error(e),
         };
 
-        // Read only the requested number of bytes from stdout.
-        let mut buf = vec![0u8; read_bytes];
-        let stdout_handle = child.stdout.take();
-        let bytes_read = match stdout_handle {
-            Some(mut h) => {
-                let mut total = 0;
-                while total < read_bytes {
-                    match h.read(&mut buf[total..]) {
-                        Ok(0) => break,
-                        Ok(n) => total += n,
-                        Err(_) => break,
-                    }
-                }
-                total
+        // The read runs on its own thread so the deadline bounds a probe that
+        // writes less than `read_bytes` and keeps its output open. The reader
+        // drops stdout after `read_bytes`, which may SIGPIPE the probe.
+        let stdout_reader = OutputReader::spawn(child.stdout.take(), read_bytes);
+        let stderr_reader = OutputReader::spawn(child.stderr.take(), MAX_OUTPUT_BYTES + 1);
+        let waited = self.wait_or_kill(&mut child);
+        group.kill();
+        let read_deadline = Instant::now() + READ_GRACE;
+        let stdout = stdout_reader.take(read_deadline);
+        let (stderr_output, stderr_truncated) = capped_text(stderr_reader.take(read_deadline));
+
+        let stdout_str = String::from_utf8_lossy(&stdout).into_owned();
+
+        match waited {
+            Waited::Killed => RunResult {
+                exit_code: None,
+                stdout: stdout_str,
+                stderr: stderr_output,
+                status: RunStatus::Timeout,
+                stdout_truncated: false,
+                stderr_truncated,
+            },
+            Waited::Ended(status) => {
+                Self::classify_exit(status, stdout_str, stderr_output, false, stderr_truncated)
             }
-            None => 0,
-        };
-        // stdout handle is dropped here, which may cause SIGPIPE.
-
-        let stderr_output = match child.stderr.take() {
-            Some(mut h) => {
-                let mut s = String::new();
-                let _ = h.read_to_string(&mut s);
-                s
-            }
-            None => String::new(),
-        };
-
-        // Kill if still running, then wait.
-        let _ = child.kill();
-        let exit = child.wait().ok();
-
-        let stdout_str = String::from_utf8_lossy(&buf[..bytes_read]).into_owned();
-
-        RunResult {
-            exit_code: exit.and_then(|s| s.code()),
-            stdout: stdout_str,
-            stderr: stderr_output,
-            status: RunStatus::Ok,
-            stdout_truncated: false,
-            stderr_truncated: false,
         }
     }
 
-    fn spawn_and_wait(&self, args: &[&str], env_overrides: &[(&str, &str)]) -> RunResult {
+    /// Wait for `child` to exit, and kill it once the runner's timeout has
+    /// passed: a probe that writes nothing more never gets the SIGPIPE a
+    /// partial read relies on.
+    fn wait_or_kill(&self, child: &mut Child) -> Waited {
+        let deadline = Instant::now() + self.timeout;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return Waited::Ended(Some(status)),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Waited::Killed;
+                }
+                Err(_) => return Waited::Ended(None),
+            }
+        }
+    }
+
+    /// The command a probe of this binary runs: no stdin, captured output,
+    /// [`PROBE_ENV`], none of anc's secrets or the operator's display, and a
+    /// process group of its own.
+    fn probe_command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(&self.binary);
-        cmd.args(args)
+        withhold_display(withhold_anc_secrets(&mut cmd));
+        ProbeGroup::isolate(&mut cmd)
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .envs(PROBE_ENV.iter().copied());
+        cmd
+    }
 
+    fn spawn_and_wait(&self, args: &[&str], env_overrides: &[(&str, &str)]) -> RunResult {
+        let mut cmd = self.probe_command(args);
         for (k, v) in env_overrides {
             cmd.env(k, v);
         }
 
-        let mut child = match Self::spawn_with_retry(&mut cmd) {
-            Ok(c) => c,
+        let (mut child, mut group) = match ProbeGroup::spawn(|| Self::spawn_with_retry(&mut cmd)) {
+            Ok(started) => started,
             Err(e) => return Self::classify_spawn_error(e),
         };
 
@@ -229,9 +257,9 @@ impl BinaryRunner {
         let child = Arc::new(Mutex::new(child));
 
         // Reader threads — cap at MAX_OUTPUT_BYTES + 1 to detect truncation.
-        let stdout_thread = std::thread::spawn(move || read_capped(stdout_handle));
+        let stdout_reader = OutputReader::spawn(stdout_handle, MAX_OUTPUT_BYTES + 1);
 
-        let stderr_thread = std::thread::spawn(move || read_capped(stderr_handle));
+        let stderr_reader = OutputReader::spawn(stderr_handle, MAX_OUTPUT_BYTES + 1);
 
         // Condvar-based timeout: the timeout thread sleeps until either the
         // child exits (signaled via condvar) or the deadline expires.
@@ -282,6 +310,9 @@ impl BinaryRunner {
             }
             std::thread::sleep(Duration::from_millis(10));
         };
+        // A leftover that inherited the output pipes holds them open, so the
+        // group dies before the reads are taken.
+        group.kill();
 
         // Signal the timeout thread to wake up and exit immediately.
         {
@@ -291,8 +322,9 @@ impl BinaryRunner {
         }
         timeout_thread.join().ok();
 
-        let (stdout, stdout_truncated) = stdout_thread.join().unwrap_or_default();
-        let (stderr, stderr_truncated) = stderr_thread.join().unwrap_or_default();
+        let read_deadline = Instant::now() + READ_GRACE;
+        let (stdout, stdout_truncated) = capped_text(stdout_reader.take(read_deadline));
+        let (stderr, stderr_truncated) = capped_text(stderr_reader.take(read_deadline));
 
         let was_timeout = *timed_out.lock().expect("mutex poisoned");
 
@@ -419,17 +451,82 @@ impl BinaryRunner {
     }
 }
 
-/// Read from an optional handle, capping at MAX_OUTPUT_BYTES.
-///
-/// Returns `(content, truncated)`. Uses `Read::take(N+1)` so we can detect
-/// whether the stream exceeded exactly N bytes without a separate probe.
-fn read_capped(handle: Option<impl std::io::Read>) -> (String, bool) {
-    let Some(h) = handle else {
-        return (String::new(), false);
+/// How [`BinaryRunner::wait_or_kill`] ended a probe.
+enum Waited {
+    /// The probe ended on its own; `None` when waiting on it failed.
+    Ended(Option<ExitStatus>),
+    /// The runner killed the probe at its deadline.
+    Killed,
+}
+
+/// How long the output reads get, once the probe has ended, to reach the end
+/// of what the probe wrote. On Unix the group is dead by then, so only a
+/// process that left the group can hold a pipe open. On Linux anc reaps it
+/// with the group; where anc is no subreaper, as on macOS, it can hold the
+/// pipe for as long as it runs. Windows has no group kill, so any process
+/// the probe started can still hold a pipe. Either way the run takes what
+/// was read by this deadline.
+const READ_GRACE: Duration = Duration::from_millis(500);
+
+/// One of a probe's pipes, read on its own thread into a buffer the run can
+/// take before the pipe ends.
+struct OutputReader {
+    read: Arc<Mutex<Vec<u8>>>,
+    ended: mpsc::Receiver<()>,
+}
+
+impl OutputReader {
+    /// Read `handle` until it ends or `cap` bytes have been read, then drop
+    /// it.
+    fn spawn(handle: Option<impl std::io::Read + Send + 'static>, cap: usize) -> Self {
+        let read = Arc::new(Mutex::new(Vec::new()));
+        let (end, ended) = mpsc::channel();
+        let into = Arc::clone(&read);
+        std::thread::spawn(move || {
+            read_into(handle, cap, &into);
+            let _ = end.send(());
+        });
+        Self { read, ended }
+    }
+
+    /// What was read when the reader stopped, or at `deadline` if it has
+    /// not. A reader still running is left to its pipe.
+    fn take(self, deadline: Instant) -> Vec<u8> {
+        let _ = self
+            .ended
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()));
+        std::mem::take(&mut *self.read.lock().expect("mutex poisoned"))
+    }
+}
+
+/// Read from an optional handle into `out` until it ends or `out` holds
+/// `cap` bytes.
+fn read_into(handle: Option<impl std::io::Read>, cap: usize, out: &Mutex<Vec<u8>>) {
+    let Some(mut h) = handle else {
+        return;
     };
-    let mut limited = h.take((MAX_OUTPUT_BYTES + 1) as u64);
-    let mut buf = Vec::new();
-    let _ = limited.read_to_end(&mut buf);
+    let mut chunk = [0u8; 8192];
+    loop {
+        let room = cap.saturating_sub(out.lock().expect("mutex poisoned").len());
+        if room == 0 {
+            return;
+        }
+        let want = room.min(chunk.len());
+        match h.read(&mut chunk[..want]) {
+            Ok(0) => return,
+            Ok(n) => out
+                .lock()
+                .expect("mutex poisoned")
+                .extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
+/// Output read with a cap of MAX_OUTPUT_BYTES + 1, as `(content, truncated)`:
+/// the extra byte shows the stream ran past MAX_OUTPUT_BYTES.
+fn capped_text(mut buf: Vec<u8>) -> (String, bool) {
     let truncated = buf.len() > MAX_OUTPUT_BYTES;
     if truncated {
         buf.truncate(MAX_OUTPUT_BYTES);
@@ -444,6 +541,12 @@ fn read_capped(handle: Option<impl std::io::Read>) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read_capped(handle: Option<impl std::io::Read>) -> (String, bool) {
+        let out = Mutex::new(Vec::new());
+        read_into(handle, MAX_OUTPUT_BYTES + 1, &out);
+        capped_text(out.into_inner().expect("mutex poisoned"))
+    }
 
     #[test]
     fn happy_path_echo() {
@@ -638,5 +741,218 @@ mod tests {
         let (output, truncated) = read_capped(None::<&[u8]>);
         assert!(output.is_empty());
         assert!(!truncated);
+    }
+
+    /// What a probe starts must not outlive it: the tool's launcher can exit
+    /// while the app it started keeps running, or hang until the timeout.
+    #[cfg(unix)]
+    mod containment {
+        use super::*;
+        use std::path::Path;
+        use std::time::Instant;
+
+        /// The pids the `probe-leftovers` fixture recorded. Each one still
+        /// alive when the test ends is killed, so a failing run leaves
+        /// nothing behind.
+        struct Recorded(tempfile::NamedTempFile);
+
+        impl Recorded {
+            fn new() -> Self {
+                Self(tempfile::NamedTempFile::new().expect("temp file"))
+            }
+
+            fn path(&self) -> &str {
+                self.0.path().to_str().expect("utf-8 temp path")
+            }
+
+            fn pids(&self) -> Vec<libc::pid_t> {
+                std::fs::read_to_string(self.0.path())
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(|line| line.trim().parse().ok())
+                    .collect()
+            }
+
+            /// Recorded pids still alive once a killed process has had time
+            /// to be reaped by whoever inherited it.
+            fn survivors(&self) -> Vec<libc::pid_t> {
+                let pids = self.pids();
+                assert!(!pids.is_empty(), "the fixture never ran");
+                let deadline = Instant::now() + Duration::from_secs(2);
+                loop {
+                    let alive: Vec<_> = pids.iter().copied().filter(|&pid| is_alive(pid)).collect();
+                    if alive.is_empty() || Instant::now() >= deadline {
+                        return alive;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+
+        impl Drop for Recorded {
+            fn drop(&mut self) {
+                for pid in self.pids().into_iter().filter(|&pid| is_alive(pid)) {
+                    // SAFETY: kill only sends a signal.
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
+            }
+        }
+
+        fn is_alive(pid: libc::pid_t) -> bool {
+            // SAFETY: signal 0 only checks that the process exists.
+            unsafe { libc::kill(pid, 0) == 0 }
+        }
+
+        fn fixture() -> PathBuf {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/probe-leftovers/probe.sh")
+        }
+
+        #[test]
+        fn a_probe_that_exits_takes_what_it_started_with_it() {
+            let recorded = Recorded::new();
+            let runner = BinaryRunner::new(fixture(), Duration::from_secs(5)).expect("fixture");
+            let result = runner.run(&[], &[("ANC_TEST_PID_FILE", recorded.path())]);
+            assert_eq!(result.status, RunStatus::Ok);
+            assert_eq!(recorded.survivors(), Vec::<libc::pid_t>::new());
+        }
+
+        #[test]
+        fn a_probe_that_times_out_takes_what_it_started_with_it() {
+            let recorded = Recorded::new();
+            let runner = BinaryRunner::new(fixture(), Duration::from_millis(300)).expect("fixture");
+            let result = runner.run(
+                &[],
+                &[
+                    ("ANC_TEST_PID_FILE", recorded.path()),
+                    ("ANC_TEST_PROBE_HANG", "1"),
+                ],
+            );
+            assert_eq!(result.status, RunStatus::Timeout);
+            assert_eq!(recorded.survivors(), Vec::<libc::pid_t>::new());
+        }
+
+        #[test]
+        fn a_partial_read_takes_what_the_probe_started_with_it() {
+            let recorded = Recorded::new();
+            let runner = BinaryRunner::new("/bin/sh".into(), Duration::from_secs(5)).expect("sh");
+            let script = format!(
+                "ANC_TEST_PID_FILE='{}' exec '{}'",
+                recorded.path(),
+                fixture().display()
+            );
+            let result = runner.run_partial(&["-c", &script], 4);
+            assert_eq!(result.stdout, "prob");
+            assert_eq!(recorded.survivors(), Vec::<libc::pid_t>::new());
+        }
+
+        /// A probe that writes nothing after the read gets no SIGPIPE, so the
+        /// partial read ends it at the timeout.
+        #[test]
+        fn a_partial_read_ends_a_probe_that_stops_writing() {
+            let runner = BinaryRunner::new("/bin/sh".into(), Duration::from_secs(1)).expect("sh");
+            let start = Instant::now();
+            let result = runner.run_partial(&["-c", "echo abcdefgh; exec sleep 20"], 4);
+            let elapsed = start.elapsed();
+            assert_eq!(result.stdout, "abcd");
+            assert!(
+                elapsed < Duration::from_secs(3),
+                "the partial read waited out the probe: {elapsed:?}"
+            );
+            assert_eq!(result.status, RunStatus::Timeout);
+        }
+
+        /// A probe that writes less than the read asks for and keeps its
+        /// output open still ends at the timeout.
+        #[test]
+        fn a_partial_read_ends_a_probe_that_writes_less_than_it_reads() {
+            let runner = BinaryRunner::new("/bin/sh".into(), Duration::from_secs(1)).expect("sh");
+            let start = Instant::now();
+            let result = runner.run_partial(&["-c", "printf ab; exec sleep 20"], 16);
+            let elapsed = start.elapsed();
+            assert!(
+                elapsed < Duration::from_secs(3),
+                "the partial read waited out the probe: {elapsed:?}"
+            );
+            assert_eq!(result.stdout, "ab");
+            assert_eq!(result.status, RunStatus::Timeout);
+        }
+
+        #[test]
+        fn a_partial_read_reports_a_crash() {
+            let runner = BinaryRunner::new("/bin/sh".into(), Duration::from_secs(5)).expect("sh");
+            let result = runner.run_partial(&["-c", "echo abcdefgh; kill -SEGV $$"], 4);
+            assert_eq!(
+                result.status,
+                RunStatus::Crash {
+                    signal: libc::SIGSEGV
+                }
+            );
+        }
+
+        /// A leftover that holds the probe's output pipes keeps the reads
+        /// open, so it has to die before the runner waits on them.
+        #[test]
+        fn a_leftover_holding_the_output_does_not_hold_the_probe() {
+            let recorded = Recorded::new();
+            let runner = BinaryRunner::new("/bin/sh".into(), Duration::from_secs(5)).expect("sh");
+            let script = format!("sleep 20 & echo \"$!\" >> '{}'; echo done", recorded.path());
+            let start = Instant::now();
+            let result = runner.run(&["-c", &script], &[]);
+            let elapsed = start.elapsed();
+            assert_eq!(result.stdout.trim(), "done");
+            assert!(
+                elapsed < Duration::from_secs(3),
+                "the probe returned only after its leftover exited: {elapsed:?}"
+            );
+            assert_eq!(recorded.survivors(), Vec::<libc::pid_t>::new());
+        }
+
+        /// A shell command that forks a child which calls `setsid`, records
+        /// its pid, and sleeps holding the probe's output. The command ends
+        /// only once the child has left the probe's group.
+        fn detach_holding_output(recorded: &Recorded) -> String {
+            format!(
+                "perl -MPOSIX -e 'pipe(my $r, my $w) or die; my $pid = fork() // die; \
+                 if ($pid == 0) {{ close $r; POSIX::setsid() or die; close $w; sleep 20; exit 0 }} \
+                 close $w; <$r>; open(my $p, q{{>>}}, q{{{}}}) or die; print $p \"$pid\\n\"; close $p;'",
+                recorded.path()
+            )
+        }
+
+        /// Where anc is no subreaper, as on macOS, nothing ends a leftover
+        /// that left the probe's group, so the reads stop waiting on the
+        /// pipes it holds. Unit tests never make anc a subreaper, so this
+        /// runs that path on Linux too.
+        #[test]
+        fn a_detached_leftover_holding_the_output_does_not_hold_the_probe() {
+            let recorded = Recorded::new();
+            let runner = BinaryRunner::new("/bin/sh".into(), Duration::from_secs(5)).expect("sh");
+            let script = format!("{}; echo done", detach_holding_output(&recorded));
+            let start = Instant::now();
+            let result = runner.run(&["-c", &script], &[]);
+            let elapsed = start.elapsed();
+            assert_eq!(recorded.pids().len(), 1, "the leftover never detached");
+            assert_eq!(result.stdout.trim(), "done");
+            assert!(
+                elapsed < Duration::from_secs(3),
+                "the probe returned only after its detached leftover exited: {elapsed:?}"
+            );
+        }
+
+        #[test]
+        fn a_detached_leftover_holding_the_output_does_not_hold_a_partial_read() {
+            let recorded = Recorded::new();
+            let runner = BinaryRunner::new("/bin/sh".into(), Duration::from_secs(5)).expect("sh");
+            let script = format!("{}; echo abcdefgh", detach_holding_output(&recorded));
+            let start = Instant::now();
+            let result = runner.run_partial(&["-c", &script], 4);
+            let elapsed = start.elapsed();
+            assert_eq!(recorded.pids().len(), 1, "the leftover never detached");
+            assert_eq!(result.stdout, "abcd");
+            assert!(
+                elapsed < Duration::from_secs(3),
+                "the partial read returned only after its detached leftover exited: {elapsed:?}"
+            );
+        }
     }
 }

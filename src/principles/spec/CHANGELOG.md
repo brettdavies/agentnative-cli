@@ -4,6 +4,38 @@ All notable changes to this repository are documented here: governance, validato
 
 Changes to the standard itself (principle MUST/SHOULD/MAY tier moves, requirement IDs added/removed/renamed, applicability shifts) are tracked per-principle in `principles/p*-*.md` via the `last-revised:` calver frontmatter field and the `## Pressure test notes` section appended to each file.
 
+## [0.8.0] - 2026-12-08
+
+### Added
+
+- Add to `p5-must-force-yes` an author's declaration: a tool's author can declare that a subcommand whose name reads as destructive does not have the destructive effect, and a grader that detects destructive operations by name applies the declaration as the author's claim. A declaration cannot cover a subcommand named `delete`, `destroy`, `purge`, or `wipe`, which requires the confirmation flag whatever its author declares. by @brettdavies in [#75](https://github.com/brettdavies/agentnative/pull/75)
+
+### Changed
+
+- Change the PR template to open with Summary, Changelog, Type of Change, Related Issues/Stories, Testing, and Files Modified, ahead of the Linked audit review, Human reviewer, and AI disclosure sections; the Changelog subsections are Breaking changes, Added, Changed, Deprecated, Removed, Fixed, and Documentation. by @brettdavies in [#74](https://github.com/brettdavies/agentnative/pull/74)
+- Change `p5-must-force-yes` to define a destructive operation by its effect: it deletes or overwrites data the tool cannot regenerate, or modifies many records at once. Clearing data the tool rebuilds on demand, such as a cache, is not destructive. by @brettdavies in [#75](https://github.com/brettdavies/agentnative/pull/75)
+- Change `p2-must-output-flag` to accept an output-format option under another name, such as `--format` or `--output-format`, when its definition in `--help` names `json`; `--output` stays canonical. by @brettdavies in [#77](https://github.com/brettdavies/agentnative/pull/77)
+- Change `p2-must-json-errors` and `p4-should-json-error-output` to apply under any active JSON output mode, which P2 defines as `--output json`, a `--json` or `--jsonl` alias, or such an option, on the top-level command or a subcommand.
+- Change the single-letter reading rule: a single letter meets a requirement only when the help line whose leading names declare it states the requirement's meaning, through a long name the requirement accepts on that line or a description that names the meaning. A requirement that names a letter does not credit it by name, so `-v  Increase verbosity` meets `p7-should-verbose` and not `p3-should-version-short`, and `-v, --version` meets `p3-should-version-short` and not `p7-should-verbose`. by @brettdavies in [#78](https://github.com/brettdavies/agentnative/pull/78)
+- Move the flag-name reading rule from the README to `principles/flag-names.md`, which consumers vendor beside `principles/scoring.md`.
+- Change `p2-must-json-errors` to define its three fields by role (an error class, a machine-matchable code, a human message) and name `{error, kind, message}` and `{status, reason, exit_code, message}` as conforming spellings. by @brettdavies in [#79](https://github.com/brettdavies/agentnative/pull/79)
+- Change `p3-should-unprefixed-command-list` so the bare invocation line MAY add argument placeholders written as `[x]`, `<x>`, or an all-caps metavariable. An entry with a command word is not that line. by @brettdavies in [#81](https://github.com/brettdavies/agentnative/pull/81)
+- Change `p7-should-limit` to accept an option whose definition bounds the number of items returned, with `--limit` canonical and `--max`, `--top`, and `-n` named as examples that each count by their definition. by @brettdavies in [#82](https://github.com/brettdavies/agentnative/pull/82)
+- Change `p7-should-timeout` to apply to commands that can run unbounded (a subcommand named for serving, watching, tailing, following, or streaming, or a tool whose own help describes it as a server or watcher) rather than every CLI, and name `--deadline` and `--max-time` as documented equivalents of `--timeout`.
+- Change `p6-must-timeout-network` to name `--deadline` and `--max-time` as documented equivalents of `--timeout`.
+- Change `p7-may-cursor-pagination` to name `--cursor` beside `--after` and `--before`, and state that positional paging (`--page`, `--offset`) does not meet it.
+- Change `p1-should-tty-detection` to name stdin as the detection stream, plus stderr where a prompt renders there, in its summary, prose, and examples. A check on stdout alone does not count. by @brettdavies in [#83](https://github.com/brettdavies/agentnative/pull/83)
+- Change `p1-must-no-browser` to apply to CLIs that authenticate through a browser-based flow. A tool whose only credentials are static has no browser to avoid, and `p1-must-secret-non-leaky-path` governs how it reads them. by @brettdavies in [#84](https://github.com/brettdavies/agentnative/pull/84)
+- Change `p1-must-no-interactive` to name `--non-interactive`, `--batch`, `--yes`, `--no-input`, `--print`, and `--assume-yes` as accepted spellings of `--no-interactive`. by @brettdavies in [#85](https://github.com/brettdavies/agentnative/pull/85)
+- Change `p1-may-rich-tui` to name `--tui`, `--interactive`, and `--ui` as the flags that select a rich interactive experience.
+
+### Fixed
+
+- Fix the 0.6.0 changelog entry for #48, which the v0.7.0 release split across two lines, and keep PR bodies with CRLF line endings from splitting a generated changelog bullet. by @brettdavies in [#72](https://github.com/brettdavies/agentnative/pull/72)
+- Fix `scripts/hooks/pre-push` failing every `release/*` and `main` push at the pack-README drift stage: the stage now skips with a warning when no pack file under `styles/` is tracked, as the prose-check stage does. by @brettdavies in [#90](https://github.com/brettdavies/agentnative/pull/90)
+
+**Full Changelog**: [v0.7.0...v0.8.0](https://github.com/brettdavies/agentnative/compare/v0.7.0...v0.8.0)
+
 ## [0.7.0] - 2026-10-28
 
 ### Added
@@ -40,8 +72,7 @@ Changes to the standard itself (principle MUST/SHOULD/MAY tier moves, requiremen
 
 ### Documentation
 
-- Release docs and `cliff.toml` / `publish.yml` comments name `generate-changelog.py` as the entry point.
- by @brettdavies in [#48](https://github.com/brettdavies/agentnative/pull/48)
+- Release docs and `cliff.toml` / `publish.yml` comments name `generate-changelog.py` as the entry point. by @brettdavies in [#48](https://github.com/brettdavies/agentnative/pull/48)
 
 **Full Changelog**: [v0.5.0...v0.6.0](https://github.com/brettdavies/agentnative/compare/v0.5.0...v0.6.0)
 

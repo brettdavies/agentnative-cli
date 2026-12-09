@@ -969,7 +969,7 @@ and how. Each scorecard conforms to the JSON Schema emitted by `anc emit schema`
   },
   "audience": "agent-optimized",
   "audit_profile": null,
-  "spec_version": "0.7.0",
+  "spec_version": "0.8.0",
   "tool":   { "name": "rg", "binary": "rg", "version": "ripgrep 15.2.0" },
   "anc":    { "version": "0.7.0" },
   "run":    {

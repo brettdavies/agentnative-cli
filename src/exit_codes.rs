@@ -1,5 +1,5 @@
-//! The exit table every verb shares: the four codes each verb returns, and
-//! the text `--help` and the README print for them.
+//! The exit table: the four codes `anc audit` returns, and the text
+//! `--help` and the README print for them.
 
 /// The exit table's text. A macro so `--help` can splice it into its
 /// literal `after_help` strings with `concat!` and [`EXIT_TABLE`] stays the

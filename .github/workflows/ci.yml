@@ -26,16 +26,6 @@
 # every new pull request builds its dependencies cold. A warm run builds what
 # each check compiles without running the check, then deletes the ref's
 # superseded caches. Pull requests' caches are pr-cache-cleanup.yml's.
-#
-# Swatinem/rust-cache keys each cache on the job id, the `key` input, and every
-# CARGO*, RUST*, CC*, CFLAGS*, CXX*, and CMAKE* variable in the job's
-# environment. A warm run matches a pull request's keys only while those stay
-# the same in both modes, so what differs between the modes lives in step
-# conditions and commands.
-#
-# `cache-on-failure` applies to pull request runs alone. A warm run that fails
-# partway would leave a partial entry under the exact key, and rust-cache skips
-# saving after an exact-key restore, so no later run would refill it.
 name: CI
 
 on:
@@ -62,13 +52,6 @@ concurrency:
 # HTTP/1.1 avoids it. The reusable workflow sets the same for its own jobs.
 env:
   CARGO_HTTP_MULTIPLEXING: "false"
-  CARGO_INCREMENTAL: 0
-  # Half the target directory of full debug info and as fast to build as none,
-  # and a failing test's backtrace keeps its file and line.
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  CARGO_TERM_COLOR: always
-  # Differs between the modes, so its name stays outside rust-cache's prefixes.
-  TEST_NO_RUN: ${{ github.event_name != 'pull_request' && '--no-run' || '' }}
 
 jobs:
   # Whether the change can reach cargo, by scripts/cargo-inputs.sh. A

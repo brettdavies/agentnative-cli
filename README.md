@@ -667,8 +667,7 @@ mapping lives in `coverage/matrix.json` under `audit_profiles[]`. Agents should 
 
 ### Exit Codes
 
-One table for every verb: each returns the same four codes, and every text report closes by naming the code it returns
-and what earned it.
+`anc audit` returns four codes, and its text report closes by naming the code it returns and what earned it.
 
 | Code | Meaning                                                                                                           |
 | ---- | ----------------------------------------------------------------------------------------------------------------- |

@@ -1,6 +1,5 @@
 //! The exit code an `anc audit` run earns, and the reason its text report
-//! closes on. The table itself is [`crate::exit_codes`], shared by every
-//! verb.
+//! closes on. The table itself is [`crate::exit_codes`].
 
 use crate::exit_codes::{EXIT_CLEAN, EXIT_COULD_NOT_CHECK, EXIT_FAILURES, EXIT_WARNINGS, plural};
 use crate::types::{AuditResult, AuditStatus};

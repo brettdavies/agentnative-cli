@@ -1,3 +1,4 @@
+<!-- Canonical version: 2026.11.03 (generic) -->
 # Releases rationale
 
 Companion to [`RELEASES.md`](./RELEASES.md). RELEASES.md is the runbook (commands, paths, decision tables). This file
@@ -179,10 +180,11 @@ prior squash, it's a false positive (no action). Otherwise cherry-pick the commi
 
 `scripts/generate-changelog.py` (vendored from the `github-repo-setup` skill, with the repo-local `cliff.toml`) is the
 only sanctioned way to update `CHANGELOG.md`. On an overlay-built release branch it runs as `--from-dev-prs`: the PRs
-merged into `dev` since the previous release are the entries, and each PR's body supplies its
-`## Changelog → ### Breaking changes / Added / Changed / Deprecated / Fixed / Documentation` subsections (with author
-and PR-link attribution). On a cherry-picked branch it runs `git-cliff` first to prepend a versioned entry from the
-branch's commits, then expands the same way.
+merged into `dev` since the previous release are the entries, and each PR's body supplies its `## Changelog` subsections
+under the six headings of [`RELEASES.md` § Versioning](./RELEASES.md#versioning) (`Breaking changes`, `Added`,
+`Changed`, `Deprecated`, `Fixed`, `Documentation`), with author and PR-link attribution. A heading outside the six still
+renders, after them. On a cherry-picked branch it runs `git-cliff` first to prepend a versioned entry from the branch's
+commits, then expands the same way.
 
 If a PR's body offers no changelog section at all, its title becomes a bullet under the group `cliff.toml` gives the
 same commit (`type!:` under Breaking changes, `feat` under Added, `fix` under Fixed, `docs` under Documentation,
@@ -199,6 +201,15 @@ beside it did not (a member that keeps none is held to the root's); `publish = f
 `preflight.sh mechanics` checks that the release changelog opens on the release version with no `[Unreleased]`
 placeholder. The release workflow cuts the GitHub Release body from the section whose heading names the tag's version,
 and falls back to generated notes, with a warning, when there is none.
+
+### Why the changelog sections set the version
+
+A SemVer release's bump comes from the headings its PRs filed, not from commit markers or a judgment made at the cut:
+the author of a change knows best whether it adds, fixes, or breaks a contract surface, and the heading records that
+answer where review sees it. `generate-changelog.py --bump` reads the same sections the release notes are built from, so
+the version and the notes cannot disagree. A `!:` commit stays a cross-check: a PR can break the contract with no
+marker, and a marker can sit on a change outside the contract. The rules, the pre-1.0 shift, the MSRV rule, and the
+small-break exception are in [`RELEASES.md` § Versioning](./RELEASES.md#versioning).
 
 ### Why `cliff.toml` skips chore/style/test/ci/build
 
@@ -239,6 +250,28 @@ Homebrew can install the new one. The tap verifies the archives, tests the formu
 it; it builds no bottle, so nothing is uploaded back to this repo's release. It then dispatches `finalize-release` back
 to this repo, which idempotently flips `make_latest: true`. End result: crate on crates.io, GitHub Release marked
 latest, Homebrew formula updated, all atomically advertised.
+
+### Why CI warms `dev` and `main`, and deletes what no run can read
+
+A pull request restores caches from its own `refs/pull/<n>/merge` scope, its base branch, and the default branch, and
+only a run outside a pull request can write a branch's scope. CI's checks run on pull requests, so without a warm run
+every new pull request builds its dependencies cold and saves a full set of its own: 9 entries, 1.43 GiB, for a pull
+request into `dev`. GitHub keeps 10 GB of caches per repository and evicts the least recently read first, and a closed
+pull request's entries count against that until they go unread for seven days.
+
+- A push to `dev` runs `ci.yml` as a warm run: each job builds what its check compiles with execution off and saves its
+  cache, and the `warm` caller job reports as `warm / <job>`, never under a required `ci / <job>` name. The prune job
+  then deletes the `dev` caches that a manifest or lockfile change left behind.
+- The release merge starts no CI run, so the release has the account's runners to itself. `finalize-release.yml`'s
+  `warm-main` job dispatches the warm run on `main` once the release is marked latest. That set serves stacked pull
+  requests, whose base branch holds no caches, and that run's prune drops `main`'s caches for the previous lockfile.
+- `pr-cache-cleanup.yml` deletes a pull request's caches when it closes, since no later run can read them.
+
+A pull request that moves a cache key (a `Cargo.lock` change, any `Cargo.toml` field but a version, or the toolchain
+pin) still saves its own set and holds it until it closes. The prune does not group across a toolchain change, so the
+previous toolchain's set stays until it goes unread for seven days. CI's Linux jobs keep one entry each rather than
+sharing one: `ci.yml` defines only two of its own, which build the dev and release profiles, and the reusable workflow's
+jobs keep an entry each whatever the caller passes.
 
 ### Why backport `main` → `dev` after publish
 

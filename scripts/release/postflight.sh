@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Canonical version: 2026.11.03 (generic)
+#
 # Verify the vX.Y.Z tag's downstream pipeline landed cleanly. Also reusable
 # for verifying a deployed env (staging or prod) when the project ships
 # multi-env deploys; --env staging|prod selects the target.
@@ -21,8 +23,11 @@
 # Homebrew, finalize, and make-latest gates adjust rather than fail.
 #
 # Subcommands:
-#   release        release.yml (release-lib.yml on a library tag) on the tag push (conclusion=success)
-#   tap            homebrew-tap update-formula + Publish formula SUCCESS (SKIPs on a library tag)
+#   release        the release.yml run for the tag (release-lib.yml on a library tag) concluded success: the
+#                  run titled `Release <tag>` when the tag's run dispatches it, else the tag push's own run
+#   tap            homebrew-tap's update-formula run titled `Update <crate> to v<X.Y.Z>` concluded success,
+#                  which lands the bump on the tap's main (SKIPs on a library tag, and in a repo whose
+#                  workflows dispatch nothing to the tap)
 #   finalize       finalize-release.yml callback ran (cross-repo dispatch loop closed; SKIPs on a library tag)
 #   make-latest    GitHub Release is non-draft, non-prerelease, and releases/latest matches.
 #                  On a library tag the check inverts: latest must NOT be it (make_latest: false)
@@ -36,7 +41,8 @@
 #   --env staging|prod      Target environment (default: prod). Single-env repos can ignore this.
 #   --repo OWNER/REPO       Override the auto-detected nameWithOwner
 #   --tap-repo OWNER/REPO   Override the homebrew-tap repo (default: brettdavies/homebrew-tap)
-#   --tag vX.Y.Z            Override the tag (default: derived from Cargo.toml; falls back to latest git tag).
+#   --tag vX.Y.Z            Override the tag (default: derived from Cargo.toml; falls back to latest git tag,
+#                           which a site, with SITE_VERSION_BASE set, always uses: its stamp tag is its version).
 #                           Pass it explicitly for a library release: <crate>-vX.Y.Z
 #   --crate NAME            Override the crate name for the `crates` gate. Default: the root Cargo.toml
 #                           [package].name, or the sole workspace default member when the root is virtual
@@ -75,9 +81,11 @@ STAGING_URL=""
 PROD_URL=""
 SUBCMD=""
 
+# usage [CODE]: prints the header and exits CODE, 2 (a usage error) by default;
+# --help passes 0.
 usage() {
   print_usage_header
-  exit 2
+  exit "${1:-2}"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -110,7 +118,7 @@ while [[ $# -gt 0 ]]; do
       PROD_URL="$2"
       shift 2
       ;;
-    -h | --help) usage ;;
+    -h | --help) usage 0 ;;
     release | tap | finalize | make-latest | crates | tags | backport | surface-smoke | all)
       SUBCMD="$1"
       shift
@@ -154,9 +162,12 @@ resolve_tag() {
     return
   fi
   # The project version, in the same order the preflight mechanics gate
-  # detects it: Cargo.toml, package.json, pyproject.toml, VERSION.
+  # detects it: Cargo.toml, package.json, pyproject.toml, VERSION. A site's
+  # version is its newest stamp tag, so it reads none of them.
   local version=""
-  if [[ -f "$REPO_ROOT/Cargo.toml" ]]; then
+  if [[ -n "${SITE_VERSION_BASE:-}" ]]; then
+    :
+  elif [[ -f "$REPO_ROOT/Cargo.toml" ]]; then
     # Through the shared reader, so a workspace whose root is a virtual manifest
     # reads the version from RELEASE_MANIFEST. Falling through to the newest tag
     # instead picks a library tag whenever the library's name sorts after `v`.
@@ -251,12 +262,6 @@ resolve_env_url() {
 
 # Gate: release.yml ----------------------------------------------------------
 
-# Every downstream run (tap update-formula, Publish formula, finalize-release)
-# is matched by name and start time against the release.yml run for this tag.
-# Matching by name alone returns the previous release's runs when this
-# release's are still queued, which reads as a false pass; the tap repo is
-# shared across every CLI, so another repo's release can satisfy a name-only
-# match too. Prints nothing when release.yml has not started for the tag.
 # Which release line the tag belongs to. rust-lib-release.yml namespaces a
 # library member's tag as `<crate>-v<version>` precisely so it can never match
 # the binary caller's `v[0-9]+.[0-9]+.[0-9]+` filter, which makes the tag shape
@@ -279,28 +284,62 @@ release_workflow() {
   fi
 }
 
-release_started_at() {
-  local repo tag
+# The run that releases the tag, as JSON with the fields named. A caller that
+# dispatches its release onto the default branch titles that run
+# `Release <tag>`, and its tag push's run, which builds nothing, `Dispatch <tag>`;
+# the dispatched run's branch is the default branch, so it is found by title. A
+# caller that releases on the tag push runs on the tag's own ref. Prints
+# nothing when no such run has started.
+release_run() {
+  local fields="$1" repo tag wf run
   repo=$(resolve_repo)
   tag=$(resolve_tag)
-  gh run list --repo "$repo" --workflow "$(release_workflow)" --branch "$tag" --limit 1 \
-    --json createdAt --jq '.[0].createdAt // empty' 2>/dev/null || true
+  wf=$(release_workflow)
+  run=$(gh run list --repo "$repo" --workflow "$wf" --event workflow_dispatch --limit 20 \
+    --json "displayTitle,$fields" \
+    --jq "[.[] | select(.displayTitle == \"Release $tag\")][0] // empty | del(.displayTitle)" 2>/dev/null || true)
+  if [[ -z "$run" ]]; then
+    run=$(gh run list --repo "$repo" --workflow "$wf" --branch "$tag" --limit 5 \
+      --json "displayTitle,$fields" \
+      --jq "[.[] | select(.displayTitle != \"Dispatch $tag\")][0] // empty | del(.displayTitle)" 2>/dev/null || true)
+  fi
+  printf '%s' "$run"
+}
+
+# Every downstream run (tap update-formula, finalize-release) is matched
+# by name and start time against the release.yml run for this tag.
+# Matching by name alone returns the previous release's runs when this
+# release's are still queued, which reads as a false pass; the tap repo is
+# shared across every CLI, so another repo's release can satisfy a name-only
+# match too. Prints nothing when release.yml has not started for the tag.
+release_started_at() {
+  release_run createdAt | jaq -r '.createdAt // empty' 2>/dev/null || true
 }
 
 gate_release() {
   local wf
   wf=$(release_workflow)
-  header "$wf on tag push"
+  header "$wf run for the tag"
   require_bin gh
   require_bin jaq
   local repo tag run
   repo=$(resolve_repo)
   tag=$(resolve_tag)
 
-  run=$(gh run list --repo "$repo" --branch "$tag" --workflow "$wf" --limit 1 \
-    --json databaseId,status,conclusion --jq '.[0]' 2>/dev/null || true)
-  if [[ -z "$run" || "$run" == "null" ]]; then
-    gate_skip "$wf run for $tag" "no run found on tag $tag yet (push the tag?)"
+  run=$(release_run databaseId,status,conclusion)
+  if [[ -z "$run" ]]; then
+    local dispatch run_id
+    dispatch=$(gh run list --repo "$repo" --workflow "$wf" --branch "$tag" --limit 5 \
+      --json displayTitle,databaseId,status,conclusion \
+      --jq "[.[] | select(.displayTitle == \"Dispatch $tag\")][0] // empty" 2>/dev/null || true)
+    if [[ -z "$dispatch" ]]; then
+      gate_skip "$wf run for $tag" "no run found for tag $tag yet (push the tag?)"
+    elif [[ "$(jaq -r .status <<<"$dispatch")" == "completed" && "$(jaq -r .conclusion <<<"$dispatch")" != "success" ]]; then
+      run_id=$(jaq -r .databaseId <<<"$dispatch")
+      gate_fail "$wf run $run_id" "Dispatch $tag concluded $(jaq -r .conclusion <<<"$dispatch") and no run titled Release $tag exists (see RELEASES.md#when-the-dispatch-job-fails)"
+    else
+      gate_skip "$wf run for $tag" "the tag's run dispatches the release, and no run titled Release $tag has started yet"
+    fi
     return
   fi
 
@@ -322,66 +361,66 @@ gate_release() {
 
 # Gate: homebrew-tap ---------------------------------------------------------
 
+# True when a workflow in this checkout dispatches to the tap: one that calls
+# the rust-release.yml reusable, whose homebrew job always sends the dispatch,
+# or one that sends `event_type=update-formula` itself (the homebrew-tap-publish
+# snippet). The tap's runs carry no sign of which repo dispatched them, so in a
+# repo that sends nothing another CLI's formula bump would read as this
+# release's.
+dispatches_to_tap() {
+  local wf_dir="$REPO_ROOT/.github/workflows"
+  [[ -d "$wf_dir" ]] || return 1
+  grep -Eq -- '/rust-release\.yml@|event_type=update-formula' \
+    "$wf_dir"/*.yml "$wf_dir"/*.yaml 2>/dev/null
+}
+
 gate_tap() {
-  header "homebrew-tap dispatch + formula publish"
+  header "homebrew-tap update-formula"
   if [[ "$(release_line)" == "library" ]]; then
-    gate_skip "tap chain" "library release ($(resolve_tag)): rust-lib-release.yml dispatches no Homebrew update"
+    gate_skip "tap update-formula" "library release ($(resolve_tag)): rust-lib-release.yml dispatches no Homebrew update"
+    return
+  fi
+  if ! dispatches_to_tap; then
+    gate_skip "tap update-formula" "no workflow in .github/workflows calls rust-release.yml or sends update-formula to $TAP_REPO"
     return
   fi
   require_bin gh
   require_bin jaq
-  local tap=$TAP_REPO tag since
+  local tap=$TAP_REPO tag since formula title
   tag=$(resolve_tag)
   since=$(release_started_at)
   if [[ -z "$since" ]]; then
-    gate_skip "tap chain" "no release.yml run for $tag yet"
+    gate_skip "tap update-formula" "no release.yml run for $tag yet"
     return
   fi
+  # The tap titles each run `Update <formula> to v<version>`, adding
+  # ` (dry run)` to a rehearsal, so an exact match leaves out a rehearsal and
+  # another formula's bump. The run lands the bump on the tap's main, and a
+  # recovery dispatched by hand carries the same title.
+  formula=$(resolve_crate) || {
+    gate_fail "tap update-formula" "no crate name to find the formula by; pass --crate"
+    return
+  }
+  title="Update $formula to v$(tag_version "$tag")"
 
-  # update-formula = repository_dispatch from release.yml
   local uf
-  uf=$(gh run list --repo "$tap" --event repository_dispatch --limit 10 \
+  uf=$(gh run list --repo "$tap" --workflow update-formula.yml --limit 20 \
     --json databaseId,status,conclusion,displayTitle,createdAt \
-    --jq "[.[] | select(.displayTitle == \"update-formula\" and .createdAt >= \"$since\")] | .[0]" 2>/dev/null || true)
-  if [[ -z "$uf" || "$uf" == "null" ]]; then
-    gate_skip "tap update-formula dispatch" "no run on $tap since release.yml started ($since)"
-  else
-    local uf_status uf_conclusion uf_id
-    uf_status=$(printf '%s' "$uf" | jaq -r .status)
-    uf_conclusion=$(printf '%s' "$uf" | jaq -r .conclusion)
-    uf_id=$(printf '%s' "$uf" | jaq -r .databaseId)
-    if [[ "$uf_status" == "completed" && "$uf_conclusion" == "success" ]]; then
-      gate_pass "tap update-formula run $uf_id (dispatch from release.yml) success"
-    elif [[ "$uf_status" == "completed" ]]; then
-      gate_fail "tap update-formula run $uf_id" "conclusion=$uf_conclusion (see gh run view $uf_id -R $tap --log-failed)"
-    else
-      gate_skip "tap update-formula run $uf_id" "status=$uf_status"
-    fi
-  fi
-
-  # The tap's publish workflow = workflow_run triggered by the CI completion on
-  # the formula-bump PR. It is named `Publish formula`; a tap that carries the
-  # workflow under the name `Publish bottles` is matched too, and the gate
-  # reports the run under the name it has.
-  local pb
-  pb=$(gh run list --repo "$tap" --event workflow_run --limit 10 \
-    --json databaseId,status,conclusion,displayTitle,createdAt \
-    --jq "[.[] | select((.displayTitle == \"Publish formula\" or .displayTitle == \"Publish bottles\") and .createdAt >= \"$since\")] | .[0]" 2>/dev/null || true)
-  if [[ -z "$pb" || "$pb" == "null" ]]; then
-    gate_skip "tap Publish formula" "no run since release.yml started ($since); CI on the formula PR may still be running"
+    --jq "[.[] | select(.displayTitle == \"$title\" and .createdAt >= \"$since\")] | .[0] // empty" 2>/dev/null || true)
+  if [[ -z "$uf" ]]; then
+    gate_skip "tap update-formula" "no run titled \"$title\" on $tap since release.yml started ($since)"
     return
   fi
-  local pb_status pb_conclusion pb_id pb_title
-  pb_status=$(printf '%s' "$pb" | jaq -r .status)
-  pb_conclusion=$(printf '%s' "$pb" | jaq -r .conclusion)
-  pb_id=$(printf '%s' "$pb" | jaq -r .databaseId)
-  pb_title=$(printf '%s' "$pb" | jaq -r .displayTitle)
-  if [[ "$pb_status" == "completed" && "$pb_conclusion" == "success" ]]; then
-    gate_pass "tap $pb_title run $pb_id success (formula bump pushed to $tap main)"
-  elif [[ "$pb_status" == "completed" ]]; then
-    gate_fail "tap $pb_title run $pb_id" "conclusion=$pb_conclusion"
+  local uf_status uf_conclusion uf_id
+  uf_status=$(printf '%s' "$uf" | jaq -r .status)
+  uf_conclusion=$(printf '%s' "$uf" | jaq -r .conclusion)
+  uf_id=$(printf '%s' "$uf" | jaq -r .databaseId)
+  if [[ "$uf_status" == "completed" && "$uf_conclusion" == "success" ]]; then
+    gate_pass "tap update-formula run $uf_id success (bump landed on $tap main)"
+  elif [[ "$uf_status" == "completed" ]]; then
+    gate_fail "tap update-formula run $uf_id" "conclusion=$uf_conclusion (see gh run view $uf_id -R $tap --log-failed)"
   else
-    gate_skip "tap $pb_title run $pb_id" "status=$pb_status"
+    gate_skip "tap update-formula run $uf_id" "status=$uf_status"
   fi
 }
 
@@ -408,7 +447,7 @@ gate_finalize() {
     --json databaseId,status,conclusion,createdAt \
     --jq "[.[] | select(.createdAt >= \"$since\")] | .[0]" 2>/dev/null || true)
   if [[ -z "$fr" || "$fr" == "null" ]]; then
-    gate_skip "finalize-release.yml run" "no callback since release.yml started ($since); the tap's publish run may still be running on $TAP_REPO"
+    gate_skip "finalize-release.yml run" "no callback since release.yml started ($since); the tap's update-formula run may still be running on $TAP_REPO"
     return
   fi
   local fr_status fr_conclusion fr_id
@@ -473,11 +512,18 @@ gate_make_latest() {
     return
   fi
 
-  # /releases/latest must resolve to this tag (set by finalize-release flipping make_latest)
+  # /releases/latest must resolve to this tag. A repo with a finalize step
+  # publishes the release as not-latest and finalize-release.yml flips it once
+  # the Homebrew chain lands; a single-channel repo publishes it as latest.
+  local flipped_by="published as latest" pending="the release may still be publishing"
+  if [[ -f "$REPO_ROOT/.github/workflows/finalize-release.yml" ]]; then
+    flipped_by="finalize-release flipped make_latest=true"
+    pending="homebrew dispatch chain may still be running"
+  fi
   if [[ "$latest" == "$tag" ]]; then
-    gate_pass "releases/latest = $tag (finalize-release flipped make_latest=true)"
+    gate_pass "releases/latest = $tag ($flipped_by)"
   elif [[ -n "$latest" ]]; then
-    gate_skip "releases/latest" "currently $latest, expected $tag (homebrew dispatch chain may still be running)"
+    gate_skip "releases/latest" "currently $latest, expected $tag ($pending)"
   else
     gate_skip "releases/latest" "no latest release found"
   fi
@@ -501,27 +547,40 @@ gate_backport() {
   tag=$(resolve_tag)
   version="${tag#v}"
 
-  # Look for a merged PR to dev with the version in the title. The backport
-  # carries more than CHANGELOG.md (cliff.toml, README polish, RELEASES.md
-  # meta-edits, etc.: anything the release-branch flow touched on main that
-  # didn't round-trip to dev), so checking a single file's content can lie
-  # both ways. The merged PR is the durable signal that the backport
-  # operation ran, regardless of which files it included.
-  # `gh pr list --search` is GitHub Search API syntax; "<text> in:title" silently
-  # returns an empty result. Pass the tag for server-side filtering (the search
-  # index tokenizes `v3.0.0` as one word, so a bare `3.0.0` misses it), then
-  # jaq-filter the title for precision (`v?` accepts either spelling) and sort
-  # by mergedAt descending so
-  # the BACKPORT PR beats the FEATURE PR when both carry the version in their
-  # titles (e.g., a "feat(api)!: vX.Y.Z ..." PR would otherwise be returned by
-  # `--jq '.[0]'` without sort and falsely pass the gate).
+  # The backport is recognized by the subject sync-dev-after-release.sh gives
+  # it: `chore(release): sync dev after <tag>` on its PR (and the squash
+  # commit), `chore(release): backport <tag> artifacts to dev` on its commit.
+  # A version string anywhere else in a title proves nothing: a feature PR
+  # that mentions the version would pass. The backport carries more than
+  # CHANGELOG.md (anything the release branch touched on main), so the
+  # subject, not one file's content, is the signal. Dev's first-parent
+  # history answers whether or not the backport came through a PR; the PR
+  # query covers a checkout whose origin/dev is not fetched.
+  local tag_re subject_re hit
+  # shellcheck disable=SC2016  # a sed bracket expression; `$` is a literal to escape
+  tag_re=$(printf '%s' "$tag" | sed 's/[][\\.*^$()+?{}|]/\\&/g')
+  subject_re="^chore\\(release\\): (sync dev after ${tag_re}([[:space:]]|\$)|backport ${tag_re} artifacts to dev)"
+  hit=""
+  if git -C "$REPO_ROOT" rev-parse --verify --quiet origin/dev >/dev/null; then
+    hit=$(grep -E -m 1 -- "$subject_re" \
+      < <(git -C "$REPO_ROOT" log --first-parent --format='%s%x09%h' origin/dev) || true)
+  fi
+  if [[ -n "$hit" ]]; then
+    gate_pass "backport of $tag on dev: ${hit%$'\t'*} (${hit##*$'\t'})"
+    return
+  fi
+
+  # `gh pr list --search` is GitHub Search API syntax; the tag narrows the
+  # list server-side (the index tokenizes `v3.0.0` as one word) and the
+  # subject pattern picks the backport out of it.
   local pr=""
   pr=$(gh pr list --repo "$repo" --base dev --state merged --limit 20 \
     --search "$tag" \
-    --json number,title,mergedAt,headRefName \
-    --jq "[.[] | select(.title | test(\"v?$version\"))] | sort_by(.mergedAt) | reverse | .[0]" \
-    2>/dev/null || true)
-  [[ "$pr" == "null" ]] && pr=""
+    --json number,title,mergedAt,headRefName 2>/dev/null || true)
+  # shellcheck disable=SC2016  # a jaq program; `$re` is a jaq variable
+  pr=$(jaq -c --arg re "$subject_re" \
+    '[.[] | select(.title | test($re))] | sort_by(.mergedAt) | reverse | .[0] // empty' \
+    <<<"${pr:-[]}" 2>/dev/null || true)
 
   if [[ -n "$pr" ]]; then
     local pr_num pr_title pr_head
@@ -557,7 +616,7 @@ gate_backport() {
   fi
 
   gate_skip "main → dev backport" \
-    "no PR carrying $tag merged to dev; run scripts/sync-dev-after-release.sh $tag (RELEASES-POSTFLIGHT.md § backport)"
+    "no backport of $tag on dev; run scripts/sync-dev-after-release.sh $tag (RELEASES-POSTFLIGHT.md § backport)"
 }
 
 # The workspace member that releases on TAG's line, matched on the tag_prefix
@@ -637,7 +696,7 @@ gate_crates() {
 manifest_version_at() {
   local commit="$1" path="$2" text
   text=$(git -C "$REPO_ROOT" show "$commit:$path" 2>/dev/null) || return 0
-  if printf '%s\n' "$text" | grep -Eq '^version(\.workspace *= *true| *= *\{ *workspace *= *true)'; then
+  if grep -Eq '^version(\.workspace *= *true| *= *\{ *workspace *= *true)' <<<"$text"; then
     text=$(git -C "$REPO_ROOT" show "$commit:Cargo.toml" 2>/dev/null) || return 0
     printf '%s\n' "$text" | awk '
       /^\[workspace\.package\]/ { in_ws = 1; next }

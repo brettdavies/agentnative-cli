@@ -43,6 +43,7 @@ _arguments "${_arguments_options[@]}" : \
 '--repo=[Read \`.anc.toml\` from this directory instead of the target'\''s repository. For a repo you fetched for a tool installed elsewhere\: anc reads \`<PATH>/.anc.toml\` over \`~/.anc.toml\` and never fetches]:PATH:_files -/' \
 '--principle=[Filter audits by principle number (1-8)]:PRINCIPLE:_default' \
 '--output=[Output format]:OUTPUT:(text json)' \
+'--jobs=[Threads that read source files for source analysis, at least 1. Default\: one per available core, capped to bound memory, and never more than the files read]:N:_default' \
 '--audit-profile=[Exemption category for the target. Suppresses audits that do not apply to this class of tool — e.g., TUI apps legitimately intercept the TTY, so \`--audit-profile human-tui\` skips the interactive-prompt MUSTs. Suppressed audits emit \`Skip\` with structured evidence so readers see what was excluded]:CATEGORY:((human-tui\:"TUI-by-design tools (lazygit, k9s, btop). Suppresses interactive-prompt MUSTs and SIGPIPE — their contract is the TTY"
 file-traversal\:"File-traversal utilities (fd, find). Reserved for subcommand-structure relaxations as those audits land"
 posix-utility\:"POSIX utilities (cat, sed, awk). P1 interactive-prompt MUSTs satisfied vacuously via stdin-primary input"
@@ -190,7 +191,7 @@ _arguments "${_arguments_options[@]}" : \
 '--output=[Output format for the result envelope]:OUTPUT:(text json)' \
 '--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
 '()--all[Install into every known host in one invocation]' \
-'--dry-run[Print the resolved git command without spawning. Captures cleanly via \`eval \$(anc skill install --dry-run <host>)\`]' \
+'--dry-run[Read the package record and print the install command, writing nothing. Captures cleanly via \`eval \$(anc skill install --dry-run <host>)\`]' \
 '-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
@@ -208,7 +209,7 @@ _arguments "${_arguments_options[@]}" : \
 '--output=[Output format for the result envelope]:OUTPUT:(text json)' \
 '--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
 '()--all[Refresh every known host in one invocation]' \
-'--dry-run[Print the resolved commands without spawning]' \
+'--dry-run[Read the package record and print the update command, writing nothing]' \
 '-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
@@ -216,8 +217,8 @@ _arguments "${_arguments_options[@]}" : \
 '--examples[Print a curated examples block and exit. Pairs with \`--output json\` (or \`--json\`) so structured-output consumers can fetch the examples without parsing the full \`--help\` body]' \
 '--json[Emit JSON output. Short alias for \`--output json\` on subcommands that support it. Per the agent-native convention (\`p2-should-json-aliases\`), the short form works alongside the canonical \`--output\` enum]' \
 '--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
-'-h[Print help]' \
-'--help[Print help]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
 '::host -- Target host. Required unless `--all` is set:(claude_code codex cursor factory kiro opencode)' \
 && ret=0
 ;;
@@ -446,7 +447,7 @@ _anc__subcmd__help__subcmd__help_commands() {
 _anc__subcmd__help__subcmd__skill_commands() {
     local commands; commands=(
 'install:Install the skill bundle into a host'\''s canonical skills directory' \
-'update:Refresh an installed skill bundle to the latest upstream revision' \
+'update:Refresh an installed skill bundle to the latest published version' \
     )
     _describe -t commands 'anc help skill commands' commands "$@"
 }
@@ -464,7 +465,7 @@ _anc__subcmd__help__subcmd__skill__subcmd__update_commands() {
 _anc__subcmd__skill_commands() {
     local commands; commands=(
 'install:Install the skill bundle into a host'\''s canonical skills directory' \
-'update:Refresh an installed skill bundle to the latest upstream revision' \
+'update:Refresh an installed skill bundle to the latest published version' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'anc skill commands' commands "$@"
@@ -473,7 +474,7 @@ _anc__subcmd__skill_commands() {
 _anc__subcmd__skill__subcmd__help_commands() {
     local commands; commands=(
 'install:Install the skill bundle into a host'\''s canonical skills directory' \
-'update:Refresh an installed skill bundle to the latest upstream revision' \
+'update:Refresh an installed skill bundle to the latest published version' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'anc skill help commands' commands "$@"

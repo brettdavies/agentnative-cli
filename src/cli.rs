@@ -215,6 +215,17 @@ Config: anc applies every `.anc.toml` from the target's repository root down to 
         #[arg(long)]
         include_tests: bool,
 
+        /// Threads that read source files for source analysis, at least 1.
+        /// Default: one per available core, capped to bound memory, and never
+        /// more than the files read
+        #[arg(
+            long,
+            value_name = "N",
+            env = "AGENTNATIVE_JOBS",
+            value_parser = clap::value_parser!(u16).range(1..),
+        )]
+        jobs: Option<u16>,
+
         /// Exemption category for the target. Suppresses audits that do not
         /// apply to this class of tool — e.g., TUI apps legitimately
         /// intercept the TTY, so `--audit-profile human-tui` skips the
@@ -236,12 +247,13 @@ Config: anc applies every `.anc.toml` from the target's repository root down to 
     },
     /// Install or manage the agentnative skill bundle
     ///
-    /// Namespace for bundle operations. `anc skill install <host>` clones
-    /// the agentnative-skill bundle into a host's canonical skills
-    /// directory; `anc skill update <host>` refreshes an existing install.
+    /// Namespace for bundle operations. `anc skill install <host>` downloads
+    /// the hosted skill package from anc.dev, checks its SHA-256, and
+    /// installs it into a host's canonical skills directory; `anc skill
+    /// update <host>` replaces an existing install with the current package.
     #[command(after_help = "Examples:
   anc skill install claude_code                # install bundle to Claude Code
-  anc skill install claude_code --dry-run      # print the git command without spawning
+  anc skill install claude_code --dry-run      # read the record, print the install command
   anc skill install --all                      # install across every known host
   anc skill update claude_code                 # refresh an existing install
   anc skill install codex --output json        # JSON envelope for agent consumption")]
@@ -255,13 +267,10 @@ Config: anc applies every `.anc.toml` from the target's repository root down to 
 pub enum SkillCmd {
     /// Install the skill bundle into a host's canonical skills directory.
     ///
-    /// If the site adds a host before this `anc` release knows about it, run
-    /// the manual fallback printed by `--dry-run` for any known host and
-    /// substitute the destination path:
-    ///
-    /// ```text
-    /// git clone --depth 1 https://github.com/brettdavies/agentnative-skill.git <dest>
-    /// ```
+    /// Needs `curl` on PATH. If the site adds a host before this `anc`
+    /// release knows about it, or `curl` is not available, install by hand:
+    /// `https://anc.dev/skill` gives a download, a SHA-256 check, and an
+    /// extraction for any destination.
     Install {
         /// Target host (claude_code, codex, cursor, opencode). Required
         /// unless `--all` is set.
@@ -271,8 +280,9 @@ pub enum SkillCmd {
         #[arg(long, conflicts_with = "host")]
         all: bool,
 
-        /// Print the resolved git command without spawning. Captures cleanly
-        /// via `eval $(anc skill install --dry-run <host>)`.
+        /// Read the package record and print the install command, writing
+        /// nothing. Captures cleanly via `eval $(anc skill install --dry-run
+        /// <host>)`.
         #[arg(long)]
         dry_run: bool,
 
@@ -280,7 +290,10 @@ pub enum SkillCmd {
         #[arg(long, default_value = "text")]
         output: OutputFormat,
     },
-    /// Refresh an installed skill bundle to the latest upstream revision.
+    /// Refresh an installed skill bundle to the latest published version.
+    ///
+    /// An update replaces the install directory, so local edits there are
+    /// lost. A host with no install gets a fresh one.
     Update {
         /// Target host. Required unless `--all` is set.
         host: Option<SkillHost>,
@@ -289,7 +302,8 @@ pub enum SkillCmd {
         #[arg(long, conflicts_with = "host")]
         all: bool,
 
-        /// Print the resolved commands without spawning.
+        /// Read the package record and print the update command, writing
+        /// nothing.
         #[arg(long)]
         dry_run: bool,
 

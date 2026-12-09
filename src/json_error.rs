@@ -1,6 +1,6 @@
 //! JSON envelope renderer for clap-level errors, help, and version output
 //! when the user requests JSON mode at the top level, and for the errors
-//! every verb raises at run time. Every verb shares one [`NextStep`] shape.
+//! `anc audit` raises at run time.
 //!
 //! Clap intercepts `--help`, `--version`, and parse failures before our
 //! orchestration sees them, so the only way to honor `--output json` for
@@ -128,8 +128,9 @@ impl NextStep {
     }
 }
 
-/// Render a JSON error envelope as a single-line string. Required keys are
-/// `error`, `kind`, and `message` per `p2-must-json-errors`. `exit_code` is
+/// Render a JSON error envelope as a single-line string. `error`, `kind`, and
+/// `message` fill the three roles `p2-must-json-errors` names: an error class,
+/// a machine-matchable code, and a human message. `exit_code` is
 /// added so consumers can branch on it without re-deriving from the host
 /// process's exit status, and `next_step` so they can recover without
 /// parsing `message`.

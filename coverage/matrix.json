@@ -51,7 +51,7 @@
       "summary": "Headless authentication path (`--no-browser` / OAuth Device Authorization Grant).",
       "applicability": {
         "kind": "conditional",
-        "condition": "CLI authenticates against a remote service"
+        "condition": "CLI authenticates through a browser-based flow"
       },
       "verifiers": [
         {
@@ -80,13 +80,13 @@
       "id": "p1-should-tty-detection",
       "principle": 1,
       "level": "should",
-      "summary": "Auto-detect non-interactive context via TTY detection; suppress prompts when stderr is not a terminal.",
+      "summary": "Auto-detect non-interactive context via TTY detection on stdin, plus stderr where a prompt renders there; suppress prompts when no terminal is present.",
       "applicability": {
         "kind": "universal"
       },
       "verifiers": [
         {
-          "audit_id": "p1-tty-detection-source",
+          "audit_id": "p1-prompt-tty-source",
           "layer": "source"
         }
       ]
@@ -125,7 +125,7 @@
       "id": "p2-must-output-flag",
       "principle": 2,
       "level": "must",
-      "summary": "`--output` flag selects format with `json` and `jsonl` as canonical machine-readable values; `text` is the default human-facing form.",
+      "summary": "`--output` flag selects format with `json` and `jsonl` as canonical machine-readable values; `text` is the default human-facing form. An output-format option under another name, such as `--format` or `--output-format`, meets this when its definition names `json`.",
       "applicability": {
         "kind": "universal"
       },
@@ -174,7 +174,7 @@
       "id": "p2-must-json-errors",
       "principle": 2,
       "level": "must",
-      "summary": "When `--output json` is active, errors are emitted as JSON (to stderr) with at least `error`, `kind`, and `message` fields.",
+      "summary": "When a JSON output mode is active, errors are emitted as JSON (to stderr) with fields that fill three roles: an error class, a machine-matchable code, and a human message. `{error, kind, message}` and `{status, reason, exit_code, message}` are conforming spellings.",
       "applicability": {
         "kind": "universal"
       },
@@ -189,7 +189,7 @@
       "id": "p2-must-schema-print",
       "principle": 2,
       "level": "must",
-      "summary": "CLIs that emit structured output expose the output schema via a `schema` subcommand or `--schema` flag: runtime-discoverable, with a documented format identifier.",
+      "summary": "CLIs that emit structured output expose the output schema at runtime, with a documented format identifier, via a `schema` subcommand or `--schema` flag (the recommended names) or a documented introspection command under another name.",
       "applicability": {
         "kind": "conditional",
         "antecedent": {
@@ -285,10 +285,10 @@
       "id": "p3-must-subcommand-examples",
       "principle": 3,
       "level": "must",
-      "summary": "Every subcommand ships at least one concrete invocation example (`after_help` in clap).",
+      "summary": "Every subcommand that takes its own arguments or options ships at least one concrete invocation example (`after_help` in clap).",
       "applicability": {
         "kind": "conditional",
-        "condition": "CLI uses subcommands"
+        "condition": "CLI has subcommands that take their own arguments or options"
       },
       "verifiers": [
         {
@@ -486,7 +486,7 @@
       "id": "p4-should-json-error-output",
       "principle": 4,
       "level": "should",
-      "summary": "Error output respects `--output json`: JSON-formatted errors go to stderr when JSON output is selected.",
+      "summary": "Error output respects the active JSON output mode, as P2 defines it: JSON-formatted errors go to stderr when JSON output is selected.",
       "applicability": {
         "kind": "universal"
       },
@@ -521,7 +521,7 @@
       "id": "p5-must-force-yes",
       "principle": 5,
       "level": "must",
-      "summary": "Destructive operations (delete, overwrite, bulk modify) require an explicit `--force` or `--yes` flag.",
+      "summary": "Destructive operations (those that delete or overwrite data the tool cannot regenerate, or modify many records at once) require an explicit confirmation flag; `--yes` and `--force` are the recommended names, and a documented flag under another name satisfies the requirement.",
       "applicability": {
         "kind": "conditional",
         "condition": "CLI has destructive operations"
@@ -629,6 +629,10 @@
           "layer": "source"
         },
         {
+          "audit_id": "p1-tty-detection-source",
+          "layer": "source"
+        },
+        {
           "audit_id": "p6-no-color",
           "layer": "source"
         }
@@ -653,7 +657,7 @@
       "id": "p6-must-timeout-network",
       "principle": 6,
       "level": "must",
-      "summary": "Network CLIs ship a `--timeout` flag with a sensible default (e.g., 30 seconds).",
+      "summary": "Network CLIs ship a `--timeout` flag, or a documented equivalent (`--deadline`, `--max-time`), with a sensible default (e.g., 30 seconds).",
       "applicability": {
         "kind": "conditional",
         "condition": "CLI makes network calls"
@@ -840,7 +844,7 @@
       "id": "p7-should-limit",
       "principle": 7,
       "level": "should",
-      "summary": "A `--limit` or `--max-results` flag lets callers request exactly the number of items they want.",
+      "summary": "A `--limit` flag, `--max-results`, or another option whose definition bounds the number of items returned (such as `--max`, `--top`, or `-n`) lets callers request exactly the number of items they want.",
       "applicability": {
         "kind": "conditional",
         "condition": "CLI has list-style commands"
@@ -856,9 +860,10 @@
       "id": "p7-should-timeout",
       "principle": 7,
       "level": "should",
-      "summary": "A `--timeout` flag bounds execution time so agents are not blocked indefinitely.",
+      "summary": "A `--timeout` flag, or a documented equivalent (`--deadline`, `--max-time`), bounds execution time so agents are not blocked indefinitely.",
       "applicability": {
-        "kind": "universal"
+        "kind": "conditional",
+        "condition": "CLI has commands that can run unbounded (a subcommand named for serving, watching, tailing, following, or streaming, or a tool whose own help describes it as a server or watcher)"
       },
       "verifiers": [
         {
@@ -871,7 +876,7 @@
       "id": "p7-may-cursor-pagination",
       "principle": 7,
       "level": "may",
-      "summary": "Cursor-based pagination flags (`--after`, `--before`) for efficient traversal of large result sets.",
+      "summary": "Cursor-based pagination flags (`--after`, `--before`, `--cursor`) for efficient traversal of large result sets.",
       "applicability": {
         "kind": "conditional",
         "condition": "CLI returns paginated results"
@@ -926,10 +931,6 @@
       },
       "verifiers": [
         {
-          "audit_id": "p6-agents-md",
-          "layer": "project"
-        },
-        {
           "audit_id": "p8-bundle-exists",
           "layer": "project"
         }
@@ -976,7 +977,7 @@
     "total": 60,
     "covered": 57,
     "uncovered": 3,
-    "dual_layer": 10,
+    "dual_layer": 6,
     "must": {
       "total": 28,
       "covered": 28
@@ -998,6 +999,7 @@
         "p1-non-interactive",
         "p1-flag-existence",
         "p1-non-interactive-source",
+        "p1-prompt-tty-source",
         "p1-tty-detection-source",
         "p6-sigpipe",
         "p6-sigterm"

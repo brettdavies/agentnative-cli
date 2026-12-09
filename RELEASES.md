@@ -1,3 +1,5 @@
+<!-- Canonical version: 2026.11.03 (generic) -->
+<!-- canonical: version-scheme semver -->
 # Releasing `agentnative`
 
 Operational runbook. Rationale lives in [`RELEASES-RATIONALE.md`](./RELEASES-RATIONALE.md). Pre-cut go/no-go checklist
@@ -65,10 +67,10 @@ optional: fill `## Breaking Changes` on a major, delete the rest when they do no
 - **Zero verification artifacts in the body.** No triple-diff stats, leak-check output ("`guard-main-docs` runs clean"),
   patch-id cherry-check counts, pre-push gate results, CI status, or prose-scrub findings. Anomalies get fixed before
   push, not audit-trailed.
-- **Changelog** subsections (`### Added` / `### Changed` / `### Fixed` / `### Documentation` from the template, plus
-  `### Breaking changes` or `### Deprecated` when a change needs one; the generator orders all six): 1-5 bullets each,
-  delete empty subsections, each bullet starts with a verb. A `## Changelog` heading left standing with no bullets under
-  it says the PR ships nothing user-facing, and `generate-changelog.py` adds nothing for it, whatever the PR title says.
+- **Changelog** subsections (`### Breaking changes` / `### Added` / `### Changed` / `### Deprecated` / `### Fixed` /
+  `### Documentation`, the six headings of [§ Versioning](#versioning)): 1-5 bullets each, delete empty subsections,
+  each bullet starts with a verb. A `## Changelog` heading left standing with no bullets under it says the PR ships
+  nothing user-facing, and `generate-changelog.py` adds nothing for it, whatever the PR title says.
 - **Type of Change**: one checkbox. Prefer `feat`/`fix` over `chore` for any user-observable change.
 - **Related Issues/Stories**: four labels (`Story:` / `Issue:` / `Architecture:` / `Related PRs:`). All four required
   even when empty (`- None.` / `n/a`).
@@ -78,6 +80,82 @@ optional: fill `## Breaking Changes` on a major, delete the rest when they do no
 - **No hard line wraps**: one logical line per paragraph or bullet.
 
 → Rationale: [`RELEASES-RATIONALE.md` § PR body conventions](./RELEASES-RATIONALE.md#pr-body-conventions).
+
+## Versioning
+
+The marked lines below are github-repo-setup's SemVer section of `references/versioning.md`, which the drift check
+compares, and line 2 declares the scheme. The text inside each repo region is anc's own.
+
+<!-- canonical:begin versioning-semver -->
+
+This repo follows [SemVer 2.0.0](https://semver.org/). Its version comes from its changelog: every PR files each
+user-facing change under one of the six headings below, and a release takes the highest bump any of its PRs calls for.
+The rules cover only the surfaces § What the contract is names.
+
+### What the contract is
+
+<!-- canonical:repo-begin contract -->
+
+anc's public API is its machine contract:
+
+- **Invocation:** the subcommands (`audit`, `emit`, `skill`, and `completions`), their flags and positional forms, the
+  bare `anc <path>` form that runs `audit`, and every environment variable `anc --help` lists.
+- **Exit codes:** the table in [`AGENTS.md`](./AGENTS.md#exit-codes).
+- **Structured output:** the scorecard `--output json` prints, as `schema/scorecard.schema.json` describes it and
+  `anc emit schema` prints it; the error envelope `--output json` writes to stderr, with its closed `reason` and
+  `next_step.action` sets ([README § Errors under `--output json`](./README.md#errors-under---output-json)); and the
+  `coverage/matrix.json` that `anc emit coverage-matrix` writes.
+- **Identifiers:** the requirement IDs (`p{N}-{level}-{key}`) and audit IDs a scorecard carries, and the four
+  `--audit-profile` values.
+- **Configuration:** the `.anc.toml` settings [README § Configuration](./README.md#configuration-anctoml) documents.
+- **Skill install:** the host names `anc skill install` accepts.
+
+Text-mode output, help text, colors, evidence wording, and the verdict an audit reaches for a given tool are not
+contract: an audit that grades more accurately ships under `Changed` or `Fixed`. The one text-mode exception is the
+plain `anc --version` line, `anc X.Y.Z`, which scripts parse.
+
+<!-- canonical:repo-end -->
+
+### The six headings
+
+| Heading            | Holds                                                                   | Bump  |
+| ------------------ | ----------------------------------------------------------------------- | ----- |
+| `Breaking changes` | a contract surface removed, renamed, or retyped, or its meaning changed | major |
+| `Added`            | a new contract surface                                                  | minor |
+| `Changed`          | a visible change outside the contract                                   | patch |
+| `Deprecated`       | a contract surface marked for removal                                   | minor |
+| `Fixed`            | behavior brought back to the documented contract                        | patch |
+| `Documentation`    | documentation only                                                      | patch |
+
+`generate-changelog.py` writes them in this order and any other heading after them. A contract removal is a
+`Breaking changes` bullet that starts with "Remove"; a removal outside the contract goes under `Changed`, or is left
+out. Removals ship when they are ready, with no deprecation schedule. A `type!:` commit is a prompt to check the PR's
+sections, never the bump itself.
+
+### The bump
+
+`scripts/generate-changelog.py --bump` prints the next version from the PRs merged since the last release, and
+`cut-release-branch.sh` prints it beside the version the cut is given:
+
+- The highest heading among their sections sets the bump.
+- A `rust-version` raised since the last tag is a minor-level change, so it lifts a patch to a minor. A Rust repo's
+  `rust-version` equals the toolchain `rust-toolchain.toml` pins, and CI's MSRV job builds on exactly that version.
+- Before 1.0, a major or a minor moves the middle number and a patch moves the last: `0.4.2` becomes `0.5.0` or `0.4.3`.
+  This is stricter than Cargo's convention on purpose: an addition never ships as a last-number bump, so a `^0.y`
+  dependent receives only fixes until it opts in.
+- From 1.0, when the sections call for a major, the release agent asks the maintainer: a major, or a minor under the
+  small-break exception. A minor ships `docs/migrating/v<version>.md`, whose first line names the exception, and
+  preflight fails a 1.0+ release that keeps its major and carries `### Breaking changes` without that guide.
+
+### Overrides
+
+<!-- canonical:repo-begin overrides -->
+
+None: anc follows the bump, the pre-1.0 rule, and the MSRV rule as written.
+
+<!-- canonical:repo-end -->
+
+<!-- canonical:end versioning-semver -->
 
 ## Releasing dev to main
 
@@ -248,11 +326,14 @@ git tag -a -m "Release v0.2.0" v0.2.0
 git push origin main --tags
 ```
 
-Always use annotated tags (`-a -m`). The tag push triggers `.github/workflows/release.yml`, which calls the reusable
+Always use annotated tags (`-a -m`), and tag `main`'s head. The tag push runs `.github/workflows/release.yml`, which
+compiles nothing: its `Dispatch v<version>` run dispatches the release onto `main`, so the build restores the caches the
+previous release saved there. The dispatched run, titled `Release v<version>`, calls the reusable
 `brettdavies/.github/.github/workflows/rust-release.yml@main` and runs:
 
 | Step                  | What                                                                                                                                                                                                                                                                                            |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `validate-inputs`     | Refuse a tag that is not `v<major>.<minor>.<patch>`, one that does not exist, and one whose commit is not the commit the run checked out, `main`'s head, before anything builds (gate).                                                                                                         |
 | `check-version`       | Verify the tag matches `Cargo.toml` version (gate).                                                                                                                                                                                                                                             |
 | `audit`               | `cargo deny check` (license + advisory + ban).                                                                                                                                                                                                                                                  |
 | `build`               | Cross-compile binaries for 7 targets: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`. Each archive includes binary, completions, README, licenses. |
@@ -270,7 +351,30 @@ Homebrew. The tap then installs and tests the formula from those archives on fou
 `main`. It builds no bottle: the binaries are compiled once, by `release.yml`, and `brew install` downloads the archive.
 
 After the homebrew-tap workflow lands the formula bump, it dispatches `finalize-release` back to this repo, which
-idempotently flips `make_latest: true`.
+idempotently flips `make_latest: true`. Its `warm-main` job then calls `brettdavies/.github`'s `warm-dispatch.yml`,
+which dispatches `ci.yml` on `main` and fills `main`'s CI caches once the release is out
+([`RELEASES-RATIONALE.md` § Why CI warms `dev` and `main`](./RELEASES-RATIONALE.md#why-ci-warms-dev-and-main-and-deletes-what-no-run-can-read)).
+
+Each coded stop in the reusable is an error annotation titled with its code, which links the heading in
+[`brettdavies/.github`'s README](https://github.com/brettdavies/.github/blob/main/README.md) that gives the recovery.
+`release-tag-moved` means `main` moved past the tag before the dispatched run checked it out; the annotation gives the
+dispatch onto the tag's own ref, which releases the tagged commit and saves no cache a later release restores.
+
+### When the dispatch job fails
+
+A failed `Dispatch the release onto main` job built nothing. Its error annotation, titled `release-dispatch-failed`,
+links here, and `scripts/release/postflight.sh release` fails on it. GitHub can accept a dispatch and still fail the job,
+so look for the release run before you start one:
+
+```bash
+gh run list --workflow release.yml --branch main --event workflow_dispatch --limit 3
+```
+
+When no run titled `Release v<version>` is listed, dispatch it by hand:
+
+```bash
+gh workflow run release.yml --ref main -f tag=v<version>
+```
 
 → Rationale (`make_latest` flow, musl hard-block, annotated-tag gotcha):
 [`RELEASES-RATIONALE.md` § Release pipeline](./RELEASES-RATIONALE.md#release-pipeline).
@@ -305,9 +409,17 @@ committing, when the sync carried `CHANGELOG.md` and `git-cliff` is installed, t
 differ (a PR body edited after the release, or a difference in line wrapping only). The warning does not block the
 backport.
 
-The script opens a PR against `dev`; merge it once CI is green. The postflight backport gate looks for that merged PR.
-Never merge `main` into `dev` or push to `dev` directly: the squash-merged histories share no recent ancestry, so the
-merge conflicts on every file both sides touched, and a direct push bypasses `dev`'s required checks.
+The script opens a PR against `dev`; merge it once CI is green. The postflight backport gate looks for its
+`chore(release): sync dev after <tag>` subject on `dev`. Never merge `main` into `dev` or push to `dev` directly: the
+squash-merged histories share no recent ancestry, so the merge conflicts on every file both sides touched, and a direct
+push bypasses `dev`'s required checks.
+
+**A release that withholds `anc web` takes a hand backport instead.** Until the web audit ships, the release branch
+strips the web code and the release changelog leaves out the `(web)`-scoped PRs. Stripping `ci.yml`'s web jobs (`web`,
+`web-windows`, and `size`) takes them out of `prune-caches`' `needs` too. The script would read every stripped web file
+as release-prep and delete it from `dev`, so it does not run after such a release. Backport the three bookkeeping files
+from `origin/main` by hand (the `Cargo.toml` version, `Cargo.lock`, and `CHANGELOG.md`) in a PR titled
+`chore(release): sync dev after v<version>`, the subject the postflight backport gate looks for.
 
 The backport is idempotent: re-running on a `dev` already in sync exits 0 and leaves no branch or PR behind.
 
@@ -379,10 +491,12 @@ Two rulesets are committed under `.github/rulesets/` and applied to the repo via
   (`ci / Fmt, clippy, test`, `ci / Windows check`, `ci / Package check`, `ci / Security audit (advisories)`,
   `ci / Security audit (bans licenses sources)`, `ci / Shellcheck`, `ci / Changelog`,
   `guard-docs / check-forbidden-docs`, `guard-provenance / check-provenance`,
-  `guard-release / check-release-branch-name`), creation/deletion blocked, non-fast-forward blocked).
+  `guard-release / check-release-branch-name`, `lint / actionlint`), creation/deletion blocked, non-fast-forward
+  blocked).
 - `protect-dev.json` (required signatures, deletion blocked, non-fast-forward blocked, required status checks
   (`ci / Fmt, clippy, test`, `ci / Windows check`, `ci / Package check`, `ci / Security audit (advisories)`,
-  `ci / Security audit (bans licenses sources)`, `ci / Shellcheck`)). PR-only norm is convention +
+  `ci / Security audit (bans licenses sources)`, `ci / Shellcheck`, `ci / Completions freshness`, `lint / actionlint`,
+  `Web feature (clippy, test)`, `changelog-bump / Surface growth needs a minor section`)). PR-only norm is convention +
   `guard-release-branch` on the main side.
 
 `dev` requires only the checks that report on every PR. `ci / Changelog`, the three guards, and `Release matrix check`
@@ -426,7 +540,7 @@ cargo update -p agentnative
 #    during dev.
 ./scripts/generate-completions.sh
 
-# 3. Refresh the skill.json fixture from upstream and review the diff.
+# 3. Refresh the skill.json fixture (the host destinations) from upstream and review the diff.
 bash scripts/sync-skill-fixture.sh && git diff src/skill_install/skill.json
 ```
 
@@ -442,7 +556,9 @@ brings it to `dev` after the release. `scripts/release/preflight.sh mechanics` c
 | `CARGO_REGISTRY_TOKEN` | crates.io API token. Required only for the first publish.                                                         | Removed after Trusted Publishing was enforced. |
 
 `GITHUB_TOKEN` is automatic; CI (`ci.yml`) needs `contents: read` and `pull-requests: read`, the latter for the
-changelog check that reads a PR's files, and uses no extra secrets.
+changelog check that reads a PR's files, and uses no extra secrets. The jobs that delete caches or start a run hold
+`actions: write` on the job alone: `ci.yml`'s `prune-caches`, `pr-cache-cleanup.yml`, and `finalize-release.yml`'s
+`warm-main`.
 
 ### Distribution channels
 

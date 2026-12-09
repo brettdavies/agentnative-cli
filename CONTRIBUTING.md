@@ -44,7 +44,7 @@ git clone https://github.com/brettdavies/agentnative-cli && cd agentnative-cli
 cargo build                   # builds the `anc` binary
 cargo test                    # unit + integration tests
 cargo deny check              # supply-chain audit (licenses, advisories)
-git config core.hooksPath scripts/hooks   # activate pre-push hook (next section)
+git config core.hooksPath scripts/hooks   # activate the hooks (next section)
 ```
 
 The `anc` binary lives at `target/debug/anc` after build; `cargo run -- audit .` against any CLI's source tree runs the
@@ -53,8 +53,13 @@ see [`src/principles/registry.rs`](src/principles/registry.rs).
 
 ## Pre-push hook battery
 
-The repo ships a pre-push hook that mirrors CI: `cargo fmt --check`, `cargo clippy -Dwarnings`, `cargo test`,
-`cargo-deny check`, and a Windows compatibility scan. Activate the hook once after clone:
+The repo ships a hook pair. The pre-push hook mirrors CI: `cargo fmt --check`, `cargo clippy -Dwarnings`, `cargo test`
+and `cargo doc`, an MSRV check, `cargo-deny check`, shellcheck, shfmt, actionlint, and the Windows compatibility checks.
+It reports every failing step in one run, and skips the cargo steps when `scripts/cargo-inputs.sh`, the classifier CI
+uses, finds no cargo input among the pushed files.
+`scripts/cargo-inputs.paths` lists the inputs no string literal in the Rust sources names. The pre-commit hook runs the
+fast checks on the staged files only. A check whose tool is not installed is skipped with a note naming the
+install command. Activate the hooks once after clone:
 
 ```bash
 git config core.hooksPath scripts/hooks
@@ -114,4 +119,4 @@ The full visitor-facing menu lives at [`anc.dev/contribute`](https://anc.dev/con
 - [Spec](https://github.com/brettdavies/agentnative): principle text, pressure-tests, versioning policy
 - This repo: the linter, the scoring engine, the registry
 - [Site](https://github.com/brettdavies/agentnative-site): anc.dev source, leaderboard renderer, live-scoring
-- [Skill bundle](https://github.com/brettdavies/agentnative-skill): agent-facing bundle, install paths
+- [Skill package](https://anc.dev/skill): agent-facing package, install paths; its source lives in the site repo

@@ -18,9 +18,10 @@ candidate, or stops with `binary-ambiguous` and one `--bin` command each. `Proje
 `manifest_path`, and `binary_paths` from the graded package, so manifest-reading audits and the tool identity follow it;
 with nothing graded, `Project::anchor_ungraded` picks the one bin-declaring package, and with several,
 `Project::manifest_skip` gives those audits their Skip evidence. Source audits run once per language present
-(`Project::languages`), reading `Project::parsed_files(language)` from `scan::source_walker`, which also skips an
-`examples` directory beside a manifest or at the root, and `audits::source::merge_shared` folds an audit id both
-languages report into one row. The README's "What a directory audit grades" section is the user-facing contract.
+(`Project::languages`), reading `Project::parsed_files(language)` in path order from `scan::source_walker`, which also
+skips an `examples` directory beside a manifest or at the root; `audits::source::pass` parses each file once for every
+source audit of its language, and `audits::source::merge_shared` folds an audit id both languages report into one row.
+The README's "What a directory audit grades" section is the user-facing contract.
 
 Design doc: `~/.gstack/projects/brettdavies-agentnative/brett-main-design-20260327-214808.md`
 
@@ -55,6 +56,9 @@ For the full routing table, see `~/.claude/skills/docs/workflow-routing.md`.
 organized by category with YAML frontmatter (`module`, `tags`, `problem_type`). Search with
 `qmd query "<topic>" --collection solutions`. Relevant when implementing or debugging in documented areas.
 
+`CONCEPTS.md` at the repo root holds the project's shared domain vocabulary (Requirement, Scorecard, Audit and its
+layers, Audit profile), relevant when orienting to the codebase or discussing domain concepts.
+
 ## gstack Project History
 
 This project was designed in the `brettdavies/agent-skills` repo, then moved here. gstack project data (design doc, eng
@@ -70,7 +74,7 @@ Key decisions already made:
 
 ## Conventions
 
-- `ast-grep-core` and `ast-grep-language` pinned to exact version (`=0.42.0`) because the API is pre-1.0
+- `ast-grep-core` and `ast-grep-language` pinned to exact version (`=0.42.3`) because the API is pre-1.0
 - `Position` uses `.line()` / `.column(&node)` methods, not tuple access
 - Pre-build `Pattern` objects for `find_all()`; `&str` rebuilds on every node
 - Feature flag is `tree-sitter-rust`, not `language-rust`
@@ -78,12 +82,25 @@ Key decisions already made:
 
 ## Source Audit Convention
 
-Most source audits follow this structure (a few legacy helpers in `output_module.rs` and `error_types.rs` use different
-helper shapes but still satisfy the core contract that `run()` is the sole `AuditResult` constructor):
+Source audits that parse share one parse per file per run, through `src/audits/source/pass.rs`:
 
-- **Struct** implements `Audit` trait with `id()`, `label()`, `group()`, `layer()`, `applicable()`, `run()`
-- **`audit_x()` helper** takes `(source: &str)` (or `(source: &str, file: &str)` when evidence needs file location
-  context) and returns `AuditStatus` (not `AuditResult`). This is the unit-testable core.
+- **Struct** implements `Audit` (`id()`, `label()`, `group()`, `layer()`, `applicable()`, `run()`) and `SourceScan<L>`
+  for its language (`ast_grep_language::Rust` or `Python`), and returns `Some(Scanner::Rust(self))` or
+  `Some(Scanner::Python(self))` from `Audit::scanner()`.
+- **`scan()`** takes a `&SourceFile<'_, L>`, parsed once (`label()` for evidence, `source()`, `root()`,
+  `include_tests()`), and returns the audit's typed per-file finding. Most audits keep an `audit_x(file)` helper that
+  returns `AuditStatus` as the unit-testable core. Patterns are `LazyLock<Pattern>` statics, compiled once, and several
+  patterns share one walk through `source::has_any`, `source::any_match`, or `source::locations_each`, which keeps
+  per-pattern evidence order. No audit parses a whole file itself; `macro_interior.rs` re-parses macro interiors, not
+  files.
+- **`run()`** takes the findings in path order with `pass::findings(project, language, lang, self)` and aggregates them.
+  Before the audit loop, `main::run` calls `pass::prepare` for each language's applicable, unsuppressed source audits,
+  so each file is parsed once for all of them and its tree dropped before the next. With nothing prepared (unit tests,
+  direct callers), `pass::findings` scans that audit alone through the same code. Findings are keyed by language and
+  audit id, because `p6-no-color`, `p4-enumerate-valid-set`, and `p6-sigterm` share an id across Rust and Python; a
+  debug assertion fails when an audit runs after its language was prepared without it.
+- **Text-only audits** (`p6-timeout`, `p1-tty-detection-source`, `p2-output-module`, `p6-sigterm`) never parse; they
+  iterate `project.parsed_files(language)`, which is in path order too.
 - **No `Audit` impl constructs `AuditResult` outside its own `run()`.** `run()` is the sole place each audit assembles
   its own result; never hardcode ID/group/layer/label string literals in `audit_x()` or anywhere outside `run()`. The
   runtime layer (`main::run`'s error and `--audit-profile` suppression branches) legitimately constructs `AuditResult`
@@ -93,18 +110,17 @@ helper shapes but still satisfy the core contract that `run()` is the sole `Audi
 - **`label()` returns `&'static str`** and feeds the `label` field in `run()`'s `AuditResult`. Having the label on the
   trait also means the suppression and error branches can show the human label instead of falling back to the opaque
   `id`. See `src/audit.rs`.
-- **Tests call `audit_x()`** and match on `AuditStatus` directly, not `result.status`
+- **Tests call `audit_x()`** (or `scan()`) on `pass::rust(source, file)` or `pass::python(source, file)` and match on
+  the finding directly, not `result.status`.
 
 This prevents ID triplication (the same string literal in `id()`, `run()`, and `audit_x()`) and ensures the `Audit`
 trait is the single source of truth for audit metadata.
 
-For cross-language pattern helpers, use `source::has_pattern_in()` / `source::find_pattern_matches_in()` /
-`source::has_string_literal_in()` with a `Language` parameter; do not write private per-language helpers in individual
-audit files.
+Shared tree helpers live in `src/source.rs`; do not write private per-language parse helpers in individual audit files.
 
 ## Principle Registry
 
-`src/principles/registry.rs` is the single source of truth linking spec requirements (MUSTs, SHOULDs, MAYs across P1–P7)
+`src/principles/registry.rs` is the single source of truth linking spec requirements (MUSTs, SHOULDs, MAYs across P1–P8)
 to the audits that verify them. IDs follow `p{N}-{level}-{key}` and are stable once published; scorecards and the
 coverage matrix pin against them.
 
@@ -154,17 +170,17 @@ deliberate commit, not a build-time artifact; the matrix is citable from outside
 
 ## Scorecard JSON fields
 
-`src/scorecard/mod.rs` emits `schema_version: "0.9"`. The schema evolves additively during the `0.x` pre-launch window;
+`src/scorecard/mod.rs` emits `schema_version: "0.10"`. The schema evolves additively during the `0.x` pre-launch window;
 consumers feature-detect each addition rather than pinning exact shape.
 
-`schema/scorecard.schema.json` is the hand-written JSON Schema for this shape, and `anc emit schema` prints it. The
-file is the contract: its descriptions, closed value sets, formats, and `additionalProperties: false` exist nowhere
-else. `hand_written_schema_matches_the_serialized_shape` (`src/scorecard/schema_drift.rs`) derives the shape from the
-serialized types with `schemars`, a dev-dependency compiled only under `cfg(test)`, and names every path where the
-file disagrees on a property name, a `required` list, or a type. A shape change edits the file by hand, with
-`SCHEMA_VERSION`, the `$id`, and the root description, which `tests/scorecard_schema_v05.rs` pins to
-`SCHEMA_VERSION`. A new serialized struct takes `#[cfg_attr(test, derive(schemars::JsonSchema))]`. The reasoning is
-in `docs/plans/spikes/2026-10-27-scorecard-schema-derive-spike.md`.
+`schema/scorecard.schema.json` is the hand-written JSON Schema for this shape, and `anc emit schema` prints it. The file
+is the contract: its descriptions, closed value sets, formats, and `additionalProperties: false` exist nowhere else.
+`hand_written_schema_matches_the_serialized_shape` (`src/scorecard/schema_drift.rs`) derives the shape from the
+serialized types with `schemars`, a dev-dependency compiled only under `cfg(test)`, and names every path where the file
+disagrees on a property name, a `required` list, or a type. A shape change edits the file by hand, with
+`SCHEMA_VERSION`, the `$id`, and the root description, which `tests/scorecard_schema_v05.rs` pins to `SCHEMA_VERSION`. A
+new serialized struct takes `#[cfg_attr(test, derive(schemars::JsonSchema))]`. The reasoning is in
+`docs/plans/spikes/2026-10-27-scorecard-schema-derive-spike.md`.
 
 Cumulative history:
 
@@ -181,6 +197,7 @@ Cumulative history:
   with the built-in vs domain ratio. Fields are absent (not `null`) from rows that did not consult `domain_verbs`.
 - `0.9`: optional `config_hint` on a result row whose warning a `.anc.toml` setting would clear. The `0.9` schema
   document declares every row field and value the runtime emits, the `0.8` row fields and `low` confidence included.
+- `0.10`: optional `waivers` on a result row whose verdict `.anc.toml [p5] not_destructive` shaped.
 
 Existing field semantics:
 
@@ -197,8 +214,9 @@ Existing field semantics:
 
 - `tool`: `ToolInfo { name: String, binary: Option<String>, version: Option<String> }`. Built in `main.rs`'s
   `build_tool_info`. Project mode prefers the manifest version (`Cargo.toml`/`pyproject.toml`); command/binary mode
-  probes `<bin> --version` then `-V` via a fresh `BinaryRunner` with a 2-second timeout. Self-spawn guard compares the
-  resolved binary path against `std::env::current_exe()`; recursion declined → `tool.version: null`.
+  probes `<bin> --version`, then each short alias its help declares as a version flag, via a fresh `BinaryRunner` with a
+  2-second timeout. Self-spawn guard compares the resolved binary path against `std::env::current_exe()`; recursion
+  declined → `tool.version: null`.
 - `anc`: `AncInfo { version: &'static str }`. `version` is a build-time constant emitted by `build.rs` into
   `$OUT_DIR/build_info.rs` (re-exported from `src/build_info.rs`). The `commit` field shipped pre-`0.5` was dropped
   before the v0.3.0 tag: the version pin is sufficient build identity for scorecard consumers and the
@@ -235,8 +253,8 @@ Existing field semantics:
 
 `0.8` addition (`Mitigation` carrier on `AuditResult`):
 
-- `AuditResult.mitigation: Option<Mitigation>` is set when a Pass depended on a `.anc.toml` setting. The semantic
-  contract is "this verdict depended on a self-declared opt-in; here is what assisted." `Mitigation` has two variants:
+- `AuditResult.mitigation: Option<Mitigation>` is set when a verdict depended on a `.anc.toml` setting. The semantic
+  contract is "this verdict depended on a self-declared opt-in; here is what assisted." `Mitigation` has three variants:
   - `DomainVerbs(MitigationInfo)`: `MitigationInfo { using_domain_verbs, domain_match_count, domain_match_examples,
     builtin_match_count, subcommand_total }`, filled by `src/audits/behavioral/standard_names.rs` when
     `p6-standard-names` Passes because one or more subcommands were recognized via `.anc.toml [p6] domain_verbs` (rather
@@ -245,12 +263,14 @@ Existing field semantics:
   - `Config(String)`: every other setting. The prose names the setting, what it contributed, and the file that supplied
     it, cited through `anc_toml::Sourced::cite` (`destroy accepts --noconfirm via .anc.toml [p5].confirm_flags`). An
     audit that credits a setting returns a `types::Verdict { status, mitigation }` from its core helper.
+  - `NotDestructive { waivers, evidence }`: `p5-force-yes` read `[p5] not_destructive`, on a row of any status. See the
+    `0.10` addition below.
 - `AuditResultView` surfaces two top-level fields from the `DomainVerbs` variant: `using_domain_verbs: Option<bool>` and
   `domain_match_count: Option<usize>`. Both use `skip_serializing_if = "Option::is_none"` so they are absent from every
   other row. `scorecard::pass_row_evidence` composes a Pass row's `evidence`: `AuditResult.pass_evidence` (what the
   audit observed, such as the subcommands and flags `p7-limit` matched) first, then the mitigation prose
-  (`format_pass_evidence` for `DomainVerbs`, the prose itself for `Config`), joined by a semicolon. A Pass with neither
-  keeps `evidence: null`. A setting that shapes a non-Pass verdict says so in that status's own evidence string.
+  (`format_pass_evidence` for `DomainVerbs`, the prose itself for the others), joined by a semicolon. A Pass with
+  neither keeps `evidence: null`. A setting that shapes a non-Pass verdict says so in that status's own evidence string.
 
 `0.9` addition (`ConfigHint` carrier on `AuditResult`):
 
@@ -268,6 +288,23 @@ Existing field semantics:
   `audience_reason` pattern: absent from every row without a hint. Text mode prints it under the row, with the evidence
   lines: one `hint:` line, then one line per file saying which audits read it.
 
+`0.10` addition (`Mitigation::NotDestructive` carrier on `AuditResult`):
+
+- `Waiver { subcommand, file }` names one subcommand a `[p5] not_destructive` entry took out of `p5-force-yes`'s
+  destructive set and the file that declared it. P5 defines destructive by effect, the audit can only read names, so the
+  entry is the author's claim and the row records it.
+- `read_not_destructive` (`src/audits/behavioral/force_yes.rs`) applies an entry that is lowercase and names a
+  subcommand the top-level help lists. Any other entry is not applied, and the row's evidence says why; it never changes
+  a status on its own. An entry for a listed subcommand whose name does not read as destructive has nothing to waive.
+- `ALWAYS_DESTRUCTIVE` (`src/audits/behavioral/destructive_ops.rs`) holds `delete`, `destroy`, `purge`, and `wipe`, which
+  P5 says a declaration cannot cover. An entry for one is refused, in any case and whether or not the help lists it, so
+  the subcommand stays in the destructive set and the row's evidence names the entry. It compares the whole name, so
+  `delete-key` stays open to a declaration.
+- `AuditResultView.waivers` mirrors the carrier with `skip_serializing_if = "Vec::is_empty"`: absent from every row
+  without a waiver, on any status. The carrier sits on `Mitigation` rather than as a new `AuditResult` field because
+  every `Audit::run()` builds that struct literally. `evidence` on the variant is the Pass row's prose, and text mode
+  prints it under a passing row, which no other mitigation does: a declaration that did nothing must not be silent.
+
 Always-present null contract: `tool.version`, `tool.binary`, `target.path`, `target.command` serialize as JSON `null`
 when not applicable, never as missing keys. Consumers can access these paths unconditionally. The exception is
 `audience_reason`, which uses `skip_serializing_if = "Option::is_none"`; its absence carries information (audience has a
@@ -282,51 +319,88 @@ drop its parallel `version` / `scored_at` fields once consumers read those facts
 
 ## Skill Install Verb
 
-`anc skill install <host>` ships the `agentnative-skill` bundle into a host's canonical skills directory. The host map
-is **build-time-generated** from `src/skill_install/skill.json` (a verbatim copy of
-`agentnative-site/src/data/skill.json`) into `$OUT_DIR/generated_hosts.rs` by `build.rs::emit_skill_hosts`.
-`src/skill_install.rs` `include!`s the generated file; there is no hand-maintained host enum or destination table. To
-add or change a host, edit `skill.json` (or run `bash scripts/sync-skill-fixture.sh` to pull the upstream site contract)
-and `cargo build` regenerates the Rust map. There is no `skill.json` parsing in production, no HTTPS fetch at runtime,
-and no allowlist validator; the host map is compile-time data.
+`anc skill install <host>` and `anc skill update <host>` put the hosted skill package into a host's canonical skills
+directory. The package is the gzip-compressed ustar archive that the record at `https://anc.dev/skill.json` names.
+
+Two sources feed the verb, and neither can stand in for the other:
+
+- **Destinations are compile-time data.** The host map is **build-time-generated** from `src/skill_install/skill.json`
+  (a copy of the `destinations` and descriptive keys of `agentnative-site/src/data/skill/skill.json`) into
+  `$OUT_DIR/generated_hosts.rs` by `build.rs::emit_skill_hosts`, which delegates to `build_support/skill_hosts.rs`.
+  `src/skill_install.rs` `include!`s the generated file; there is no hand-maintained host enum or destination table. To
+  add or change a host, edit `skill.json` (or run `bash scripts/sync-skill-fixture.sh` to pull the upstream site
+  contract) and `cargo build` regenerates the Rust map. The checks mirror the site's `loadSkillData`: the required keys
+  are present, `version`, `source`, `install`, `update`, and `anc_min_version` are absent, and every destination starts
+  with `~/`, holds no empty, `.`, or `..` segment, and ends with `/agent-native-cli`. A failure names the key.
+- **The package is read at run time.** `src/skill_install/record.rs` reads `name`, `version`, and
+  `source.{type,url,digest,size}` from the live record, and nothing else. The record cannot name a destination, so a
+  record that changes cannot move where files land.
 
 CI catches drift between the committed fixture and the upstream site contract:
 
 - `scripts/sync-skill-fixture.sh --check` (CI workflow `skill-fixture-drift.yml`) clones the upstream site at
   `SKILL_SITE_REF` (default `dev`, since the site uses a dev/main forever-branch flow) and `cmp`s the live blob against
-  `src/skill_install/skill.json`. Runs on every PR and on push to main/dev.
+  `src/skill_install/skill.json`. Runs on every pull request.
 
 Drift between the fixture and the generated Rust map cannot occur within a single build: `cargo:rerun-if-changed` on the
-JSON file forces regeneration whenever the fixture moves. The earlier `host_map_matches_site_skill_json` test (test 12)
-was deleted as provably redundant after this refactor.
+JSON file and on `build_support/skill_hosts.rs` forces regeneration whenever either moves.
 
-The `git clone` invocation runs with named-const hardening that defeats ambient git-config and env subversion. The full
-surface lives in `src/skill_install.rs`:
+The module splits by responsibility: `record.rs` parses the record, `fetch.rs` runs `curl`, `archive.rs` reads the
+archive, `stage.rs` writes and swaps directories, and `skill_install.rs` holds the envelope and the verbs.
 
-- `GIT_HARDEN_FLAGS: &[&str]`: five `-c key=value` pairs (`credential.helper=`, `core.askPass=`, `protocol.allow=never`,
-  `protocol.https.allow=always`, `http.followRedirects=false`). Applied via `Command::args` *before* the `clone`
-  subcommand, which is git's required position for top-level `-c` options.
-- `GIT_HARDEN_ENV_REMOVE: &[&str]`: five env vars stripped via `env_remove` (`GIT_SSH{,_COMMAND}`, `GIT_PROXY_COMMAND`,
-  `GIT_ASKPASS`, `GIT_EXEC_PATH`).
-- `GIT_HARDEN_ENV_SET: &[(&str, &str)]`: three env vars **set** on the spawned process. The
-  `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_SYSTEM=/dev/null` pair disables every layer of user-controlled git
-  config, the actual defense against `insteadOf` URL-rewriting attacks (an earlier draft tried
-  `-c url.<repo>.insteadOf=`, which does the *opposite* of blocking and doubles the clone URL). `GIT_TERMINAL_PROMPT=0`
-  blocks credential prompts; git's default-when-unset is to prompt, which is the wrong default for a non-interactive
-  subcommand.
+**The download.** `fetch.rs` spawns `curl` through `Command::args`, never a shell, with stdin closed. The vector is
+pinned by `the_https_record_vector_is_pinned` and `the_loopback_archive_vector_is_pinned`: `-q` first so no `.curlrc` is
+read; `--proto` and `--proto-redir` set to `=https` (or `=http` for a loopback URL); `--location --max-redirs 0`, so a
+redirect exits 47 where `--fail` alone would exit 0 on a 3xx; `--fail`; `--globoff`, so a URL is one request;
+`--silent --show-error`; `--max-filesize` (the record's 1 MiB cap, or the record's `size` for the archive); and
+`--max-time 60`. The user's proxy variables stay in the environment. A missing `curl` is `curl-not-found`. `SHA-256` is
+`sha2`, gunzip is `flate2`'s Rust backend, and the tar reader is in-process, so the default build carries no TLS stack
+and no C dependency.
+
+**The record rules** (`record.rs`): `name` is `agent-native-cli`; `version` uses `[A-Za-z0-9.+-]`; `source.type` is
+`archive`; `source.digest` is `sha256:` and 64 lowercase hex digits; `source.size` is 1 to 16 MiB; and `source.url` is
+`https://`, or `http://` to `127.0.0.1` or `localhost`, carries no user info, whitespace, control characters, or
+`[ ] { }`, and shares the record's scheme, host, and port. The record is at most 1 MiB. A record that breaks one rule is
+`record-invalid`.
+
+**The archive rules** (`archive.rs`), all checked before a byte reaches disk. The download's length and SHA-256 match
+the record. Every entry is a regular file, with no link, directory, or extended header. Each path is relative and
+`/`-separated, and each segment matches `[A-Za-z0-9._-]+`, is neither `.` nor `..`, does not end in `.`, and is not a
+Windows device name (`NUL`, `CON.txt`, `COM1`). No path repeats, and no path is a directory of another. `SKILL.md` sits
+at the root and its frontmatter names `agent-native-cli`. The archive holds at most 512 files and 16 MiB unpacked, and
+the decompressed stream is bounded too. A length or digest difference is `digest-mismatch`; any other broken rule is
+`package-invalid`.
+
+**The write** (`stage.rs`). The package is written to a hidden sibling of the destination (`.<name>.anc-install-<pid>`;
+an update's old install waits at `.<name>.anc-update-<pid>`), with every file created exclusively, so a stale directory
+is replaced and a file in the way is an error. An install renames the staging directory into place. An update moves the
+old install aside only once staging is complete, renames the staging directory in, and deletes the old install last.
+When the swap fails, the old install is moved back, and the error names where it is if even that fails. A download file
+and a staging directory are removed on every path out.
+
+**`ANC_SKILL_RECORD_URL`** is a test seam read only under `cfg(debug_assertions)`. It replaces the record URL and passes
+the same URL rules as the record's archive URL: `https://`, or loopback `http://`. A release build never reads it, and
+`tests/skill_install.rs::hosted` runs against a loopback server in the debug profile only.
+
+**Envelope.** `skill-install` and `skill-update` envelopes carry `url`, `digest`, and `version` once the record was read
+and accepted. `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`. The reasons are
+`destination-not-empty`, `destination-is-file`, `home-not-set`, `curl-not-found`, `record-unreadable`, `record-invalid`,
+`download-failed`, `digest-mismatch`, and `package-invalid`. The dry-run `command` is `anc skill <verb> <host>`, and
+`would_succeed` covers both the record and the destination. `--all` makes one record request and one archive request for
+every host.
 
 **Rules for changes touching skill install:**
 
-- NEVER call `Command::env_clear()`; it strips PATH and breaks git's helper resolution. Use `env_remove` per var.
-- NEVER use `sh -c` or any shell-mediated invocation. Tokens go directly to `git` via `Command::args`.
-- NEVER reintroduce `skill.json` parsing in production code. The fixture is a build-time codegen input, not a runtime
-  resource.
+- NEVER call `Command::env_clear()`; it strips PATH and breaks `curl`'s helper resolution. Use `env_remove` per var.
+- NEVER use `sh -c` or any shell-mediated invocation. Tokens go directly to `curl` via `Command::args`.
+- NEVER let the record name a destination. Destinations come from the compiled host map only.
+- NEVER read `ANC_SKILL_RECORD_URL` outside `cfg(debug_assertions)`.
+- NEVER write to the destination before the archive passed every rule above. Stage, then rename.
 - NEVER hand-edit `SkillHost`, `KNOWN_HOSTS`, `resolve_host`, or `host_envelope_str` in `src/skill_install.rs`. Those
   identifiers come from the generated `$OUT_DIR/generated_hosts.rs` and any apparent definition in source is the
   `include!` macro. To add a host, edit `src/skill_install/skill.json` (or run the sync script) and rebuild.
-- The codegen rejects malformed install commands at build time. Each `install.<host>` value MUST tokenize as exactly
-  `git clone --depth 1 <url> <dest>` (six whitespace-separated tokens, dest not ending in `.git`). The validation
-  mirrors `agentnative-site/src/build/skill.mjs` so the two binaries reject the same inputs.
+- The codegen rejects a malformed `destinations` map at build time, mirroring `agentnative-site/src/build/skill.mjs`, so
+  the two binaries reject the same inputs.
 
 ## Dogfooding Safety
 
@@ -339,7 +413,9 @@ agentnative. Three rules guard the probe:
    Bare `subcmd --output json` is unsafe for any CLI with side-effecting subcommands. The one call outside those
    suffixes is a `.anc.toml [p2] json_probe`: `run_declared_probe` runs the declared arguments exactly as written,
    through the same `BinaryRunner` (no shell, timeout, closed stdin), because the tool's repository or the operator
-   chose them. An empty declaration declares nothing, so the bare invocation never runs.
+   chose them. An empty declaration declares nothing, so the bare invocation never runs. The JSON error audits' bad-flag
+   probe of a subcommand ends in `--help` (`error_probe.rs`): a parser that rejects unknown flags stops at the bad flag,
+   and any other prints help instead of running the subcommand, which leaves the row `skip`.
 3. **Binary discovery picks the newer of release/debug by mtime** (`src/project/bins.rs::rust_artifact`): when both
    `release/<bin>` and `debug/<bin>` exist in a target directory, the function returns the one with the more recent
    mtime. The target directory is cargo's (`src/project/cargo_target.rs`): `CARGO_TARGET_DIR`, else what
@@ -358,10 +434,11 @@ agentnative. Three rules guard the probe:
 
 **Tests that audit this repository** go through `self_audit` in `tests/common/self_audit.rs`. A probe never audits: one
 `anc audit .` runs its probes one at a time, each `--help`, `-h`, `--version`, `-V`, the bad flag, or bare. The cost is
-the source layer, about 25 CPU-seconds per audit in a debug build, and libtest runs one test per core. `self_audit` runs
-each distinct invocation once per test binary and holds one of `SLOTS` (4) lock files in the system temp directory while
-it runs, so audits of this repository run four at a time across every test run on the machine.
-`tests/self_audit_guard.rs` fails on a spawn that passes `"."` from the package root without it.
+the source layer, about 7 CPU-seconds per audit in a debug build, and libtest runs one test per core. `self_audit` runs
+each distinct invocation once per test binary, with `AGENTNATIVE_JOBS=1` so the source layer reads on one thread, and
+holds one of `SLOTS` (4) lock files in the system temp directory while it runs, so audits of this repository run four at
+a time across every test run on the machine. `tests/self_audit_guard.rs` fails on a spawn that passes `"."` from the
+package root without it.
 
 ## CI and Quality
 
@@ -371,8 +448,13 @@ Rustup verifies component SHA256s from the distribution manifest, so the version
 manifest is the toolchain's "lockfile"). Bumping the toolchain is a reviewed PR that updates `rust-toolchain.toml`; no
 runtime `rustup update` anywhere. Policy: bump only after a new stable has aged ≥7 days (supply-chain quarantine).
 
-**Pre-push hook:** `scripts/hooks/pre-push` mirrors CI exactly: fmt, clippy with `-Dwarnings`, test, cargo-deny, and a
-Windows compatibility check. Tracked in git and activated via `core.hooksPath`. After cloning, run:
+**Hooks:** both hooks source `scripts/hooks/_lib.sh` (github-repo-setup's hook library) and report every failing step,
+not just the first. `scripts/hooks/pre-push` mirrors CI: fmt, clippy with `-Dwarnings`, test and docs, MSRV, cargo-deny,
+shellcheck, shfmt, actionlint, workflow concurrency namespacing, the libc `#[cfg(unix)]` scan, and the Windows
+cross-clippy. It skips the cargo steps when the pushed range changes no cargo input, by `scripts/cargo-inputs.sh`, the
+classifier CI's `scope` job runs. `scripts/hooks/pre-commit` checks only the staged files: `cargo fmt` when a `.rs` file
+is staged, shellcheck, shfmt, actionlint, and markdownlint over the staged blobs, so the canonical config's `fix: true`
+never rewrites a file mid-commit. Tracked in git and activated via `core.hooksPath`. After cloning, run:
 `git config core.hooksPath scripts/hooks`
 
 **Windows compatibility:** Only `libc` belongs in `[target.'cfg(unix)'.dependencies]`. All SIGPIPE/signal code must be

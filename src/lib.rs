@@ -22,6 +22,8 @@ pub mod cli;
 #[doc(hidden)]
 pub mod color;
 #[doc(hidden)]
+pub mod completions;
+#[doc(hidden)]
 pub mod error;
 #[doc(hidden)]
 pub mod exit_codes;
@@ -41,5 +43,7 @@ pub mod scorecard;
 pub mod skill_install;
 #[doc(hidden)]
 pub mod source;
+#[doc(hidden)]
+pub mod spawn_env;
 #[doc(hidden)]
 pub mod types;

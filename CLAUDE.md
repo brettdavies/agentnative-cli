@@ -340,7 +340,7 @@ CI catches drift between the committed fixture and the upstream site contract:
 
 - `scripts/sync-skill-fixture.sh --check` (CI workflow `skill-fixture-drift.yml`) clones the upstream site at
   `SKILL_SITE_REF` (default `dev`, since the site uses a dev/main forever-branch flow) and `cmp`s the live blob against
-  `src/skill_install/skill.json`. Runs on every PR and on push to main/dev.
+  `src/skill_install/skill.json`. Runs on every pull request.
 
 Drift between the fixture and the generated Rust map cannot occur within a single build: `cargo:rerun-if-changed` on the
 JSON file and on `build_support/skill_hosts.rs` forces regeneration whenever either moves.

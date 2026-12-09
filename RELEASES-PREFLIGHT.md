@@ -228,7 +228,7 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
   PRs from `dev`'s history since the previous release, stacked PRs included, and names every one that never offered the
   `## Changelog` section under a title the fallback would print. A section left empty on purpose passes: the generator
   reads it as nothing user-facing.
-- [ ] `anc emit coverage-matrix --check` exits 0; `git status` shows `docs/coverage-matrix.md` and
+- [ ] `cargo run -- emit coverage-matrix --check` exits 0; `git status` shows `docs/coverage-matrix.md` and
   `coverage/matrix.json` pristine.
 - [ ] `rust-toolchain.toml` last bumped ≥7 days ago (supply-chain quarantine). If a bump landed inside the window, hold
   or revert it before tagging.

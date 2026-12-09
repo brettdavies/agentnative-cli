@@ -15,9 +15,9 @@
 //! `delete`, `destroy`, `purge`, or `wipe`, which P5 says a declaration cannot
 //! cover), probe each one's `--help`, and audit for one of [`CONFIRM_FLAGS`],
 //! one of [`DESCRIBED_CONFIRM_FLAGS`] whose help line says it confirms without
-//! a prompt, or a flag the chain declares in `[p5] confirm_flags`. Fail when
-//! any destructive subcommand lists none. Vacuous Skip when the binary has no
-//! destructive subcommands.
+//! a prompt, or a flag the chain declares in `[p5] confirm_flags` whose help
+//! line says the same. Fail when any destructive subcommand lists none.
+//! Vacuous Skip when the binary has no destructive subcommands.
 
 use std::borrow::Cow;
 
@@ -28,6 +28,7 @@ use crate::audits::behavioral::flag_meaning::{self, Meaning};
 use crate::audits::behavioral::subcommand_help::{dash_rule_notes, probe_subcommands};
 use crate::project::Project;
 use crate::runner::HelpOutput;
+use crate::runner::help_probe::is_single_letter;
 use crate::types::{
     AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence, Mitigation, Verdict, Waiver,
 };
@@ -44,7 +45,7 @@ const DESCRIBED_CONFIRM_FLAGS: &[&str] = &["--auto-approve", "--assume-yes", "--
 /// What `-y` and `-f` must mean to confirm. `-f` is also `--file` (tar,
 /// sed), `--filter` (lazygit) and `--format` (shellcheck). The words are the
 /// accepted long names' own, plus "skip confirmation prompts". A flag the
-/// `.anc.toml` chain declares is the operator's word and skips this check.
+/// `.anc.toml` chain declares answers to [`CONFIRMS_WITHOUT_PROMPT`] instead.
 const CONFIRM: Meaning = Meaning {
     what: "force or yes",
     long_names: &[],
@@ -194,9 +195,10 @@ fn as_flag_name(value: &str) -> Cow<'_, str> {
 }
 
 /// Pass when every destructive subcommand's `--help` lists a built-in
-/// confirmation flag or one of `declared_flags`. A built-in match takes
-/// priority; a Pass that needed a declared flag names the subcommand, the
-/// flag, and the file that declared it.
+/// confirmation flag, or one of `declared_flags` described as confirming
+/// without a prompt. A built-in match takes priority. A Pass that needed a
+/// declared flag names the subcommand, the flag, and the file that declared
+/// it; a Fail names each declared flag listed without that description.
 pub(crate) fn audit_force_yes(
     destructive: &[String],
     subhelp: &[(String, HelpOutput)],
@@ -204,6 +206,7 @@ pub(crate) fn audit_force_yes(
 ) -> Verdict {
     let mut missing: Vec<&str> = Vec::new();
     let mut confirmed_by_declaration: Vec<String> = Vec::new();
+    let mut not_applied = String::new();
     for verb in destructive {
         let Some((_, help)) = subhelp.iter().find(|(name, _)| name == verb) else {
             missing.push(verb.as_str());
@@ -215,16 +218,35 @@ pub(crate) fn audit_force_yes(
         {
             continue;
         }
-        match declared_flags
-            .iter()
-            .find(|flag| help.find_flag(&[&as_flag_name(&flag.value)]).is_some())
-        {
+        match declared_flags.iter().find(|flag| {
+            flag_meaning::find_described(
+                help,
+                &[&as_flag_name(&flag.value)],
+                &CONFIRMS_WITHOUT_PROMPT,
+            )
+            .is_some()
+        }) {
             Some(flag) => confirmed_by_declaration.push(format!(
                 "{verb} accepts {} via {}",
                 flag.value,
                 flag.cite(CONFIRM_FLAGS_KEY)
             )),
-            None => missing.push(verb.as_str()),
+            None => {
+                missing.push(verb.as_str());
+                not_applied.extend(
+                    declared_flags
+                        .iter()
+                        .filter(|flag| help.find_flag(&[&as_flag_name(&flag.value)]).is_some())
+                        .map(|flag| {
+                            format!(
+                                " In `{verb}`, `{}` in {} was not applied: its help does not \
+                                 describe confirming without a prompt.",
+                                flag.value,
+                                flag.cite(CONFIRM_FLAGS_KEY)
+                            )
+                        }),
+                );
+            }
         }
     }
     if missing.is_empty() {
@@ -234,9 +256,12 @@ pub(crate) fn audit_force_yes(
                 .then(|| Mitigation::Config(confirmed_by_declaration.join("; "))),
         };
     }
+    // `CONFIRM` judges every single letter in `wanted`, and a declared letter
+    // does not answer to it.
     let declared_names: Vec<Cow<'_, str>> = declared_flags
         .iter()
         .map(|flag| as_flag_name(&flag.value))
+        .filter(|name| !is_single_letter(name))
         .collect();
     let wanted: Vec<&str> = CONFIRM_FLAGS
         .iter()
@@ -247,7 +272,7 @@ pub(crate) fn audit_force_yes(
     AuditStatus::Fail(format!(
         "destructive subcommand(s) whose --help lists no confirmation flag: {}. \
          Accepted flags: {}. Irreversible operations must require explicit \
-         confirmation so they can't be invoked accidentally.{}{}",
+         confirmation so they can't be invoked accidentally.{}{}{not_applied}",
         missing.join(", "),
         accepted_flags(declared_flags),
         dash_rule_notes(&missing, subhelp, &wanted, Some(&CONFIRM)),
@@ -367,19 +392,21 @@ fn with_not_destructive(verdict: Verdict, declared: NotDestructive) -> Verdict {
 }
 
 /// The built-in names, the names that count by their description, then each
-/// declared flag with the file it came from.
+/// declared flag with the file it came from, which counts by its description
+/// too.
 fn accepted_flags(declared_flags: &[Sourced<String>]) -> String {
+    const WHEN: &str = "(when its help says it confirms without a prompt)";
     CONFIRM_FLAGS
         .iter()
         .map(|flag| (*flag).to_string())
         .chain(std::iter::once(format!(
-            "{} (when its help says it confirms without a prompt)",
+            "{} {WHEN}",
             DESCRIBED_CONFIRM_FLAGS.join(", ")
         )))
         .chain(
             declared_flags
                 .iter()
-                .map(|flag| format!("{} via {}", flag.value, flag.cite(CONFIRM_FLAGS_KEY))),
+                .map(|flag| format!("{} via {} {WHEN}", flag.value, flag.cite(CONFIRM_FLAGS_KEY))),
         )
         .collect::<Vec<_>>()
         .join(", ")
@@ -575,15 +602,33 @@ mod tests {
     }
 
     #[test]
-    fn a_declared_letter_confirms_whatever_its_definition_says() {
+    fn a_declared_letter_that_means_something_else_is_not_credited() {
         let verdict = confirms("Options:\n  -y, --yarn    Use yarn.\n", "y");
-        assert_eq!(verdict.status, AuditStatus::Pass);
-        assert_eq!(
-            verdict.mitigation,
-            Some(Mitigation::Config(
-                "destroy accepts y via .anc.toml [p5].confirm_flags".into()
-            ))
-        );
+        assert_eq!(verdict.mitigation, None);
+        match verdict.status {
+            AuditStatus::Fail(msg) => assert!(
+                msg.ends_with(
+                    "In `destroy`, `y` in .anc.toml [p5].confirm_flags was not applied: its \
+                     help does not describe confirming without a prompt."
+                ),
+                "{msg}"
+            ),
+            other => panic!("expected Fail, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_declared_letter_outside_the_builtins_draws_no_force_or_yes_note() {
+        match confirms("Options:\n  -n    Dry run.\n", "n").status {
+            AuditStatus::Fail(msg) => assert!(
+                msg.ends_with(
+                    "invoked accidentally. In `destroy`, `n` in .anc.toml [p5].confirm_flags was \
+                     not applied: its help does not describe confirming without a prompt."
+                ),
+                "{msg}"
+            ),
+            other => panic!("expected Fail, got {other:?}"),
+        }
     }
 
     fn confirms(help: &str, flag: &str) -> Verdict {
@@ -693,7 +738,38 @@ mod tests {
             AuditStatus::Fail(msg) => assert!(
                 msg.contains(
                     "--confirm (when its help says it confirms without a prompt), -auto-approve \
-                     via .anc.toml [p5].confirm_flags."
+                     via .anc.toml [p5].confirm_flags (when its help says it confirms without a \
+                     prompt)."
+                ),
+                "{msg}"
+            ),
+            other => panic!("expected Fail, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn each_unlisted_declared_flag_is_accepted_on_the_same_condition() {
+        let subhelp = vec![(
+            "destroy".to_string(),
+            hp("Usage: tool destroy\n\nOptions:\n  -h, --help    Show help.\n"),
+        )];
+
+        match audit_force_yes(
+            &["destroy".to_string()],
+            &subhelp,
+            &[
+                declared("--nuke", "~/.anc.toml"),
+                declared("--noconfirm", ".anc.toml"),
+            ],
+        )
+        .status
+        {
+            AuditStatus::Fail(msg) => assert!(
+                msg.ends_with(
+                    "--nuke via ~/.anc.toml [p5].confirm_flags (when its help says it confirms \
+                     without a prompt), --noconfirm via .anc.toml [p5].confirm_flags (when its \
+                     help says it confirms without a prompt). Irreversible operations must \
+                     require explicit confirmation so they can't be invoked accidentally."
                 ),
                 "{msg}"
             ),
@@ -1053,21 +1129,53 @@ esac"#,
     }
 
     #[test]
-    fn a_declared_flag_skips_the_description_test() {
+    fn a_declared_flag_whose_help_says_something_else_is_not_credited() {
+        let verdict = confirms(
+            "Options:\n      --confirm <ID>    Confirm a pending order\n",
+            "--confirm",
+        );
+        assert_eq!(verdict.mitigation, None);
+        assert_eq!(
+            verdict.status,
+            AuditStatus::Fail(
+                "destructive subcommand(s) whose --help lists no confirmation flag: destroy. \
+                 Accepted flags: --force, --yes, -y, -f, --auto-approve, --assume-yes, \
+                 --confirm (when its help says it confirms without a prompt), --confirm via \
+                 .anc.toml [p5].confirm_flags (when its help says it confirms without a prompt). \
+                 Irreversible operations must require explicit \
+                 confirmation so they can't be invoked accidentally. In `destroy`, `--confirm` \
+                 is declared, but its definition (`--confirm <ID>  Confirm a pending order`) \
+                 does not mean confirming without a prompt. In `destroy`, `--confirm` in \
+                 .anc.toml [p5].confirm_flags was not applied: its help does not describe \
+                 confirming without a prompt."
+                    .into()
+            )
+        );
+    }
+
+    #[test]
+    fn a_later_declared_flag_whose_help_confirms_is_the_one_credited() {
         let subhelp = vec![(
             "destroy".to_string(),
-            hp("Options:\n      --confirm <ID>    Confirm a pending order\n"),
+            hp(
+                "Options:\n      --nuke         Remove the remote copy too.\n      --noconfirm    Do not ask.\n",
+            ),
         )];
+
         let verdict = audit_force_yes(
             &["destroy".to_string()],
             &subhelp,
-            &[declared("--confirm", ".anc.toml")],
+            &[
+                declared("--nuke", ".anc.toml"),
+                declared("--noconfirm", ".anc.toml"),
+            ],
         );
+
         assert_eq!(verdict.status, AuditStatus::Pass);
         assert_eq!(
             verdict.mitigation,
             Some(Mitigation::Config(
-                "destroy accepts --confirm via .anc.toml [p5].confirm_flags".into()
+                "destroy accepts --noconfirm via .anc.toml [p5].confirm_flags".into()
             ))
         );
     }

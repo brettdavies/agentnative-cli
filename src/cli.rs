@@ -423,9 +423,9 @@ pub enum SkillCmd {
         #[arg(long, conflicts_with = "host")]
         all: bool,
 
-        /// Read the package record and print the install command, writing
-        /// nothing. Captures cleanly via `eval $(anc skill install --dry-run
-        /// <host>)`.
+        /// Read the package record, check that the install could write where
+        /// it goes, and print the install command, writing nothing. Captures
+        /// cleanly via `eval $(anc skill install --dry-run <host>)`.
         #[arg(long)]
         dry_run: bool,
 
@@ -445,8 +445,8 @@ pub enum SkillCmd {
         #[arg(long, conflicts_with = "host")]
         all: bool,
 
-        /// Read the package record and print the update command, writing
-        /// nothing.
+        /// Read the package record, check that the update could write where it
+        /// goes, and print the update command, writing nothing.
         #[arg(long)]
         dry_run: bool,
 

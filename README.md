@@ -78,7 +78,8 @@ anc skill install --dry-run claude_code
 ```
 
 JSON output (modes `dry-run` and `install`, success and error) shares one envelope shape. Agents parse the same fields
-on every outcome:
+on every outcome. On a dry run, `would_succeed` says whether the install would go through, and a directory the install
+could not write in is `write-failed`, with that directory in `path`:
 
 ```bash
 anc skill install --dry-run claude_code --output json
@@ -91,9 +92,10 @@ The destinations are compiled into this binary; new hosts ship in the `anc` rele
 install failure names a `reason` (`curl-not-found`, `record-unreadable`, `record-invalid`, `download-failed`,
 `digest-mismatch`, `package-invalid`, `write-failed`, or a destination reason), and `AGENTS.md` § Skill install gives
 each one's retry answer. `write-failed` is a write that failed while the package was staged beside the destination,
-the directory it goes in included, or swapped in, and its envelope names the `path` it was writing. Every error
-envelope carries a `message` and a `next_step` whose `command` is `anc skill <verb> <host>` for the host that failed,
-without `--output` or `--all`; [Errors under `--output json`](#errors-under---output-json) lists the actions.
+the directory it goes in included, or swapped in, and its envelope names the `path` it was writing, or on a dry run
+the directory it could not write in. Every error envelope carries a `message` and a `next_step` whose `command` is
+`anc skill <verb> <host>` for the host that failed, without `--output` or `--all`;
+[Errors under `--output json`](#errors-under---output-json) lists the actions.
 
 ## Quick Start
 

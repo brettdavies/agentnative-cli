@@ -866,7 +866,7 @@ what earned it.
 | ---- | ------------------------------------------------------- |
 | 0    | Clean: no check warned or failed                        |
 | 1    | Warnings only: a check warned, and none failed          |
-| 2    | Failures present: a MUST check missed, or a usage error |
+| 2    | Failures present: a check failed, or a usage error      |
 | 3    | Could not check: a check errored, or none applied       |
 
 On the web path, a status becomes a warning or a failure through the tier the check carries: a MUST miss fails, a
@@ -880,10 +880,11 @@ mode and a typed envelope in `--output json` mode, or call `anc --help` first to
 On `anc audit`, a missing path, a command not on PATH, and a non-executable file also exit 2. Each prints an `error:`
 line, or an `app-error` envelope under `--output json`.
 
-On `anc web`, an unreachable target also exits 3, and so does a check the deadline cut short. That separates "nobody
-reached the site" from "the site has failures", which is the distinction a CI gate needs.
-`anc web <target> --check <id>` returns the same table for one row, so `3` there means the check does not apply to that
-site.
+On `anc web`, a target that is invalid, not https, unreachable, or serving an untrusted certificate also exits 3, and so
+does a check the deadline cut short. That separates "nobody reached the site" from "the site has failures", which is
+the distinction a CI gate needs.
+`anc web <target> --check <id>` returns the same table for one row, so `3` there means the check could not run or does
+not apply to that site.
 
 ### Errors under `--output json`
 

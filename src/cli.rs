@@ -307,7 +307,8 @@ A path that exists wins, so `anc ./anc.dev` still audits the directory.
 
 ", crate::exit_table!(), "
 
-An unreachable target, or a check the deadline cut short, also exits 3."))]
+A target that is invalid, not https, unreachable, or serving an untrusted
+certificate also exits 3, and so does a check the deadline cut short."))]
     Web {
         /// Target URL or host. A scheme-less target defaults to https,
         /// localhost included: every run sends HTTPS only, and an http://

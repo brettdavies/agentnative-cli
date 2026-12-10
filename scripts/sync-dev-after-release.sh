@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.11.03 (generic)
+# Canonical version: 2026.12.10 (generic)
 #
 # Backport release artifacts from main to dev after a release tag publishes.
 #
@@ -29,12 +29,17 @@
 # Discovery is bounded by the PREVIOUS release tag, the last point the two
 # branches agreed, so widening the copy cannot revert dev's unreleased work:
 #
-#   release-prep  dev's copy is byte-identical to the previous tag's, so dev
-#                 never touched it and main's version is purely release-prep.
-#                 Adopted automatically.
-#   contested     both sides moved since the previous tag. Reported, never
-#                 adopted silently; --include-contested takes them all and
-#                 --only PATH takes the ones you name.
+#   dev-only      main's copy is one dev already had, so taking it would revert
+#                 dev: it is the previous tag's content and mode, or a copy
+#                 the release carried that dev has since moved on from.
+#                 Reported, never adopted, with or without a flag. A
+#                 release-branch edit that restores either one reads the same
+#                 way, so it reaches dev only through a dev PR.
+#   release-prep  main's copy is the release branch's own and dev has the
+#                 previous tag's content and mode. Adopted automatically.
+#   contested     main's copy is the release branch's own and dev moved the path
+#                 too. Reported, never adopted silently; --include-contested
+#                 takes them all and --only PATH takes the ones you name.
 #
 # Guarded paths are excluded: they live on dev by design, so "syncing" them
 # would delete them. The set resolves from scripts/release/guarded-paths.sh
@@ -121,6 +126,13 @@ if [[ -n "$(git status --porcelain)" ]]; then
   exit 65
 fi
 
+# Without dev's history every path reads as one dev never had, and main's older
+# copy would be adopted over it.
+if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+  echo "error: shallow clone -- the sync reads dev's history; run 'git fetch --unshallow origin' first" >&2
+  exit 65
+fi
+
 git fetch origin --tags --quiet
 
 # Verify the release tag exists locally.
@@ -162,17 +174,23 @@ else
   echo "warning: gh not on PATH -- skipping GitHub Release published-state check" >&2
 fi
 
-git switch dev
-git pull --ff-only origin dev
-
 # Cut a branch -- the repo's RELEASES.md and AGENTS.md ban direct commits to dev.
 SYNC_BRANCH="chore/sync-dev-after-${VERSION}"
 # Only a branch this run created may be cleaned up. A dry run creates none, so
 # deleting the branch of a sync already in flight would discard its work.
 BRANCH_IS_OURS=false
 
-restore_dev() {
-  git switch dev
+# Recorded by name, not read back from `@{-1}`: a real run's switch to its sync
+# branch makes `@{-1}` name dev.
+START_BRANCH="$(git symbolic-ref -q --short HEAD || true)"
+START_COMMIT="$(git rev-parse HEAD)"
+
+return_to_start() {
+  if [[ -n "$START_BRANCH" ]]; then
+    git switch "$START_BRANCH"
+  else
+    git switch --detach "$START_COMMIT"
+  fi
   if [[ "$BRANCH_IS_OURS" == true ]]; then
     git branch -D "$SYNC_BRANCH"
     BRANCH_IS_OURS=false
@@ -196,8 +214,12 @@ discard_sync() {
       [[ "$path" == */* ]] && { rmdir -p "${path%/*}" 2>/dev/null || true; }
     fi
   done
-  restore_dev
+  return_to_start
 }
+
+git switch dev
+trap return_to_start EXIT
+git pull --ff-only origin dev
 
 # A dry run creates no branch, so an existing one is no reason to refuse: the
 # question it answers, what this release would carry back, is exactly the one
@@ -298,12 +320,46 @@ if [[ -x scripts/release/guarded-paths.sh ]]; then
 fi
 
 # The previous release tag is the last commit where the branches agreed, which
-# is what makes it the reference for "did dev move this file too?".
+# is what makes it the reference for which side moved a file.
 PREV_TAG="$(git tag --list "${RELEASE_TAG_GLOBS[@]}" --sort=-version:refname \
   | awk -v cur="$VERSION" '$0 != cur { print; exit }')"
 
-blob_at() {
-  git rev-parse --quiet --verify "$1:$2" 2>/dev/null || true
+# Mode and object id, so a chmod counts as a move. Empty when REF lacks PATH.
+entry_at() {
+  git ls-tree "$1" -- "$2"
+}
+
+# Matched byte by byte: in a UTF-8 locale a glob's `.` and `[^/]` skip a byte
+# that is not valid UTF-8, so a guarded name holding one would slip past.
+is_guarded() {
+  local LC_ALL=C
+  [[ "$1" =~ $GUARDED ]]
+}
+
+# True when a commit in PREV_TAG..origin/dev left PATH as the tree entry ENTRY
+# (empty for deleted): main took that copy from dev, so only dev has changed the
+# path since. The tag sits on main, which dev does not contain, so the range
+# reaches back to where the branches split, and an old match keeps dev's copy.
+#
+# No --full-history: dev takes squash merges only, so its history is linear and
+# the default simplification skips just the commits that left PATH alone.
+#
+# Plumbing, because `git log` output follows the user's config (log.follow,
+# log.showSignature). -m reports a merge commit's copy too, and the exclude
+# leaves out the files under PATH where it was a directory.
+dev_had() {
+  local mode=000000 oid="" new_mode new_oid changes
+  local spec=(":(literal)$1" ":(exclude,literal)$1/")
+  [[ -z "$2" ]] || read -r mode _ oid _ <<<"$2"
+  # Called from a condition, where set -e is off: an unreadable history must
+  # stop the run, not read as "dev never had it" and adopt over dev.
+  changes="$(git rev-list "$PREV_TAG..origin/dev" -- "${spec[@]}" \
+    | git diff-tree --stdin -r -m --root --no-commit-id --no-renames -- "${spec[@]}")" || exit
+  while read -r _ new_mode _ new_oid _; do
+    [[ "$new_mode" == "$mode" ]] || continue
+    [[ "$mode" == 000000 || "$new_oid" == "$oid" ]] && return 0
+  done <<<"$changes"
+  return 1
 }
 
 _already_synced() {
@@ -314,19 +370,26 @@ _already_synced() {
   return 1
 }
 
+DEV_ONLY=()
 RELEASE_PREP=()
 CONTESTED=()
 if [[ -n "$PREV_TAG" ]]; then
-  while IFS= read -r path; do
-    [[ -n "$path" ]] || continue
+  # NUL-delimited, because in line output git quotes a path holding a non-ASCII
+  # byte, a double quote, or a backslash, and the quoted name matches no file.
+  while IFS= read -r -d '' path; do
+    is_guarded "$path" && continue
     # Version carriers are written from $VERSION above, not copied from main.
     _already_synced "$path" && continue
-    if [[ "$(blob_at origin/dev "$path")" == "$(blob_at "$PREV_TAG" "$path")" ]]; then
+    prev_entry="$(entry_at "$PREV_TAG" "$path")"
+    main_entry="$(entry_at origin/main "$path")"
+    if [[ "$main_entry" == "$prev_entry" ]] || dev_had "$path" "$main_entry"; then
+      DEV_ONLY+=("$path")
+    elif [[ "$(entry_at origin/dev "$path")" == "$prev_entry" ]]; then
       RELEASE_PREP+=("$path")
     else
       CONTESTED+=("$path")
     fi
-  done < <(git diff --no-renames --name-only origin/dev origin/main | grep -Ev "$GUARDED" || true)
+  done < <(git diff -z --no-renames --name-only origin/dev origin/main)
 fi
 
 DISCOVERED=(${RELEASE_PREP[@]+"${RELEASE_PREP[@]}"})
@@ -334,12 +397,13 @@ if [[ "$INCLUDE_CONTESTED" == true ]]; then
   DISCOVERED+=(${CONTESTED[@]+"${CONTESTED[@]}"})
 fi
 
+DEV_ONLY_HINT="dev keeps its copy; if main's copy is a release-branch revert, carry it to dev in a dev PR"
+
 # --only narrows the discovered set to named paths, contested included. The
 # all-or-nothing flag is too blunt alone: a release routinely leaves some
-# contested paths that should be adopted beside others where dev is
-# deliberately ahead (a dependency bump that landed after the release makes
-# main's copy the stale one). Intersecting rather than assigning is what keeps
-# this safe, so a guarded, undiverged, or misspelled path cannot be forced in.
+# contested paths that should be adopted beside others where dev's edit should
+# win. Intersecting rather than assigning is what keeps this safe, so a
+# guarded, undiverged, dev-only, or misspelled path cannot be forced in.
 if [[ ${#ONLY[@]} -gt 0 ]]; then
   ALL_CANDIDATES=(${RELEASE_PREP[@]+"${RELEASE_PREP[@]}"} ${CONTESTED[@]+"${CONTESTED[@]}"})
   DISCOVERED=()
@@ -353,10 +417,23 @@ if [[ ${#ONLY[@]} -gt 0 ]]; then
       fi
     done
     if [[ "$matched" != true ]]; then
+      for cand in ${DEV_ONLY[@]+"${DEV_ONLY[@]}"}; do
+        if [[ "$cand" == "$want" ]]; then
+          echo "error: --only $want is dev-only: main's copy is one dev already had, so taking it would revert dev" >&2
+          echo "  $DEV_ONLY_HINT" >&2
+          exit 64
+        fi
+      done
       echo "error: --only $want is not a diverged, unguarded path" >&2
       exit 64
     fi
   done
+fi
+
+if [[ ${#DEV_ONLY[@]} -gt 0 ]]; then
+  echo "dev-only (main's copy is one dev already had; NOT adopted):" >&2
+  printf '  %s\n' "${DEV_ONLY[@]}"
+  echo "  $DEV_ONLY_HINT" >&2
 fi
 
 if [[ ${#CONTESTED[@]} -gt 0 ]]; then
@@ -376,7 +453,7 @@ fi
 # checked out, because `git checkout main -- <deleted>` fails on a pathspec
 # that does not exist at that ref.
 for path in ${DISCOVERED[@]+"${DISCOVERED[@]}"}; do
-  if [[ -n "$(blob_at origin/main "$path")" ]]; then
+  if [[ -n "$(entry_at origin/main "$path")" ]]; then
     git checkout origin/main -- "$path"
   else
     git rm --quiet --ignore-unmatch -- "$path"

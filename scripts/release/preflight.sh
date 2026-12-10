@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.11.03 (generic)
+# Canonical version: 2026.12.06 (generic)
 #
 # Run release preflight gates against the current checkout.
 #
@@ -32,6 +32,9 @@
 # Environment:
 #   CHANGELOG_PR_BASE   Branch whose merged PRs changelog-sections reads (default: dev, or main
 #                       when origin/dev does not exist)
+#   CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET
+#                       Access service token for a gated staging host. Set both for the one command;
+#                       only the surface smoke receives them
 #
 # Exit codes:
 #   0 = all gates passed (or skipped with reason)
@@ -51,6 +54,13 @@
 
 set -euo pipefail
 
+# The Access service token is for the surface smoke alone, so it leaves the
+# environment before the first child (the dirname below). A copy into another
+# variable would print under `bash -x` and be re-exported by allexport;
+# un-exporting in place does neither. delegate_to_subscript --with-access-token
+# re-exports it for that one child.
+export -n CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET
+
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 readonly REPO_ROOT
 
@@ -58,6 +68,14 @@ readonly REPO_ROOT
 # SMOKE_HOME cleanup. Same _lib.sh as postflight.sh and surface-smoke.sh.
 # shellcheck disable=SC1091  # sibling _lib.sh, always vendored alongside
 . "$(dirname "$0")/_lib.sh"
+
+# A hand-merged skeleton can outpace a vendored library: delegate_to_subscript in
+# an older one reads a flag as the script's path and reports nothing, which passes.
+declare -F surface_reachable >/dev/null || {
+  echo "scripts/release/_lib.sh is older than this script" >&2
+  echo "fix: refresh it from github-repo-setup's templates/scripts/release/_lib.sh" >&2
+  exit 2
+}
 
 # Project-specific: path to the built release binary. Adjust per project.
 # Rust default: target/release/anc. Override BIN_PATH before invocation if needed.
@@ -205,9 +223,11 @@ gate_smoke() {
 gate_drift() {
   local drift_script
   drift_script="$(dirname "$0")/drift.sh"
-  [[ -x "$drift_script" ]] || return 0
   header "Branch drift (delegated to drift.sh)"
   if ! git rev-parse --verify --quiet origin/dev >/dev/null 2>&1; then
+    if [[ -e "$drift_script" || -L "$drift_script" ]]; then
+      subscript_runnable "$drift_script" || return 0
+    fi
     gate_skip "drift" "no origin/dev branch (single-branch repo)"
     return
   fi
@@ -224,10 +244,13 @@ gate_drift() {
 # instance; post-flight runs the SAME script against the deployed env.
 
 gate_surface_smoke() {
-  local surface_script
+  local surface_script url="${STAGING_URL:-${STAGING_URL_DEFAULT:-}}"
   surface_script="$(dirname "$0")/surface-smoke.sh"
-  [[ -x "$surface_script" ]] || return 0
+  if ! repo_declares_surface && skip_unvendored "$surface_script"; then
+    return
+  fi
   header "Surface smoke (delegated to surface-smoke.sh)"
+  subscript_runnable "$surface_script" || return 0
   # Project picks the local URL the surface runs against; common defaults:
   #   bunx wrangler dev   → http://localhost:8787
   #   uvicorn / fastapi   → http://localhost:8000
@@ -235,16 +258,12 @@ gate_surface_smoke() {
   # A deployed staging URL (--staging-url, else STAGING_URL_DEFAULT from
   # release.env, the same default postflight reads) is smoked as given: an
   # unreachable deployment is a failure, not a skip. Without one, the local
-  # server is the target, and a local server that is not running skips.
-  local url="${STAGING_URL:-${STAGING_URL_DEFAULT:-}}"
+  # server is the target, and surface_reachable decides when it is not running.
   if [[ -z "$url" ]]; then
     url="${LOCAL_URL:-http://localhost:8787}"
-    if ! curl -fsS --max-time 2 "$url/" >/dev/null 2>&1; then
-      gate_skip "surface-smoke" "local server not running at $url (start it and re-run)"
-      return
-    fi
+    surface_reachable "$url" || return 0
   fi
-  delegate_to_subscript "$surface_script" "$url"
+  delegate_to_subscript --with-access-token "$surface_script" "$url"
 }
 
 # Gate: mechanics ------------------------------------------------------------
@@ -385,12 +404,12 @@ gate_changelog_sections() {
 }
 
 # migration_guide_check CHANGELOG VERSION: a 1.0+ release that keeps its major
-# and carries `### Breaking changes` takes the small-break exception of
-# github-repo-setup's references/versioning.md, so it ships
-# docs/migrating/v<VERSION>.md, whose first line names the exception. A 0.x
-# release, a major, and a first release need no guide.
+# and carries `### Breaking changes` ships docs/migrating/v<VERSION>.md, which
+# says what broke and how to move to the new behavior. The guide has text and is
+# tracked by git, so the release commit carries it. A 0.x release, a major, and
+# a first release need no guide.
 migration_guide_check() {
-  local changelog=$1 version=$2 major previous guide
+  local changelog=$1 version=$2 major previous guide problem=
   [[ "$version" =~ ^([0-9]+)\.[0-9]+\.[0-9]+$ ]] || return 0
   major=${BASH_REMATCH[1]}
   [[ "$major" -ge 1 ]] || return 0
@@ -402,11 +421,18 @@ migration_guide_check() {
   previous=$(git tag --list 'v[0-9]*' --sort=-version:refname | grep -vxF "v$version" | head -n 1 || true)
   [[ "$previous" =~ ^v([0-9]+)\. && "${BASH_REMATCH[1]}" -eq "$major" ]] || return 0
   guide="docs/migrating/v$version.md"
-  if [[ -f "$guide" ]] && grep -qi 'small-break exception' < <(head -n 1 "$guide"); then
-    gate_pass "$guide opens by naming the small-break exception ($version keeps major $major over $previous with ### Breaking changes)"
+  if [[ ! -f "$guide" ]]; then
+    problem="does not exist"
+  elif [[ ! -s "$guide" ]]; then
+    problem="is empty"
+  elif ! git ls-files --error-unmatch -- "$guide" >/dev/null 2>&1; then
+    problem="is not tracked by git"
+  fi
+  if [[ -z "$problem" ]]; then
+    gate_pass "$guide exists ($version keeps major $major over $previous with ### Breaking changes)"
   else
-    gate_fail "migration guide" "$version keeps major $major over $previous, its changelog carries ### Breaking changes, and $guide $([[ -f "$guide" ]] && echo "does not name the small-break exception on its first line" || echo "does not exist")
-    fix: release $((major + 1)).0.0, or, when the maintainer takes the small-break exception, write $guide opening with a line that names it (references/versioning.md in github-repo-setup shows one)"
+    gate_fail "migration guide" "$version keeps major $major over $previous, its changelog carries ### Breaking changes, and $guide $problem
+    fix: write and commit $guide: what broke and how to move to the new behavior (references/versioning.md in github-repo-setup shows what a guide holds)"
   fi
 }
 
@@ -652,6 +678,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     *)
       echo "unknown arg: $1" >&2
+      echo "fix: see this script's --help for the flags and subcommands it takes" >&2
       usage
       ;;
   esac

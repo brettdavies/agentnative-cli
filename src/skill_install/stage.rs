@@ -13,36 +13,42 @@ use std::path::{Path, PathBuf};
 use super::archive::PackageFile;
 
 /// A write beside the destination that failed: the path it was creating or
-/// moving, and a sentence saying what failed and where the install is.
-#[derive(Debug)]
+/// moving, the path that has to change before a rerun can succeed, and a
+/// sentence saying what failed and where the install is.
+#[derive(Debug, Clone)]
 pub struct WriteError {
     pub path: PathBuf,
+    pub fix: PathBuf,
     pub message: String,
 }
 
 impl WriteError {
-    fn new(path: &Path, message: String) -> Self {
+    fn new(path: &Path, fix: &Path, message: String) -> Self {
         WriteError {
             path: path.to_path_buf(),
+            fix: fix.to_path_buf(),
             message,
         }
     }
 }
 
+/// The sentence for a write to `path`, beside the destination in `dir`,
+/// that failed with `cause`. It names `dir` because what was being written
+/// is removed before anyone reads it, and `dir` is the directory that has
+/// to be writable and have space.
+pub fn could_not_write(path: &Path, dir: &Path, cause: impl fmt::Display) -> String {
+    format!(
+        "could not write {} in {}, so the destination was left unchanged: {cause}; once {} is writable and has space, run the command again",
+        path.display(),
+        dir.display(),
+        dir.display()
+    )
+}
+
 /// Maps an I/O error from a write to `path`, beside the destination in
-/// `dir`, into a [`WriteError`]. The message names `dir` because what was
-/// being written is removed before anyone reads it, and `dir` is the
-/// directory that has to be writable and have space.
+/// `dir`, into a [`WriteError`] whose path to change is `dir`.
 fn at<'a>(path: &'a Path, dir: &'a Path) -> impl FnOnce(io::Error) -> WriteError + 'a {
-    move |e| {
-        let message = format!(
-            "could not write {} in {}, so the destination was left unchanged: {e}; once {} is writable and has space, run the command again",
-            path.display(),
-            dir.display(),
-            dir.display()
-        );
-        WriteError::new(path, message)
-    }
+    move |e| WriteError::new(path, dir, could_not_write(path, dir, e))
 }
 
 impl fmt::Display for WriteError {
@@ -94,17 +100,31 @@ pub fn create_parent(dest: &Path) -> Result<(), WriteError> {
     fs::create_dir_all(parent).map_err(|e| cannot_create(parent, e))
 }
 
-/// The error for a `parent` that could not be created. The nearest path
-/// that exists is looked up after the failure, so a component created
-/// before it counts.
+/// The error for a `parent` that could not be created, naming the nearest
+/// path that exists, looked up after the failure so a component created
+/// before it counts. When that path is a link to nothing, the message says
+/// so, because `File exists` alone sends a reader to `mkdir`.
 fn cannot_create(parent: &Path, e: io::Error) -> WriteError {
     let within = nearest(parent);
+    let cause = match fs::read_link(within) {
+        Ok(target) if !within.exists() => format!(
+            "{} is a link to {}, which does not exist",
+            within.display(),
+            target.display()
+        ),
+        _ => e.to_string(),
+    };
+    let place = if within == parent {
+        String::new()
+    } else {
+        format!(" in {}", within.display())
+    };
     WriteError::new(
         parent,
+        within,
         format!(
-            "could not create {} in {}, so the destination was left unchanged: {e}; once {} is a writable directory, run the command again",
+            "could not create {}{place}, so the destination was left unchanged: {cause}; once {} is a writable directory, run the command again",
             parent.display(),
-            within.display(),
             within.display()
         ),
     )
@@ -229,6 +249,7 @@ pub fn move_in(staging: &Path, dest: &Path, empty_dir: bool) -> Result<(), Write
         fs::remove_dir(dest).map_err(|e| {
             WriteError::new(
                 dest,
+                dest,
                 format!(
                     "could not replace the empty directory at {}, so it was left unchanged: {e}",
                     dest.display()
@@ -238,6 +259,7 @@ pub fn move_in(staging: &Path, dest: &Path, empty_dir: bool) -> Result<(), Write
     }
     fs::rename(staging, dest).map_err(|e| {
         WriteError::new(
+            dest,
             dest,
             format!(
                 "could not move the new install into {}: {e}",
@@ -263,6 +285,7 @@ pub fn swap_in(
     rename(dest, aside).map_err(|e| {
         WriteError::new(
             dest,
+            dest,
             format!(
                 "could not move the install at {} aside to {}, so it was left unchanged: {e}",
                 dest.display(),
@@ -274,12 +297,14 @@ pub fn swap_in(
         return match rename(aside, dest) {
             Ok(()) => Err(WriteError::new(
                 dest,
+                dest,
                 format!(
                     "could not move the new install into {}, so the install was restored: {e}",
                     dest.display()
                 ),
             )),
             Err(_) => Err(WriteError::new(
+                aside,
                 aside,
                 format!(
                     "the update failed ({e}) and could not move the install back to {}. The install is at {}; move it back to {} once nothing is there.",
@@ -548,13 +573,20 @@ mod tests {
         let host = tmp.path().join(".claude");
         fs::create_dir(&host).expect("host");
         let parent = host.join("skills");
-        std::os::unix::fs::symlink(tmp.path().join("nowhere"), &parent).expect("symlink");
+        let nowhere = tmp.path().join("nowhere");
+        std::os::unix::fs::symlink(&nowhere, &parent).expect("symlink");
 
         let err = create_parent(&parent.join("agent-native-cli")).expect_err("dangling link");
 
         assert_eq!(err.path, parent);
         let expected = format!("once {} is a writable directory", parent.display());
         assert!(err.message.contains(&expected), "{err}");
+        let link = format!(
+            "{} is a link to {}, which does not exist",
+            parent.display(),
+            nowhere.display()
+        );
+        assert!(err.message.contains(&link), "{err}");
     }
 
     /// A write that fails beside the destination says what to do, as every

@@ -243,6 +243,10 @@ pub struct InstallEnvelope {
     pub digest: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// On `write-failed`, the path that has to change before a rerun can
+    /// succeed. The text-mode line names it; JSON carries it in `message`.
+    #[serde(skip)]
+    pub fix: Option<String>,
 }
 
 /// The skill's name: the record's `name`, the `SKILL.md` frontmatter name, and
@@ -323,8 +327,7 @@ enum Failure {
     DownloadFailed(i32, String),
     DigestMismatch(String),
     PackageInvalid(String),
-    /// The path the write was creating or moving, and the message.
-    WriteFailed(PathBuf, String),
+    WriteFailed(stage::WriteError),
 }
 
 impl Failure {
@@ -381,7 +384,15 @@ impl Failure {
 
     fn path(&self) -> Option<&Path> {
         match self {
-            Failure::WriteFailed(path, _) => Some(path),
+            Failure::WriteFailed(e) => Some(&e.path),
+            _ => None,
+        }
+    }
+
+    /// The path that has to change before a rerun can succeed.
+    fn fix(&self) -> Option<&Path> {
+        match self {
+            Failure::WriteFailed(e) => Some(&e.fix),
             _ => None,
         }
     }
@@ -391,16 +402,15 @@ impl Failure {
             Failure::CurlNotFound => {
                 "curl is not on PATH; install it and run the command again".to_string()
             }
-            Failure::RecordUnreadable(code, url) | Failure::DownloadFailed(code, url) => {
-                format!("curl exit {code} reading {url}")
-            }
+            Failure::RecordUnreadable(code, url) => format!("curl exit {code} reading {url}"),
+            Failure::DownloadFailed(_, m) => m.clone(),
             Failure::HomeNotSet(m)
             | Failure::DestinationNotEmpty(m)
             | Failure::DestinationIsFile(m)
             | Failure::RecordInvalid(m)
             | Failure::DigestMismatch(m)
             | Failure::PackageInvalid(m)
-            | Failure::WriteFailed(_, m) => m.clone(),
+            | Failure::WriteFailed(stage::WriteError { message: m, .. }) => m.clone(),
         }
     }
 
@@ -435,7 +445,7 @@ impl Failure {
 
 impl From<stage::WriteError> for Failure {
     fn from(e: stage::WriteError) -> Self {
-        Failure::WriteFailed(e.path, e.message)
+        Failure::WriteFailed(e)
     }
 }
 
@@ -534,7 +544,14 @@ fn load_package(record: &Record, dest: &Path) -> Result<Result<Package, Failure>
             )));
         }
         Err(FetchError::Failed(code)) => {
-            return fail(Failure::DownloadFailed(code, record.url.clone()));
+            let read = format!("curl exit {code} reading {}", record.url);
+            let message = if code == CURL_WRITE_ERROR {
+                let dir = download.parent().unwrap_or(&download);
+                stage::could_not_write(&download, dir, read)
+            } else {
+                read
+            };
+            return fail(Failure::DownloadFailed(code, message));
         }
         Err(FetchError::Io(e)) => return Err(AppError::Io(e)),
     }
@@ -609,6 +626,9 @@ impl Frame {
             url: record.map(|r| r.url.clone()),
             digest: record.map(|r| r.digest.clone()),
             version: record.map(|r| r.version.clone()),
+            fix: failure
+                .and_then(Failure::fix)
+                .map(|p| p.display().to_string()),
         }
     }
 }
@@ -781,7 +801,8 @@ fn stage_and_swap(
 
 /// Render the envelope as a single-line text command (`anc skill install …`)
 /// on a dry run, a confirmation line on success, or a human error line on
-/// failure. Single-line dry-run output is the contract that
+/// failure, naming the path to change on `write-failed` and the destination
+/// otherwise. Single-line dry-run output is the contract that
 /// `eval $(anc skill install --dry-run <host>)` depends on.
 pub fn emit_result_text(env: &InstallEnvelope) -> String {
     if env.status == STATUS_SUCCESS {
@@ -793,7 +814,8 @@ pub fn emit_result_text(env: &InstallEnvelope) -> String {
         }
     } else {
         let reason = env.reason.unwrap_or("unknown");
-        format!("error: {reason}: {}", env.destination)
+        let named = env.fix.as_deref().unwrap_or(&env.destination);
+        format!("error: {reason}: {named}")
     }
 }
 
@@ -1213,7 +1235,11 @@ mod tests {
             (Failure::DigestMismatch("x".into()), "report-issue"),
             (Failure::PackageInvalid("x".into()), "report-issue"),
             (
-                Failure::WriteFailed(PathBuf::from("/x"), "x".into()),
+                Failure::WriteFailed(stage::WriteError {
+                    path: PathBuf::from("/x"),
+                    fix: PathBuf::from("/"),
+                    message: "x".into(),
+                }),
                 "fix-environment",
             ),
         ];

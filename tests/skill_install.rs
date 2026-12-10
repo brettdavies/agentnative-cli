@@ -1180,6 +1180,13 @@ mod hosted {
             .expect("claude_code envelope");
         assert_eq!(claude["reason"], "download-failed", "{claude}");
         assert_eq!(claude["exit_code"], 23, "{claude}");
+        let skills = home.path().join(".claude/skills");
+        let message = claude["message"].as_str().expect("message");
+        assert!(
+            message.contains(&format!("in {}", skills.display())),
+            "{message}"
+        );
+        assert!(message.ends_with("run the command again"), "{message}");
         for envelope in envelopes.iter().filter(|v| v["host"] != "claude_code") {
             assert_eq!(envelope["status"], "success", "{envelope}");
         }
@@ -1551,6 +1558,63 @@ mod hosted {
 
         std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).expect("chmod");
         assert_dry_run_fails_as_live(&dry, &live, &real);
+    }
+
+    /// A text-mode dry run that finds a directory it cannot write in prints
+    /// nothing on stdout, and its `error:` line on stderr names the
+    /// directory.
+    #[cfg(unix)]
+    #[test]
+    fn a_text_dry_run_that_cannot_write_prints_nothing_on_stdout() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let skills = home.path().join(".claude/skills");
+        std::fs::create_dir(home.path().join(".claude")).expect("mkdir");
+        std::os::unix::fs::symlink(home.path().join("nowhere"), &skills).expect("symlink");
+        let server = serve(archive(&package()));
+
+        let out = anc(home.path(), &server)
+            .args(["skill", "install", "--dry-run", "claude_code"])
+            .output()
+            .expect("anc spawn");
+
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{stderr}");
+        assert!(
+            stderr.contains(&format!("error: write-failed: {}\n", skills.display())),
+            "{stderr}"
+        );
+    }
+
+    /// A text-mode `write-failed` line names the directory to make
+    /// writable, not the destination below it.
+    #[cfg(unix)]
+    #[test]
+    fn a_text_write_failed_line_names_the_directory_to_fix() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let claude = home.path().join(".claude");
+        std::fs::create_dir(&claude).expect("mkdir");
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        if std::fs::create_dir(claude.join("probe")).is_ok() {
+            std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+        let server = serve(archive(&package()));
+
+        let out = anc(home.path(), &server)
+            .args(["skill", "install", "claude_code"])
+            .output()
+            .expect("anc spawn");
+
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("error: write-failed: {}\n", claude.display())
+        );
     }
 
     /// The command a dry run prints installs when evaluated.

@@ -89,6 +89,10 @@ the directories the install writes in, judged by the kernel's permission check o
 each is a directory. It does not cover free space or quota. A dry run that finds a directory the install cannot write in
 reports `write-failed`, with that directory in `path` and the live run's `message`.
 
+In text mode an error is one `error: <reason>: <path>` line, naming the path to change on `write-failed` and the
+destination on any other reason. It goes to stdout, except on a dry run, which prints a failure on stderr and nothing on
+stdout, so `eval $(anc skill install --dry-run <host>)` runs nothing.
+
 `next_step` is `{action, command, docs}`. `command` is `anc skill <verb> <host>` for the host that failed, with
 `--dry-run` kept on a dry run, so running it does nothing the caller did not already ask for. It carries no `--output`
 and no `--all`, so add `--output json` to read the envelope again. `action` says when to run it: `retry` (a later run

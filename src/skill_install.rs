@@ -917,6 +917,7 @@ fn run_hosts(
     op: HostOp,
 ) -> i32 {
     let source = PackageSource::new();
+    let several = hosts.len() > 1;
     let mut worst = 0;
     for &host in hosts {
         match op(host, dry_run, &source) {
@@ -928,7 +929,8 @@ fn run_hosts(
             }
             Err(e) => {
                 let host = host_envelope_str(host);
-                report_host_error(&e, output.clone(), host, verb.invocation(host, dry_run));
+                let invocation = verb.invocation(host, dry_run);
+                report_host_error(&e, output.clone(), host, several, invocation);
                 worst = worst.max(2);
             }
         }
@@ -936,12 +938,20 @@ fn run_hosts(
     worst
 }
 
-/// An I/O failure at one host, on stderr: an `error:` line, or an
-/// `app-error` envelope naming `host` and, when the error names one, the
-/// `path` it was reading, whose step repeats `invocation`, the host's own
-/// command, once what `message` names is fixed. The hosts after it still run.
-fn report_host_error(e: &AppError, output: OutputFormat, host: &str, invocation: String) {
+/// An I/O failure at one host, on stderr: an `error:` line, which names
+/// `host` when the run covers `several` hosts, or an `app-error` envelope
+/// naming `host` and, when the error names one, the `path` it was reading,
+/// whose step repeats `invocation`, the host's own command, once what
+/// `message` names is fixed. The hosts after it still run.
+fn report_host_error(
+    e: &AppError,
+    output: OutputFormat,
+    host: &str,
+    several: bool,
+    invocation: String,
+) {
     match output {
+        OutputFormat::Text if several => eprintln!("error: {host}: {e}"),
         OutputFormat::Text => eprintln!("error: {e}"),
         OutputFormat::Json => {
             let mut fields = serde_json::Map::new();

@@ -85,8 +85,8 @@ pub fn create_exclusive(path: &Path) -> Result<(), WriteError> {
 }
 
 /// Creates the directory `dest` goes in, where every write beside it lands.
-/// An error names the nearest path above it that exists, because that is
-/// what has to change.
+/// An error names the nearest path that exists, the directory itself when a
+/// dangling link stands there, because that is what has to change.
 pub fn create_parent(dest: &Path) -> Result<(), WriteError> {
     let Some(parent) = dest.parent() else {
         return Ok(());
@@ -94,7 +94,6 @@ pub fn create_parent(dest: &Path) -> Result<(), WriteError> {
     fs::create_dir_all(parent).map_err(|e| {
         let within = parent
             .ancestors()
-            .skip(1)
             .find(|a| fs::symlink_metadata(a).is_ok())
             .unwrap_or(parent);
         WriteError::new(
@@ -468,6 +467,24 @@ mod tests {
         );
         assert!(err.message.starts_with(&expected), "{err}");
         assert!(err.message.ends_with("run the command again"), "{err}");
+    }
+
+    /// A dangling link where the parent goes is what has to change, so the
+    /// message names the link, not the directory it sits in.
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_at_the_parent_is_the_directory_named() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let host = tmp.path().join(".claude");
+        fs::create_dir(&host).expect("host");
+        let parent = host.join("skills");
+        std::os::unix::fs::symlink(tmp.path().join("nowhere"), &parent).expect("symlink");
+
+        let err = create_parent(&parent.join("agent-native-cli")).expect_err("dangling link");
+
+        assert_eq!(err.path, parent);
+        let expected = format!("once {} is a writable directory", parent.display());
+        assert!(err.message.contains(&expected), "{err}");
     }
 
     /// A write that fails beside the destination says what to do, as every

@@ -416,17 +416,16 @@ pub enum SkillCmd {
     /// `https://anc.dev/skill` gives a download, a SHA-256 check, and an
     /// extraction for any destination.
     Install {
-        /// Target host (claude_code, codex, cursor, opencode). Required
-        /// unless `--all` is set.
+        /// Target host. Required unless `--all` is set.
         host: Option<SkillHost>,
 
         /// Install into every known host in one invocation.
         #[arg(long, conflicts_with = "host")]
         all: bool,
 
-        /// Read the package record and print the install command, writing
-        /// nothing. Captures cleanly via `eval $(anc skill install --dry-run
-        /// <host>)`.
+        /// Read the package record, check that the install could write where
+        /// it goes, and print the install command, writing nothing. Captures
+        /// cleanly via `eval $(anc skill install --dry-run <host>)`.
         #[arg(long)]
         dry_run: bool,
 
@@ -446,8 +445,8 @@ pub enum SkillCmd {
         #[arg(long, conflicts_with = "host")]
         all: bool,
 
-        /// Read the package record and print the update command, writing
-        /// nothing.
+        /// Read the package record, check that the update could write where it
+        /// goes, and print the update command, writing nothing.
         #[arg(long)]
         dry_run: bool,
 

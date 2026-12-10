@@ -79,10 +79,22 @@ Field-presence rules: `would_succeed` only on `mode: "dry-run"`; `url`, `digest`
 and accepted; `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`, `1` (the status `anc`
 exits with) on `write-failed`, `0` on a live success, and absent on every other reason; `reason` only when
 `status: "error"`, with one of the typed values below; `path` only on `write-failed`, the path the write was creating or
-moving; `message` and `next_step` on every error and never on a success.
+moving, or on a dry run the directory the write would be in; `message` and `next_step` on every error and never on a
+success.
 `destination_status` is one of `absent` / `empty-dir` / `non-empty-dir` / `file`, and is what the destination holds
-when the command runs. An `update` over an installed package reads `non-empty-dir`, and one that creates the install
-reads `absent`, so an agent tells a replacement from a fresh install.
+when the command runs. `file` is anything there but a directory, a link to a missing target included, and fails with
+`destination-is-file` before any download. An `update` over an installed package reads `non-empty-dir`, and one that
+creates the install reads `absent`, so an agent tells a replacement from a fresh install.
+
+A dry run writes nothing. `would_succeed` covers the record, what the destination holds, and whether `anc` may write in
+the directories the install writes in, judged by the kernel's permission check on unix and on Windows only by whether
+each is a directory. It does not cover free space or quota. A dry run that finds a directory the install cannot write in
+reports `write-failed` with the live run's `message`, which names the directory to make writable. Its `path` is the
+directory the write would be in, which is the directory to create when that one is missing.
+
+In text mode an error is one `error: <reason>: <path>` line, naming the path to change on `write-failed` and the
+destination on any other reason. It goes to stdout, except on a dry run, which prints a failure on stderr and nothing on
+stdout, so `eval $(anc skill install --dry-run <host>)` runs nothing.
 
 `next_step` is `{action, command, docs}`. `command` is `anc skill <verb> <host>` for the host that failed, with
 `--dry-run` kept on a dry run, so running it does nothing the caller did not already ask for. It carries no `--output`
@@ -103,8 +115,9 @@ machine fixes it; `docs` is the site repo's issue tracker).
 Exit codes follow the P4 convention: `0` for success, `1` for any envelope error (typed `reason` set), `2` for clap
 usage errors (unknown host, missing positional, bare `anc skill`) and for an I/O error that is not a write beside the
 destination, such as reading the destination, which prints an `app-error` JSON envelope on stderr under `--output json`
-and an `error:` line in text mode. Under `--all`, neither a `write-failed` host nor an `app-error` host stops the
-remaining hosts, and the run exits with the highest code any host produced.
+and an `error:` line in text mode. That envelope's `next_step` is `fix-environment`, with the same `command` as above.
+Under `--all`, neither a `write-failed` host nor an `app-error` host stops the remaining hosts, and the run exits with
+the highest code any host produced.
 
 The download runs `curl` through `Command::args`, with no shell and no `env_clear`, restricted to `https` (or `http` to
 a loopback URL) with no redirect followed, and bounded in size and time. The record names the archive; the install reads
@@ -174,7 +187,7 @@ Suppressed audits appear in `results[]` as `status: "skip"` with evidence starti
 
 ## Exit Codes
 
-- `0`: all audits passed
+- `0`: clean: no audit warned or failed
 - `1`: warnings present, no failures
 - `2`: failures, or usage errors (bare `anc`, unknown flag, mutually exclusive flags, command not found on PATH, a
   directory that builds several binaries with no `--bin` (`binary-ambiguous`), a `--bin` that names none of them
@@ -184,7 +197,8 @@ Suppressed audits appear in `results[]` as `status: "skip"` with evidence starti
 Exit 2 is overloaded. To distinguish "ran but found problems" from "called incorrectly", parse stderr; usage errors
 include `Usage:` text, and audit failures don't. Under `--output json`, every error is one envelope on stderr with a
 `next_step` whose `action` is `show-help`, `choose-bin`, or `rerun`, or, for `anc web`, `retry`, `fix-target`,
-`list-checks`, or `add-ca-cert`; README § "Errors under `--output json`" has the contract.
+`list-checks`, or `add-ca-cert`, or, for an `app-error` at one `anc skill` host, `fix-environment`; README § "Errors under
+`--output json`" has the contract.
 
 ## Project Structure
 

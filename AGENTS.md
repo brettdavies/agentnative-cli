@@ -115,7 +115,10 @@ machine fixes it; `docs` is the site repo's issue tracker).
 Exit codes follow the P4 convention: `0` for success, `1` for any envelope error (typed `reason` set), `2` for clap
 usage errors (unknown host, missing positional, bare `anc skill`) and for an I/O error that is not a write beside the
 destination, such as reading the destination, which prints an `app-error` JSON envelope on stderr under `--output json`
-and an `error:` line in text mode. That envelope's `next_step` is `fix-environment`, with the same `command` as above.
+and an `error:` line in text mode, which under `--all` names the host after `error:`. That envelope's `next_step` is
+`fix-environment`, with the same `command` as above.
+It carries `host`, the host that failed, and, when the error names one, `path`, the path it could not read, so under
+`--all` an agent can tell which host's destination failed. Its `message` ends with what to do.
 Under `--all`, neither a `write-failed` host nor an `app-error` host stops the remaining hosts, and the run exits with
 the highest code any host produced.
 

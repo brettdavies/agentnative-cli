@@ -402,7 +402,11 @@ later run can clear (`CURL_TRANSIENT`), `report-issue` on `record-invalid`, `dig
 refused redirect (exit 47), and `fix-environment` on every other reason and `curl` exit. A success carries neither. An
 I/O failure that is not such a write, such as reading the destination or the download, is an `AppError`: exit 2, with an
 `app-error` envelope on stderr under `--output json` whose `next_step` is `fix-environment` with that same `command`,
-for one host and under `--all` alike. The dry-run `command` is `anc skill <verb> <host>`, and `would_succeed` covers
+for one host and under `--all` alike. `report_host_error` adds `host`, and `path` when `AppError::path` names one: the
+absolute path the destination check was reading, which is the link's target once `check_destination` has resolved a
+link. In text mode its `error:` line names the host when the run covers several hosts. `DestReadFailed`'s message ends
+with what to do. The dry-run `command`
+is `anc skill <verb> <host>`, and `would_succeed` covers
 the record, what the destination holds, and whether the directories the install writes in can be written:
 `stage::check_writes` asks `faccessat(AT_EACCESS)` on unix and checks only that each is a directory on Windows, and
 writes nothing. A directory it cannot write in is `write-failed`, with the live run's message. Free space and quota are

@@ -917,6 +917,7 @@ fn run_hosts(
     op: HostOp,
 ) -> i32 {
     let source = PackageSource::new();
+    let several = hosts.len() > 1;
     let mut worst = 0;
     for &host in hosts {
         match op(host, dry_run, &source) {
@@ -927,8 +928,9 @@ fn run_hosts(
                 }
             }
             Err(e) => {
-                let invocation = verb.invocation(host_envelope_str(host), dry_run);
-                report_host_error(&e, output.clone(), invocation);
+                let host = host_envelope_str(host);
+                let invocation = verb.invocation(host, dry_run);
+                report_host_error(&e, output.clone(), host, several, invocation);
                 worst = worst.max(2);
             }
         }
@@ -936,22 +938,39 @@ fn run_hosts(
     worst
 }
 
-/// An I/O failure at one host, on stderr: an `error:` line, or an
-/// `app-error` envelope whose step repeats `invocation`, the host's own
-/// command, once what `message` names is fixed. The hosts after it still run.
-fn report_host_error(e: &AppError, output: OutputFormat, invocation: String) {
+/// An I/O failure at one host, on stderr: an `error:` line, which names
+/// `host` when the run covers `several` hosts, or an `app-error` envelope
+/// naming `host` and, when the error names one, the `path` it was reading,
+/// whose step repeats `invocation`, the host's own command, once what
+/// `message` names is fixed. The hosts after it still run.
+fn report_host_error(
+    e: &AppError,
+    output: OutputFormat,
+    host: &str,
+    several: bool,
+    invocation: String,
+) {
     match output {
+        OutputFormat::Text if several => eprintln!("error: {host}: {e}"),
         OutputFormat::Text => eprintln!("error: {e}"),
-        OutputFormat::Json => eprintln!(
-            "{}",
-            crate::json_error::render_error(
-                "runtime",
-                "app-error",
-                &e.to_string(),
-                2,
-                &NextStep::fix_environment(invocation),
-            )
-        ),
+        OutputFormat::Json => {
+            let mut fields = serde_json::Map::new();
+            fields.insert("host".into(), host.into());
+            if let Some(path) = e.path() {
+                fields.insert("path".into(), path.display().to_string().into());
+            }
+            eprintln!(
+                "{}",
+                crate::json_error::render_error_with(
+                    "runtime",
+                    "app-error",
+                    &e.to_string(),
+                    2,
+                    &NextStep::fix_environment(invocation),
+                    fields,
+                )
+            );
+        }
     }
 }
 

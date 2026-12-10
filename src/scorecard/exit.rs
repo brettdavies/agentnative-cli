@@ -57,7 +57,7 @@ pub fn exit_code(results: &[AuditResult]) -> i32 {
 pub fn exit_reason(code: i32, results: &[AuditResult]) -> String {
     let count = |pred: fn(&AuditStatus) -> bool| results.iter().filter(|r| pred(&r.status)).count();
     match code {
-        EXIT_CLEAN => "every applicable audit passed".to_string(),
+        EXIT_CLEAN => "clean: no audit warned or failed".to_string(),
         EXIT_WARNINGS => {
             let n = count(|s| matches!(s, AuditStatus::Warn(_)));
             format!("warnings only ({n} {})", plural(n, "warning", "warnings"))
@@ -156,7 +156,18 @@ mod tests {
         );
         assert_eq!(
             exit_reason(0, &[result(S::Pass)]),
-            "every applicable audit passed"
+            "clean: no audit warned or failed"
+        );
+    }
+
+    #[test]
+    fn a_clean_run_with_an_opt_out_row_does_not_claim_a_pass() {
+        let results = [result(AuditStatus::OptOut("declined".into()))];
+        let code = exit_code(&results);
+        assert_eq!(code, 0);
+        assert_eq!(
+            exit_reason(code, &results),
+            "clean: no audit warned or failed"
         );
     }
 }

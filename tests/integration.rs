@@ -2207,8 +2207,8 @@ fn test_exit_code_table_holds_across_both_verbs() {
         .assert()
         .code(2);
 
-    // 3: could not check. Only the web verb can reach this, because only it
-    // has a target that can fail to answer.
+    // 3: could not check, here because the web target never answers. `anc
+    // audit` returns it too, when an audit errored or none applied.
     cmd().args(["web", "127.0.0.1:9"]).assert().code(3);
 
     // 0, 1 or 2 from a real audit: the verdict codes. The dogfood run is

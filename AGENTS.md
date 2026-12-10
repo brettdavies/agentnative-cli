@@ -174,7 +174,7 @@ Suppressed audits appear in `results[]` as `status: "skip"` with evidence starti
 
 ## Exit Codes
 
-- `0`: all audits passed
+- `0`: clean: no audit warned or failed
 - `1`: warnings present, no failures
 - `2`: failures, or usage errors (bare `anc`, unknown flag, mutually exclusive flags, command not found on PATH, a
   directory that builds several binaries with no `--bin` (`binary-ambiguous`), a `--bin` that names none of them

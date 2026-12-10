@@ -1008,7 +1008,7 @@ fn test_command_flag_resolves_path_and_runs_behavioral_only() {
     }
 }
 
-/// `anc audit --help` prints the exit table every verb shares, byte for
+/// `anc audit --help` prints the exit table `anc web` shares, byte for
 /// byte, so an agent reading either verb's help branches on the same codes.
 #[test]
 fn test_audit_help_prints_the_shared_exit_table() {

@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.11.03 (generic) -->
+<!-- Canonical version: 2026.12.10 (generic) -->
 # Releases rationale
 
 Companion to [`RELEASES.md`](./RELEASES.md). RELEASES.md is the runbook (commands, paths, decision tables). This file
@@ -292,10 +292,17 @@ backport ran.
 Other release-only edits are discovered rather than listed. A release branch is edited for reasons nobody predicts (a
 doc fix, a reverted payload, a deleted config), each such edit is made against `main`'s base, and a fixed list misses it
 silently; the next release's overlay then restores `dev`'s copy over `main`'s and undoes the edit. Discovery is bounded
-by the previous release tag, the last point the two branches agreed, so it cannot revert `dev`'s unreleased work: a path
-whose `dev` copy still matches that tag is release-prep and adopted, and a path both branches changed is contested,
-reported, and adopted only when the operator names it (`--only PATH`) or takes every contested path
-(`--include-contested`).
+by the previous release tag, the last point the two branches agreed: a path where `main` has the tag's copy, or one
+`dev` ever had, is dev-only and never adopted. Of the rest, a path whose `dev` copy still matches that tag is
+release-prep and adopted, and a path `dev` changed too is contested, reported, and adopted only when the operator names
+it (`--only PATH`) or takes every contested path (`--include-contested`), so widening the copy cannot revert `dev`'s
+unreleased work.
+
+Asking whether `dev` ever had `main`'s copy tells what the cut carried apart from what the release branch edited,
+without knowing which `dev` commit the release was cut from, which nothing records. It cannot tell apart an edit that
+puts a path back to the tag's copy or to any copy `dev` had, however old, such as a reverted payload. That reads as
+dev-only and reaches `dev` only through a `dev` PR, because overwriting `dev` by mistake costs more than carrying one
+edit back by hand.
 
 The backport is idempotent: re-running on a `dev` already in sync exits 0 without creating a branch or PR.
 

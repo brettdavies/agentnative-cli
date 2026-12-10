@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.11.03 (generic) -->
+<!-- Canonical version: 2026.11.25 (generic) -->
 # Pre-release verification: `agentnative`
 
 Operational pre-flight checklist. Walk it before step 1 of
@@ -56,8 +56,14 @@ Flags:
 - `--no-cleanup`: keep `$SMOKE_HOME` after exit (default: shred on exit)
 - `--tag TAG`: override `LAST_TAG` resolution (default: the newest `v[0-9]*` tag)
 
-`anc` is a single-binary CLI with no deployed HTTP surface, so `scripts/release/surface-smoke.sh` is not vendored and
-the `surface-smoke` sub-command SKIPs.
+`anc` is a single-binary CLI with no deployed HTTP surface, so `scripts/release/surface-smoke.sh` is not vendored.
+Under `all` the surface-smoke gate skips; the `surface-smoke` sub-command, asked for by name, fails, since a by-name run
+asks for a verdict.
+
+**A delegated gate that never finished fails.** A `smoke.sh` or `drift.sh` run killed partway, one that exits without
+writing its `<pass> <fail> <skip>` result, and one whose result holds no pass and no failure each fail the gate, and each
+failure ends on a `fix:` line. `drift.sh` is required wherever `origin/dev` exists: a missing or non-executable copy
+fails the drift gate.
 
 After `git push origin vX.Y.Z` triggers the release pipeline, run
 [`scripts/release/postflight.sh all`](./RELEASES-POSTFLIGHT.md) to verify the downstream chain.
@@ -275,8 +281,8 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
   release commit.
 - [ ] **A 1.0+ release that keeps its major ships a migration guide for its breaking changes.**
   `scripts/release/preflight.sh mechanics` fails a release whose changelog carries `### Breaking changes` when it keeps
-  the previous tag's major and has no `docs/migrating/v<version>.md` opening with a line that names the small-break
-  exception. A 0.x release needs no guide.
+  the previous tag's major and has no `docs/migrating/v<version>.md`, or one that is empty or that git does not track.
+  A 0.x release needs no guide.
 - [ ] **The public API change fits the version bump.** `scripts/release/preflight.sh semver` runs cargo-semver-checks
   against the release type the bump itself claims, with the last `v` tag as its baseline, so a break shipped without
   the bump it needs fails here rather than downstream. Before 1.0 the positions shift as Cargo reads them: a `0.y`

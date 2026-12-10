@@ -982,6 +982,7 @@ mod hosted {
 
     /// Checks that an `--all` run exited 1 and printed a `write-failed`
     /// envelope for `host`, and returns that envelope.
+    #[cfg(unix)]
     fn write_failed_for(out: &std::process::Output, host: &str) -> Value {
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);

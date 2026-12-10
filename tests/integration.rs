@@ -1107,6 +1107,15 @@ fn test_command_flag_unknown_binary_errors() {
         ));
 }
 
+/// The `next_step` of every unusable-target envelope.
+fn audit_fix_target_step() -> serde_json::Value {
+    serde_json::json!({
+        "action": "fix-target",
+        "command": "anc audit --help",
+        "docs": CLI_REFERENCE_DOCS,
+    })
+}
+
 #[test]
 fn a_missing_audit_path_is_path_not_found_with_the_path_as_given() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1120,7 +1129,8 @@ fn a_missing_audit_path_is_path_not_found_with_the_path_as_given() {
     assert_eq!(envelope["exit_code"], 2, "{envelope}");
     assert_eq!(envelope["error"], "path-not-found", "{envelope}");
     assert_eq!(envelope["path"], "./missing", "{envelope}");
-    assert_eq!(envelope["next_step"]["action"], "fix-target", "{envelope}");
+    assert_eq!(envelope["kind"], "usage", "{envelope}");
+    assert_eq!(envelope["next_step"], audit_fix_target_step(), "{envelope}");
 }
 
 #[test]
@@ -1139,7 +1149,8 @@ fn a_command_not_on_path_is_command_not_found_with_the_name() {
         envelope["command"], "this-binary-does-not-exist-xyz-12345",
         "{envelope}"
     );
-    assert_eq!(envelope["next_step"]["action"], "fix-target", "{envelope}");
+    assert_eq!(envelope["kind"], "usage", "{envelope}");
+    assert_eq!(envelope["next_step"], audit_fix_target_step(), "{envelope}");
 }
 
 #[test]
@@ -1161,7 +1172,8 @@ fn a_file_without_execute_permission_is_path_not_executable_with_the_path_as_giv
     assert_eq!(envelope["exit_code"], 2, "{envelope}");
     assert_eq!(envelope["error"], "path-not-executable", "{envelope}");
     assert_eq!(envelope["path"], "./notes.txt", "{envelope}");
-    assert_eq!(envelope["next_step"]["action"], "fix-target", "{envelope}");
+    assert_eq!(envelope["kind"], "usage", "{envelope}");
+    assert_eq!(envelope["next_step"], audit_fix_target_step(), "{envelope}");
 }
 
 #[test]

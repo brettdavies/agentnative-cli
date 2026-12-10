@@ -136,7 +136,8 @@ pub fn expand_tilde_with(template: &str, home: Option<&str>) -> Result<PathBuf, 
 
 /// Destination conflict check. Canonicalizes the path so a symlinked
 /// skills directory resolves to its real target before the check runs.
-/// Returns `Absent`/`EmptyDir` on success; `DestIsFile` for a regular file,
+/// Returns `Absent`/`EmptyDir` on success; `DestIsFile` for a regular file
+/// or a link to nothing, which the swap cannot rename over,
 /// `DestNotEmpty` for a populated directory, `DestReadFailed` for any I/O
 /// error along the way.
 ///
@@ -145,6 +146,11 @@ pub fn expand_tilde_with(template: &str, home: Option<&str>) -> Result<PathBuf, 
 /// the worst outcome is an error and no install.
 pub fn check_destination(path: &Path) -> Result<DestinationStatus, AppError> {
     match path.try_exists() {
+        Ok(false) if fs::symlink_metadata(path).is_ok() => {
+            return Err(AppError::DestIsFile {
+                path: path.to_path_buf(),
+            });
+        }
         Ok(false) => return Ok(DestinationStatus::Absent),
         Ok(true) => {}
         Err(e) => {
@@ -351,9 +357,16 @@ impl Failure {
         })
     }
 
-    fn destination_is_file(dest: &str) -> Self {
+    fn destination_is_file(dest: &Path) -> Self {
+        let what = match fs::read_link(dest) {
+            Ok(target) if !dest.exists() => {
+                format!("a link to {}, which does not exist", target.display())
+            }
+            _ => "not a directory".to_string(),
+        };
         Failure::DestinationIsFile(format!(
-            "{dest} is not a directory, so nothing was written; move it away and run the command again"
+            "{} is {what}, so nothing was written; move it away and run the command again",
+            dest.display()
         ))
     }
 
@@ -698,7 +711,7 @@ fn envelope(
     let dest_status = match check(&dest) {
         Ok(s) => s,
         Err(AppError::DestIsFile { .. }) => {
-            let failure = Failure::destination_is_file(&dest_str);
+            let failure = Failure::destination_is_file(&dest);
             failure.report();
             let frame = frame(dest_str, DestinationStatus::File);
             return Ok(frame.envelope(Some(&failure), None));
@@ -860,8 +873,8 @@ pub fn run_install_multi(
 /// Refresh an existing install by swapping the downloaded package in for
 /// the destination directory. Only a directory holding the bundle's
 /// `SKILL.md` is swapped; a missing destination gets a fresh install, and a
-/// regular file or other populated directory surfaces `destination-is-file`
-/// or `destination-not-empty`.
+/// regular file, a link to nothing, or other populated directory surfaces
+/// `destination-is-file` or `destination-not-empty`.
 pub fn run_update_multi(
     host: Option<SkillHost>,
     all: bool,
@@ -1202,7 +1215,10 @@ mod tests {
                 Failure::destination_not_empty(true, "codex", "/x"),
                 "fix-environment",
             ),
-            (Failure::destination_is_file("/x"), "fix-environment"),
+            (
+                Failure::destination_is_file(Path::new("/x")),
+                "fix-environment",
+            ),
             (Failure::CurlNotFound, "fix-environment"),
             (Failure::RecordUnreadable(7, String::new()), "retry"),
             (Failure::DownloadFailed(22, String::new()), "retry"),

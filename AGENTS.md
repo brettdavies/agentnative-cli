@@ -82,8 +82,9 @@ exits with) on `write-failed`, `0` on a live success, and absent on every other 
 moving, or on a dry run the directory the write would be in; `message` and `next_step` on every error and never on a
 success.
 `destination_status` is one of `absent` / `empty-dir` / `non-empty-dir` / `file`, and is what the destination holds
-when the command runs. An `update` over an installed package reads `non-empty-dir`, and one that creates the install
-reads `absent`, so an agent tells a replacement from a fresh install.
+when the command runs. `file` is anything there but a directory, a link to a missing target included, and fails with
+`destination-is-file` before any download. An `update` over an installed package reads `non-empty-dir`, and one that
+creates the install reads `absent`, so an agent tells a replacement from a fresh install.
 
 A dry run writes nothing. `would_succeed` covers the record, what the destination holds, and whether `anc` may write in
 the directories the install writes in, judged by the kernel's permission check on unix and on Windows only by whether

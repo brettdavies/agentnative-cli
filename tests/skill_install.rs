@@ -177,6 +177,45 @@ fn dry_run_with_regular_file_at_dest_emits_destination_is_file() {
     assert!(v["url"].is_null(), "the record was not read");
 }
 
+/// A link to nothing at the destination is in the way: both verbs, live
+/// and dry, report `destination-is-file` before reading the record, and say
+/// it is a link to a missing target.
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_at_the_destination_is_in_the_way() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let skills = tmp.path().join(".claude/skills");
+    std::fs::create_dir_all(&skills).expect("mkdir");
+    let link = skills.join("agent-native-cli");
+    let nowhere = tmp.path().join("nowhere");
+    std::os::unix::fs::symlink(&nowhere, &link).expect("symlink");
+
+    for verb in ["install", "update"] {
+        for dry_run in [false, true] {
+            let mut args = vec!["skill", verb, "claude_code", "--output", "json"];
+            if dry_run {
+                args.push("--dry-run");
+            }
+            let (code, v) = run_json(cmd_with_home(tmp.path()).args(&args));
+
+            assert_eq!(code, Some(1), "{args:?}: {v}");
+            assert_eq!(v["reason"], "destination-is-file", "{args:?}: {v}");
+            assert!(v["url"].is_null(), "{args:?}: the record was read");
+            let message = v["message"].as_str().expect("message");
+            assert!(
+                message.contains(&format!(
+                    "{} is a link to {}, which does not exist",
+                    link.display(),
+                    nowhere.display()
+                )),
+                "{message}"
+            );
+            assert!(message.contains("move it away"), "{message}");
+        }
+    }
+    assert_eq!(skills_dir_entries(tmp.path()), ["agent-native-cli"]);
+}
+
 #[test]
 fn unknown_host_rejected_with_clap_exit_2() {
     let out = cmd()

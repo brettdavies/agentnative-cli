@@ -9,9 +9,9 @@
 ### Requirement
 
 One MUST, SHOULD, or MAY statement from the agent-native spec's principles, identified by a stable id. Audits gather
-evidence for requirements, and the scorecard reports a status for each requirement. A requirement's MUST, SHOULD, or MAY
-goes by two names: the registry and the coverage matrix call it its level, and a scorecard result row and the spec's
-`principles/scoring.md` call it its tier.
+evidence for requirements: each audit reports a status for each requirement it covers, so a requirement can have several
+scorecard rows or none. A requirement's MUST, SHOULD, or MAY goes by two names: the registry and the coverage matrix
+call it its level, and a scorecard result row and the spec's `principles/scoring.md` call it its tier.
 
 ### Applicability
 

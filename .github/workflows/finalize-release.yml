@@ -1,11 +1,11 @@
-# Canonical version: 2026.10.22 (rust)
+# Canonical version: 2026.11.07 (rust)
 #
-# Source repo finalize-release wrapper — calls the centralized reusable workflow.
+# Source repo finalize-release wrapper: calls the centralized reusable workflow.
 # Copy to .github/workflows/finalize-release.yml in the tool repo.
 #
-# Triggered by repository_dispatch from homebrew-tap's publish workflow
-# once the formula bump lands. Marks the GitHub Release latest, then starts
-# CI's warm run on `main`.
+# Triggered by repository_dispatch from homebrew-tap's update-formula run once
+# it lands the formula bump on the tap's main. Marks the GitHub Release latest,
+# then starts CI's warm run on `main`.
 #
 # The release merge starts no CI run, so the release has the account's runners
 # to itself; `main`'s CI caches, which stacked pull requests restore, fill here

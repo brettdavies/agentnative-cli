@@ -87,8 +87,15 @@ jobs:
     # Every rust-ci input, one line each. The reusable's
     # on.workflow_call.inputs holds each one's full description and default.
     #   advisories_blocking         an advisory fails the run (set below)
-    #   windows_nasm                install NASM on the Windows jobs, for a dependency that assembles there
+    #   audit_ref                   the ref the Security audit job checks out; default the run's commit
     #   docs_only                   skip every job (set below, from the scope job)
+    #   jobs                        the jobs to run: `all`, or a JSON array of job ids
+    #   warm_cache                  build what each check compiles without running it (set on the warm call)
+    #   test_runner                 `nextest` runs `Fmt, clippy` and `Tests` for `Fmt, clippy, test` (set below)
+    #   nextest_version             the exact cargo-nextest release `Tests` installs (set below)
+    #   test_partitions             split `Tests` into this many jobs, 1 to 4
+    #   anc_debug_audit             with anc_version set, `Tests` also audits the debug anc_bin
+    #   toolchain                   the toolchain each job installs; rust-toolchain.toml outranks it
     #   cross_os_tests              run cargo test on Windows and macOS too
     #   docs                        cargo doc with warnings denied (set below)
     #   msrv                        cargo check on the root Cargo.toml's rust-version (set below), which
@@ -100,10 +107,6 @@ jobs:
     #   anc_score_floor             the lowest badge score that audit accepts
     #   anc_blocking_tiers          which failing audit rows block: `must` or `any`
     #   release_size_ceiling_bytes  with anc_version set, the largest release binary allowed
-    #   test_runner                 `nextest` runs `Fmt, clippy` and `Tests` for `Fmt, clippy, test` (set below)
-    #   nextest_version             the exact cargo-nextest release `Tests` installs (set below)
-    #   test_partitions             split `Tests` into this many jobs, 1 to 4
-    #   anc_debug_audit             with anc_version set, `Tests` also audits the debug anc_bin
     with:
       # An advisory turns this run red rather than leaving it green with one
       # failed job, so the run's colour matches what a human scanning the

@@ -29,9 +29,9 @@ impl WriteError {
     }
 }
 
-/// Maps an I/O error from a write to `path`, in the staging directory that
-/// sits in `dir`, into a [`WriteError`]. The message names `dir` because the
-/// staging directory is removed before anyone reads it, and `dir` is the
+/// Maps an I/O error from a write to `path`, beside the destination in
+/// `dir`, into a [`WriteError`]. The message names `dir` because what was
+/// being written is removed before anyone reads it, and `dir` is the
 /// directory that has to be writable and have space.
 fn at<'a>(path: &'a Path, dir: &'a Path) -> impl FnOnce(io::Error) -> WriteError + 'a {
     move |e| {
@@ -74,12 +74,29 @@ impl Drop for Cleanup {
 
 /// Creates an empty file at `path` for a download to write, failing when
 /// anything is already there.
-pub fn create_exclusive(path: &Path) -> io::Result<()> {
+pub fn create_exclusive(path: &Path) -> Result<(), WriteError> {
     fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
         .map(drop)
+        .map_err(at(path, path.parent().unwrap_or(path)))
+}
+
+/// Creates the directory `dest` goes in, where every write beside it lands.
+pub fn create_parent(dest: &Path) -> Result<(), WriteError> {
+    let Some(parent) = dest.parent() else {
+        return Ok(());
+    };
+    fs::create_dir_all(parent).map_err(|e| {
+        WriteError::new(
+            parent,
+            format!(
+                "could not create {}, so the destination was left unchanged: {e}",
+                parent.display()
+            ),
+        )
+    })
 }
 
 /// Writes `files` into a new directory at `staging`. Every path was checked

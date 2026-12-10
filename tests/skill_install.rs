@@ -980,8 +980,66 @@ mod hosted {
         }
     }
 
+    /// Checks that an `--all` run exited 1 and printed a `write-failed`
+    /// envelope for `host`, and returns that envelope.
+    fn write_failed_for(out: &std::process::Output, host: &str) -> Value {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
+        let envelope = serde_json::Deserializer::from_str(&stdout)
+            .into_iter::<Value>()
+            .map(|v| v.expect("envelope"))
+            .find(|v| v["host"] == host)
+            .unwrap_or_else(|| panic!("no envelope for {host}; stdout={stdout} stderr={stderr}"));
+        assert_eq!(envelope["reason"], "write-failed", "{envelope}");
+        assert_eq!(envelope["exit_code"], 1, "{envelope}");
+        assert_eq!(
+            envelope["next_step"]["action"], "fix-environment",
+            "{envelope}"
+        );
+        envelope
+    }
+
+    /// A first host whose download file cannot be created beside its
+    /// destination is `write-failed`, and the next host downloads beside its
+    /// own destination: the failure is not kept for the hosts after it.
+    #[cfg(unix)]
+    #[test]
+    fn all_hosts_go_on_past_a_download_file_that_cannot_be_created() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let skills = home.path().join(".claude/skills");
+        std::fs::create_dir_all(&skills).expect("mkdir");
+        std::fs::set_permissions(&skills, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        let writable = std::fs::write(skills.join("probe"), "").is_ok();
+        let server = serve(archive(&package()));
+
+        let out = anc(home.path(), &server)
+            .args(["skill", "install", "--all", "--output", "json"])
+            .output()
+            .expect("anc spawn");
+
+        std::fs::set_permissions(&skills, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        if writable {
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+        let failed = write_failed_for(&out, "claude_code");
+        assert_eq!(
+            Path::new(failed["path"].as_str().expect("path")).parent(),
+            Some(skills.as_path()),
+            "{failed}"
+        );
+        assert!(
+            home.path()
+                .join(".codex/skills/agent-native-cli/SKILL.md")
+                .is_file()
+        );
+        assert_eq!(hits(&server), ["/skill.json", ARCHIVE_PATH]);
+    }
+
     /// A host whose directory cannot be written ends neither the run nor the
-    /// installs after it: its error is reported, the run exits 2, and the
+    /// installs after it: its error is reported, the run exits 1, and the
     /// other hosts get the package.
     #[cfg(unix)]
     #[test]
@@ -1004,9 +1062,11 @@ mod hosted {
             eprintln!("skipped: a read-only directory is writable for this user");
             return;
         }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(2), "stderr: {stderr}");
-        assert!(stderr.contains("\"app-error\""), "stderr: {stderr}");
+        let failed = write_failed_for(&out, "claude_code");
+        assert!(
+            Path::new(failed["path"].as_str().expect("path")).starts_with(&claude),
+            "{failed}"
+        );
         for &host in agentnative::skill_install::KNOWN_HOSTS {
             let template = destination_template(host);
             let dest = home.path().join(template.strip_prefix("~/").unwrap());
@@ -1021,7 +1081,7 @@ mod hosted {
 
     /// A host after the first whose directory cannot be written is the same
     /// error as the first: it reads the package `--all` already downloaded,
-    /// and still reports `app-error`, never a stdout envelope.
+    /// and still reports `write-failed` for the directory it could not create.
     #[cfg(unix)]
     #[test]
     fn all_hosts_report_an_unwritable_directory_alike_after_the_first() {
@@ -1043,15 +1103,11 @@ mod hosted {
             eprintln!("skipped: a read-only directory is writable for this user");
             return;
         }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(2), "stderr: {stderr}");
-        assert!(stderr.contains("\"app-error\""), "stderr: {stderr}");
-        let stdout = String::from_utf8(out.stdout).expect("utf-8");
-        let hosts: Vec<Value> = serde_json::Deserializer::from_str(&stdout)
-            .into_iter::<Value>()
-            .map(|v| v.expect("envelope")["host"].clone())
-            .collect();
-        assert!(!hosts.contains(&Value::from("codex")), "{stdout}");
+        let failed = write_failed_for(&out, "codex");
+        assert!(
+            Path::new(failed["path"].as_str().expect("path")).starts_with(&codex),
+            "{failed}"
+        );
         assert!(
             home.path()
                 .join(".claude/skills/agent-native-cli/SKILL.md")
@@ -1730,7 +1786,7 @@ mod hosted {
             eprintln!("skipped: a read-only directory is writable for this user");
             return;
         }
-        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(out.status.code(), Some(1));
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             stderr.contains("the destination was left unchanged"),

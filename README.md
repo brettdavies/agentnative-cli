@@ -88,10 +88,10 @@ installation steps on [anc.dev/skill](https://anc.dev/skill), which verify the d
 The destinations are compiled into this binary; new hosts ship in the `anc` release after the site publishes them. An
 install failure names a `reason` (`curl-not-found`, `record-unreadable`, `record-invalid`, `download-failed`,
 `digest-mismatch`, `package-invalid`, `write-failed`, or a destination reason), and `AGENTS.md` § Skill install gives
-each one's retry answer. `write-failed` is a write that failed while the package was staged beside the destination or
-swapped in, and its envelope names the `path` it was writing. Every error envelope carries a `message` and a `next_step`
-whose `command` is the invocation that failed; [Errors under `--output json`](#errors-under---output-json) lists the
-actions.
+each one's retry answer. `write-failed` is a write that failed while the package was staged beside the destination,
+the directory it goes in included, or swapped in, and its envelope names the `path` it was writing. Every error
+envelope carries a `message` and a `next_step` whose `command` is the invocation that failed;
+[Errors under `--output json`](#errors-under---output-json) lists the actions.
 
 ## Quick Start
 

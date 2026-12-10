@@ -51,7 +51,6 @@
 
 use std::cell::OnceCell;
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -199,8 +198,10 @@ pub fn check_destination(path: &Path) -> Result<DestinationStatus, AppError> {
 ///   `download-failed`, `digest-mismatch`, `package-invalid`,
 ///   `write-failed`.
 /// - `path` — on `write-failed`, the path the failed write was creating or
-///   moving: a file or directory in the staging directory, the destination,
-///   or, when an update could not move the old install back, where it is.
+///   moving: the directory the destination goes in, the download file or a
+///   file or directory in the staging directory beside the destination, the
+///   destination, or, when an update could not move the old install back,
+///   where it is.
 /// - `message` and `next_step` — present on error only. `message` says what
 ///   failed; `next_step.command` is the invocation that failed, with
 ///   `--dry-run` on a dry run, and `next_step.action` says when to run it:
@@ -424,6 +425,12 @@ impl Failure {
     }
 }
 
+impl From<stage::WriteError> for Failure {
+    fn from(e: stage::WriteError) -> Self {
+        Failure::WriteFailed(e.path, e.message)
+    }
+}
+
 /// The verified package: the files it holds.
 struct Package {
     files: Vec<PackageFile>,
@@ -452,13 +459,18 @@ impl PackageSource {
         Ok(self.record.get_or_init(|| loaded))
     }
 
-    /// The package for `record`, downloaded into a file beside `dest`.
-    fn package(&self, record: &Record, dest: &Path) -> Result<&Result<Package, Failure>, AppError> {
-        if let Some(loaded) = self.package.get() {
-            return Ok(loaded);
-        }
-        let loaded = load_package(record, dest)?;
-        Ok(self.package.get_or_init(|| loaded))
+    /// The package for `record`, downloaded into a file beside `dest`. A
+    /// download file that could not be created is not kept: the next host
+    /// downloads beside its own destination.
+    fn package(&self, record: &Record, dest: &Path) -> Result<Result<&Package, Failure>, AppError> {
+        let loaded = match self.package.get() {
+            Some(loaded) => loaded,
+            None => match load_package(record, dest)? {
+                Err(failure @ Failure::WriteFailed(..)) => return Ok(Err(failure)),
+                loaded => self.package.get_or_init(|| loaded),
+            },
+        };
+        Ok(loaded.as_ref().map_err(Clone::clone))
     }
 }
 
@@ -498,7 +510,9 @@ fn load_record() -> Result<Result<Record, Failure>, AppError> {
 fn load_package(record: &Record, dest: &Path) -> Result<Result<Package, Failure>, AppError> {
     let download = stage::sibling(dest, "download");
     let _cleanup = stage::Cleanup(download.clone());
-    stage::create_exclusive(&download).map_err(|e| unchanged(e, dest))?;
+    if let Err(e) = stage::create_exclusive(&download) {
+        return fail(e.into());
+    }
     match fetch::download(&record.url, record.size, &download) {
         Ok(()) => {}
         Err(FetchError::CurlNotFound) => return fail(Failure::CurlNotFound),
@@ -540,17 +554,6 @@ fn sha256_digest(bytes: &[u8]) -> String {
         .map(|b| format!("{b:02x}"))
         .collect();
     format!("sha256:{hex}")
-}
-
-/// An I/O failure that left the destination as it was, with the step named.
-fn unchanged(e: io::Error, dest: &Path) -> io::Error {
-    io::Error::new(
-        e.kind(),
-        format!(
-            "could not stage the package beside {}, so the destination was left unchanged: {e}",
-            dest.display()
-        ),
-    )
 }
 
 /// What an envelope shows before its verdict is known.
@@ -717,12 +720,12 @@ fn place(
 ) -> Result<Result<(), Failure>, AppError> {
     // Every host creates its own parent here, before the package that `--all`
     // shares is read, so an unwritable parent is the same error for each.
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| unchanged(e, dest))?;
+    if let Err(e) = stage::create_parent(dest) {
+        return fail(e.into());
     }
     let package = match source.package(record, dest)? {
         Ok(package) => package,
-        Err(failure) => return Ok(Err(failure.clone())),
+        Err(failure) => return Ok(Err(failure)),
     };
     // An empty destination reached through a link is replaced where the link
     // points, so the link stays what the user made it.
@@ -733,7 +736,7 @@ fn place(
     };
     match stage_and_swap(&package.files, &target, status, replace) {
         Ok(()) => Ok(Ok(())),
-        Err(e) => fail(Failure::WriteFailed(e.path, e.message)),
+        Err(e) => fail(e.into()),
     }
 }
 

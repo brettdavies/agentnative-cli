@@ -386,15 +386,16 @@ the same URL rules as the record's archive URL: `https://`, or loopback `http://
 and accepted. `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`, and `1`, the status
 `anc` exits with, on `write-failed`. The reasons are `destination-not-empty`, `destination-is-file`, `home-not-set`,
 `curl-not-found`, `record-unreadable`, `record-invalid`, `download-failed`, `digest-mismatch`, `package-invalid`, and
-`write-failed`: a write that failed while staging or swapping (`stage::WriteError`), whose envelope names the `path` it
-was creating or moving. Every error envelope carries a `message` and a `next_step` (`json_error::NextStep`) whose
-`command` is the invocation that failed, with `--dry-run` on a dry run. Its `action` is `retry` on `record-unreadable`
-and `download-failed` when `curl`'s exit is one a later run can clear (`CURL_TRANSIENT`), `report-issue` on
-`record-invalid`, `digest-mismatch`, `package-invalid`, and a refused redirect (exit 47), and `fix-environment` on every
-other reason and `curl` exit. A success carries neither. An I/O failure outside staging and swapping, such as reading the
-destination, creating its parent directory, or creating the download file beside it, is an `AppError`: exit 2, with an
-`app-error` envelope on stderr under `--output json`. `place` creates the parent for each host before it reads the
-package `--all` shares, so an unwritable parent is that error for every host. The dry-run `command` is
+`write-failed`: a write beside the destination that failed (`stage::WriteError`), whether creating the directory the
+destination goes in, creating the download file, writing the staging directory, or the swap. Its envelope names the
+`path` the write was creating or moving. `place` creates that directory for each host before it reads the package
+`--all` shares, and a download file that could not be created is not kept, so each host reports its own write. Every
+error envelope carries a `message` and a `next_step` (`json_error::NextStep`) whose `command` is the invocation that
+failed, with `--dry-run` on a dry run. Its `action` is `retry` on `record-unreadable` and `download-failed` when
+`curl`'s exit is one a later run can clear (`CURL_TRANSIENT`), `report-issue` on `record-invalid`, `digest-mismatch`,
+`package-invalid`, and a refused redirect (exit 47), and `fix-environment` on every other reason and `curl` exit. A
+success carries neither. An I/O failure that is not such a write, such as reading the destination or the download, is
+an `AppError`: exit 2, with an `app-error` envelope on stderr under `--output json`. The dry-run `command` is
 `anc skill <verb> <host>`, and `would_succeed` covers both the record and the destination. `--all` makes one record
 request and one archive request for every host.
 

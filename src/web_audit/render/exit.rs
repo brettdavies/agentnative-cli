@@ -42,7 +42,7 @@ pub fn exit_code(rows: &[ResultRow]) -> i32 {
 /// What earned an exit code, for the closing line.
 pub fn exit_reason(code: i32, rows: &[ResultRow]) -> String {
     match code {
-        EXIT_CLEAN => "every applicable check passed".to_string(),
+        EXIT_CLEAN => "clean: no check warned or failed".to_string(),
         EXIT_WARNINGS => {
             let n = rows.iter().filter(|r| is_miss(r)).count();
             format!(
@@ -122,5 +122,16 @@ mod tests {
             exit_reason(3, &[row("a", K::Must, S::NA)]),
             "could not check: every selected check was inapplicable"
         );
+    }
+
+    #[test]
+    fn a_clean_run_with_an_absent_may_does_not_claim_a_pass() {
+        let rows = [
+            row("a", WebCheckKeyword::Must, ScorecardStatus::Pass),
+            row("b", WebCheckKeyword::May, ScorecardStatus::NA),
+        ];
+        let code = exit_code(&rows);
+        assert_eq!(code, 0);
+        assert_eq!(exit_reason(code, &rows), "clean: no check warned or failed");
     }
 }

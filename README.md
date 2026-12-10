@@ -609,7 +609,7 @@ Code Quality
      [![agent-native](https://anc.dev/badge/anc.svg)](https://anc.dev/score/anc)
    Convention: https://anc.dev/badge
 
-exit 0: every applicable audit passed
+exit 0: clean: no audit warned or failed
 ```
 
 The badge hint appears in `text` output when a tool scores at or above the 70% eligibility floor. Below the floor, `anc`

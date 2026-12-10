@@ -21,8 +21,8 @@
 //!           (cached for the whole run)     -- curl fails -> reason=record-unreadable
 //!         |                                -- bad shape --> reason=record-invalid
 //!         v
-//!      dry_run? --yes--> envelope(would_succeed) -> exit 0
-//!         |
+//!      dry_run? --yes--> check_writes(), writing nothing -- a write would fail --> reason=write-failed
+//!         |              else envelope(would_succeed) -> exit 0
 //!         no
 //!         v
 //!   archive: curl the archive into a file beside the destination
@@ -706,8 +706,14 @@ fn envelope(
             return Ok(frame(dest_str, dest_status).envelope(Some(failure), None));
         }
     };
+    // A dry run judges the writes the install would make, and writes nothing.
     if dry_run {
-        return Ok(frame(dest_str, dest_status).envelope(None, Some(record)));
+        let target = swap_target(&dest, dest_status)?;
+        let failure = stage::check_writes(&dest, &target).err().map(Failure::from);
+        if let Some(failure) = &failure {
+            failure.report();
+        }
+        return Ok(frame(dest_str, dest_status).envelope(failure.as_ref(), Some(record)));
     }
 
     // Step 4: download, verify, stage, and swap in.
@@ -738,16 +744,21 @@ fn place(
         Ok(package) => package,
         Err(failure) => return Ok(Err(failure)),
     };
-    // An empty destination reached through a link is replaced where the link
-    // points, so the link stays what the user made it.
-    let target = if status == DestinationStatus::EmptyDir {
-        fs::canonicalize(dest)?
-    } else {
-        dest.to_path_buf()
-    };
+    let target = swap_target(dest, status)?;
     match stage_and_swap(&package.files, &target, status, replace) {
         Ok(()) => Ok(Ok(())),
         Err(e) => fail(e.into()),
+    }
+}
+
+/// Where the package is swapped in. An empty destination reached through a
+/// link is replaced where the link points, so the link stays what the user
+/// made it.
+fn swap_target(dest: &Path, status: DestinationStatus) -> std::io::Result<PathBuf> {
+    if status == DestinationStatus::EmptyDir {
+        fs::canonicalize(dest)
+    } else {
+        Ok(dest.to_path_buf())
     }
 }
 

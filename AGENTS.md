@@ -84,6 +84,11 @@ moving; `message` and `next_step` on every error and never on a success.
 when the command runs. An `update` over an installed package reads `non-empty-dir`, and one that creates the install
 reads `absent`, so an agent tells a replacement from a fresh install.
 
+A dry run writes nothing. `would_succeed` covers the record, what the destination holds, and whether `anc` may write in
+the directories the install writes in, judged by the kernel's permission check on unix and on Windows only by whether
+each is a directory. It does not cover free space or quota. A dry run that finds a directory the install cannot write in
+reports `write-failed`, with that directory in `path` and the live run's `message`.
+
 `next_step` is `{action, command, docs}`. `command` is `anc skill <verb> <host>` for the host that failed, with
 `--dry-run` kept on a dry run, so running it does nothing the caller did not already ask for. It carries no `--output`
 and no `--all`, so add `--output json` to read the envelope again. `action` says when to run it: `retry` (a later run

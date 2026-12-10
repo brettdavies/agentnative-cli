@@ -1386,6 +1386,155 @@ mod hosted {
         assert_eq!(v["exit_code"], 7, "curl: connection refused");
     }
 
+    /// Runs a dry run, then the live install, for `claude_code` and returns
+    /// both envelopes. The dry run must request only the record and leave
+    /// `look` (a directory beside the destination) as it found it.
+    #[cfg(unix)]
+    fn dry_then_live(home: &Path, look: &Path) -> (Value, Value) {
+        let server = serve(archive(&package()));
+        let before = std::fs::read_dir(look).map(|d| d.count()).ok();
+        let (code, dry) = run_json(anc(home, &server).args([
+            "skill",
+            "install",
+            "--dry-run",
+            "claude_code",
+            "--output",
+            "json",
+        ]));
+        assert_eq!(code, Some(1), "{dry}");
+        assert_eq!(hits(&server), ["/skill.json"], "a dry run downloaded");
+        assert_eq!(
+            std::fs::read_dir(look).map(|d| d.count()).ok(),
+            before,
+            "a dry run wrote"
+        );
+        let (_, live) = install_json(home, &server, "install", "claude_code");
+        (dry, live)
+    }
+
+    /// A dry run that judges the install cannot write reports `write-failed`
+    /// and `would_succeed: false`, with the live run's reason and message.
+    #[cfg(unix)]
+    fn assert_dry_run_fails_as_live(dry: &Value, live: &Value, path: &Path) {
+        assert_eq!(dry["would_succeed"], false, "{dry}");
+        assert_eq!(dry["reason"], "write-failed", "{dry}");
+        assert_eq!(dry["exit_code"], 1, "{dry}");
+        assert_eq!(dry["path"], path.display().to_string(), "{dry}");
+        assert_eq!(live["reason"], "write-failed", "{live}");
+        let strip_pid = |m: &Value| {
+            let m = m.as_str().expect("message").to_string();
+            match m.split_once(".anc-") {
+                Some((head, tail)) => {
+                    let (step, rest) = tail.split_once('-').expect("step");
+                    let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+                    format!("{head}.anc-{step}-<pid>{rest}")
+                }
+                None => m,
+            }
+        };
+        assert_eq!(strip_pid(&dry["message"]), strip_pid(&live["message"]));
+    }
+
+    /// A dry run with `~/.claude` read-only, where the skills directory has
+    /// to be created, names `~/.claude`.
+    #[cfg(unix)]
+    #[test]
+    fn dry_run_reports_a_skills_directory_that_cannot_be_created() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let claude = home.path().join(".claude");
+        std::fs::create_dir(&claude).expect("mkdir");
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        if std::fs::create_dir(claude.join("probe")).is_ok() {
+            std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+
+        let (dry, live) = dry_then_live(home.path(), &claude);
+
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert_dry_run_fails_as_live(&dry, &live, &claude.join("skills"));
+        let message = dry["message"].as_str().unwrap();
+        assert!(
+            message.contains(&format!(
+                "once {} is a writable directory",
+                claude.display()
+            )),
+            "{message}"
+        );
+    }
+
+    /// A dry run with the skills directory read-only names it.
+    #[cfg(unix)]
+    #[test]
+    fn dry_run_reports_a_skills_directory_that_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let skills = home.path().join(".claude/skills");
+        std::fs::create_dir_all(&skills).expect("mkdir");
+        std::fs::set_permissions(&skills, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        if std::fs::create_dir(skills.join("probe")).is_ok() {
+            std::fs::set_permissions(&skills, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+
+        let (dry, live) = dry_then_live(home.path(), &skills);
+
+        std::fs::set_permissions(&skills, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert_dry_run_fails_as_live(&dry, &live, &skills);
+    }
+
+    /// A dry run with a dangling link where the skills directory goes names
+    /// the link. Not a permission check, so it runs for every user.
+    #[cfg(unix)]
+    #[test]
+    fn dry_run_reports_a_dangling_link_at_the_skills_directory() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let claude = home.path().join(".claude");
+        std::fs::create_dir(&claude).expect("mkdir");
+        let skills = claude.join("skills");
+        std::os::unix::fs::symlink(home.path().join("nowhere"), &skills).expect("symlink");
+
+        let (dry, live) = dry_then_live(home.path(), &claude);
+
+        assert_dry_run_fails_as_live(&dry, &live, &skills);
+    }
+
+    /// A dry run over a link to an empty directory checks the directory the
+    /// link points into, where the live run stages the package.
+    #[cfg(unix)]
+    #[test]
+    fn dry_run_reports_where_a_link_sends_the_install() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let elsewhere = tempfile::tempdir().expect("tempdir");
+        let real = elsewhere
+            .path()
+            .canonicalize()
+            .expect("canonical")
+            .join("real");
+        std::fs::create_dir_all(real.join("skill")).expect("mkdir");
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        let skills = home.path().join(".claude/skills");
+        std::fs::create_dir_all(&skills).expect("mkdir");
+        std::os::unix::fs::symlink(real.join("skill"), skills.join("agent-native-cli"))
+            .expect("symlink");
+        if std::fs::create_dir(real.join("probe")).is_ok() {
+            std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+
+        let (dry, live) = dry_then_live(home.path(), &real);
+
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert_dry_run_fails_as_live(&dry, &live, &real);
+    }
+
     /// The command a dry run prints installs when evaluated.
     #[cfg(unix)]
     #[test]

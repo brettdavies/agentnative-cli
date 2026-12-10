@@ -68,7 +68,9 @@ anc skill install opencode      # ~/.config/opencode/skills/agent-native-cli
 `anc skill update <host>` replaces an install with the current package, so local edits in the install directory are
 lost. `anc skill install --all` and `anc skill update --all` cover every host from one download.
 
-Inspect the command before running it. A dry run reads the record, prints the command, and writes nothing:
+Inspect the command before running it. A dry run reads the record, checks that the install could write where it goes,
+prints the command, and writes nothing. On Windows the check covers only that each directory is one, and on every
+platform it leaves out free space and quota:
 
 ```bash
 anc skill install --dry-run claude_code

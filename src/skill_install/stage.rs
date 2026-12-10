@@ -91,21 +91,91 @@ pub fn create_parent(dest: &Path) -> Result<(), WriteError> {
     let Some(parent) = dest.parent() else {
         return Ok(());
     };
-    fs::create_dir_all(parent).map_err(|e| {
-        let within = parent
-            .ancestors()
-            .find(|a| fs::symlink_metadata(a).is_ok())
-            .unwrap_or(parent);
-        WriteError::new(
-            parent,
-            format!(
-                "could not create {} in {}, so the destination was left unchanged: {e}; once {} is a writable directory, run the command again",
-                parent.display(),
-                within.display(),
-                within.display()
-            ),
+    fs::create_dir_all(parent).map_err(|e| cannot_create(parent, e))
+}
+
+/// The error for a `parent` that could not be created. The nearest path
+/// that exists is looked up after the failure, so a component created
+/// before it counts.
+fn cannot_create(parent: &Path, e: io::Error) -> WriteError {
+    let within = nearest(parent);
+    WriteError::new(
+        parent,
+        format!(
+            "could not create {} in {}, so the destination was left unchanged: {e}; once {} is a writable directory, run the command again",
+            parent.display(),
+            within.display(),
+            within.display()
+        ),
+    )
+}
+
+/// The nearest path at or above `path` that exists, a dangling link
+/// included.
+fn nearest(path: &Path) -> &Path {
+    path.ancestors()
+        .find(|a| fs::symlink_metadata(a).is_ok())
+        .unwrap_or(path)
+}
+
+/// The writes an install makes beside `dest`, and beside `target` where a
+/// link sends the swap, judged without writing. The directory `dest` goes
+/// in has to be one this process may write in, or one `create_parent` can
+/// create; the directory `target` is in has to be writable. The error is
+/// the one the live run's first failing write gives, with `path` the
+/// directory to change. Free space and quota are not judged, and off unix
+/// only that each directory is one.
+pub fn check_writes(dest: &Path, target: &Path) -> Result<(), WriteError> {
+    let Some(parent) = dest.parent() else {
+        return Ok(());
+    };
+    if !parent.is_dir() {
+        return may_create_in(nearest(parent)).map_err(|e| cannot_create(parent, e));
+    }
+    for (beside, step) in [(dest, "download"), (target, "install")] {
+        let dir = beside.parent().unwrap_or(beside);
+        may_create_in(dir).map_err(|e| WriteError {
+            path: dir.to_path_buf(),
+            ..at(&sibling(beside, step), dir)(e)
+        })?;
+    }
+    Ok(())
+}
+
+/// Whether this process may create entries in `dir`, by the kernel's own
+/// check: mode bits, ACLs, a read-only mount. A path that is not a
+/// directory fails as `create_dir_all` fails on it.
+#[cfg(unix)]
+fn may_create_in(dir: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt as _;
+    if !dir.is_dir() {
+        return Err(io::Error::from_raw_os_error(libc::EEXIST));
+    }
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+    // SAFETY: `path` is a NUL-terminated string that outlives the call, and
+    // `faccessat` only reads it.
+    let status = unsafe {
+        libc::faccessat(
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            libc::W_OK | libc::X_OK,
+            libc::AT_EACCESS,
         )
-    })
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(unix))]
+fn may_create_in(dir: &Path) -> io::Result<()> {
+    if dir.is_dir() {
+        Ok(())
+    } else {
+        Err(io::ErrorKind::AlreadyExists.into())
+    }
 }
 
 /// Writes `files` into a new directory at `staging`. Every path was checked

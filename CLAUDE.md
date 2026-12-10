@@ -401,7 +401,10 @@ refused redirect (exit 47), and `fix-environment` on every other reason and `cur
 I/O failure that is not such a write, such as reading the destination or the download, is an `AppError`: exit 2, with an
 `app-error` envelope on stderr under `--output json` whose `next_step` is `fix-environment` with that same `command`,
 for one host and under `--all` alike. The dry-run `command` is `anc skill <verb> <host>`, and `would_succeed` covers
-both the record and the destination. `--all` makes one record request and one archive request for every host, and
+the record, what the destination holds, and whether the directories the install writes in can be written:
+`stage::check_writes` asks `faccessat(AT_EACCESS)` on unix and checks only that each is a directory on Windows, and
+writes nothing. A directory it cannot write in is `write-failed`, with the live run's message. Free space and quota are
+not covered. `--all` makes one record request and one archive request for every host, and
 another archive request only after a host whose directory could not take the download.
 
 **Rules for changes touching skill install:**

@@ -85,15 +85,22 @@ Run once the tag is pushed.
   container.
 - [ ] **A release archive verifies against its attestation.** `release.yml` verifies every published file in its
   `verify-attestations` job and withholds the Homebrew dispatch when one fails; this is the same check from outside CI.
-  Download one archive of the release and run the command below. The reusable workflow is the signer, so `--repo` alone
-  fails; the `--signer-workflow` flag names it. Expect `Verification succeeded`. A failure with a green `release.yml`
-  means the attestation jobs were skipped: check that `release.yml` still passes `attest: true` and grants
+  Download one archive of the release and run the commands below. The reusable workflow is the signer, so `--repo` alone
+  fails; the `--signer-workflow` flag names it. The verdict is the exit status of `gh attestation verify`: 0 is a pass,
+  and a pass prints nothing when stdout is not a terminal. The `--format json` form prints the signer workflow and the
+  source commit, and that commit must be the one the last command prints for the tag. A failure with a green
+  `release.yml` means the attestation jobs were skipped: check that `release.yml` still passes `attest: true` and grants
   `attestations: write`.
 
   ```bash
   gh release download v<X.Y.Z> --repo brettdavies/agentnative-cli --pattern 'agentnative-x86_64-unknown-linux-gnu.tar.gz'
   gh attestation verify agentnative-x86_64-unknown-linux-gnu.tar.gz --repo brettdavies/agentnative-cli \
     --signer-workflow brettdavies/.github/.github/workflows/rust-release.yml
+  echo "verify exit=$?"
+  gh attestation verify agentnative-x86_64-unknown-linux-gnu.tar.gz --repo brettdavies/agentnative-cli \
+    --signer-workflow brettdavies/.github/.github/workflows/rust-release.yml --format json \
+    --jq '.[].verificationResult.signature.certificate | "signer=\(.buildSignerURI)\ncommit=\(.sourceRepositoryDigest)"'
+  gh api repos/brettdavies/agentnative-cli/commits/v<X.Y.Z> --jq .sha
   ```
 
 - [ ] **Live site renders the new scorecard.** Click the `badge_url` and `scorecard_url` from a real emitted scorecard

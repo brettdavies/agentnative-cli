@@ -36,8 +36,9 @@ impl WriteError {
 fn at<'a>(path: &'a Path, dir: &'a Path) -> impl FnOnce(io::Error) -> WriteError + 'a {
     move |e| {
         let message = format!(
-            "could not write {} in {}, so the destination was left unchanged: {e}",
+            "could not write {} in {}, so the destination was left unchanged: {e}; once {} is writable and has space, run the command again",
             path.display(),
+            dir.display(),
             dir.display()
         );
         WriteError::new(path, message)
@@ -84,16 +85,25 @@ pub fn create_exclusive(path: &Path) -> Result<(), WriteError> {
 }
 
 /// Creates the directory `dest` goes in, where every write beside it lands.
+/// An error names the nearest path above it that exists, because that is
+/// what has to change.
 pub fn create_parent(dest: &Path) -> Result<(), WriteError> {
     let Some(parent) = dest.parent() else {
         return Ok(());
     };
     fs::create_dir_all(parent).map_err(|e| {
+        let within = parent
+            .ancestors()
+            .skip(1)
+            .find(|a| fs::symlink_metadata(a).is_ok())
+            .unwrap_or(parent);
         WriteError::new(
             parent,
             format!(
-                "could not create {}, so the destination was left unchanged: {e}",
-                parent.display()
+                "could not create {} in {}, so the destination was left unchanged: {e}; once {} is a writable directory, run the command again",
+                parent.display(),
+                within.display(),
+                within.display()
             ),
         )
     })
@@ -432,6 +442,53 @@ mod tests {
         let err = move_in(&tmp.path().join("missing"), &absent, false).expect_err("no staging");
 
         assert_eq!(err.path, absent);
+    }
+
+    /// The directory a missing parent cannot be created in is the one to
+    /// make writable, so the message names it; the parent itself does not
+    /// exist.
+    #[cfg(unix)]
+    #[test]
+    fn a_parent_that_cannot_be_created_names_the_directory_it_goes_in() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let host = tmp.path().join(".claude");
+        fs::create_dir(&host).expect("host");
+        fs::set_permissions(&host, fs::Permissions::from_mode(0o555)).expect("chmod");
+        let parent = host.join("skills");
+
+        let err = create_parent(&parent.join("agent-native-cli")).expect_err("read-only");
+        fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        assert_eq!(err.path, parent);
+        let expected = format!(
+            "could not create {} in {}",
+            parent.display(),
+            host.display()
+        );
+        assert!(err.message.starts_with(&expected), "{err}");
+        assert!(err.message.ends_with("run the command again"), "{err}");
+    }
+
+    /// A write that fails beside the destination says what to do, as every
+    /// other `fix-environment` message does.
+    #[cfg(unix)]
+    #[test]
+    fn a_download_file_that_cannot_be_created_says_what_to_do() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path().join("skills");
+        fs::create_dir(&dir).expect("dir");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).expect("chmod");
+
+        let err = create_exclusive(&dir.join("download")).expect_err("read-only");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        assert!(
+            err.message.contains(&format!("in {}", dir.display())),
+            "{err}"
+        );
+        assert!(err.message.ends_with("run the command again"), "{err}");
     }
 
     #[test]

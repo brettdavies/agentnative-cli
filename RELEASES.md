@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.11.03 (generic) -->
+<!-- Canonical version: 2026.12.10 (generic) -->
 <!-- canonical: version-scheme semver -->
 # Releasing `agentnative`
 
@@ -59,7 +59,8 @@ Every PR (feature, fix, docs, release) uses `.github/pull_request_template.md` v
 template order, no inventions: `## Summary`, `## Changelog`, `## Type of Change`, `## Related Issues/Stories`,
 `## Testing`, `## Files Modified`. The template's other sections (`## Key Features`, `## Benefits`,
 `## Breaking Changes`, `## Deployment Notes`, `## Screenshots/Recordings`, `## Checklist`, `## Additional Context`) are
-optional: fill `## Breaking Changes` on a major, delete the rest when they do not apply.
+optional: fill `## Breaking Changes` when the PR carries a `### Breaking changes` entry, delete the rest when they do
+not apply.
 
 - **No explainer prose anywhere in the body.** User-facing substance only.
 - **Summary describes the net diff only**: what merged `main` looks like vs the base branch. Not commit history,
@@ -147,8 +148,14 @@ sections, never the bump itself.
   This is stricter than Cargo's convention on purpose: an addition never ships as a last-number bump, so a `^0.y`
   dependent receives only fixes until it opts in.
 - From 1.0, when the sections call for a major, the release agent asks the maintainer: a major, or a minor under the
-  small-break exception. A minor ships `docs/migrating/v<version>.md`, whose first line names the exception, and
-  preflight fails a 1.0+ release that keeps its major and carries `### Breaking changes` without that guide.
+  small-break exception. A 1.0+ release that keeps its major and carries `### Breaking changes` ships
+  `docs/migrating/v<version>.md`, and preflight fails it without that guide. The guide, the PR body, and the changelog
+  say what changed and how to move to the new behavior, never the version the release could have been.
+- A workspace member whose `[package.metadata.changelog]` table sets `breaking_bump = "minor"` computes a minor where
+  `### Breaking changes` calls for a major, so `generate-changelog.py --bump --crate <name>` prints the next minor and
+  the release agent asks no question. Set it on a binary crate only: a library crate keeps the default, `"major"`, since
+  after 1.0 Cargo's `^1` accepts every 1.x and a break shipped in a minor breaks its dependents' builds. A repo that sets
+  it states the rule in its Overrides block.
 
 ### Overrides
 
@@ -195,10 +202,18 @@ git commit
 cargo build --release
 scripts/release/preflight.sh all
 
-# 4. Push and open the PR. Scrub the body in /tmp/ first.
+# 4. Push and open the PR. Scrub the body in /tmp/ first. Under its `- Issue:` label, add each
+#    `Fixes #N` line step 1's changelog run printed as a sub-bullet, or write `n/a` for `none`.
 git push -u origin release/v0.2.0
 gh pr create --base main --head release/v0.2.0 --title "release: v0.2.0" --body-file /tmp/body.md
 ```
+
+The release PR repeats those references because GitHub honors a closing keyword only when its PR merges into the default
+branch: a feature PR's `Fixes #N` does nothing on its merge into `dev`, and the issue closes when the release PR merges
+into `main`. An `unread:` line names PRs GitHub did not return: read each one and add what it closes. When the cut's
+output is gone, `scripts/generate-changelog.py --from-dev-prs --tag v<version>` on the release branch prints the
+references again. That run also rewrites the version's changelog section, so commit any hand edit first, then
+`git restore` the changelog its `Updated` line names.
 
 The script asserts `dev`'s tree onto the `main` base with `git read-tree -u --reset`, one operation that carries the
 deletions too, so a file `main` carries and `dev` deleted or moved cannot ship. It strips the paths `guard-main-docs`
@@ -363,6 +378,10 @@ Each coded stop in the reusable is an error annotation titled with its code, whi
 `release-tag-moved` means `main` moved past the tag before the dispatched run checked it out; the annotation gives the
 dispatch onto the tag's own ref, which releases the tagged commit and saves no cache a later release restores.
 
+The release links the caches `main`'s runs saved into the binaries it attests, so every workflow that runs on `main`
+runs reviewed code only. Add no `pull_request_target`, `workflow_run`, or `issue_comment` workflow that checks out a
+pull request's code or writes a cache under the release build's keys.
+
 ### When the dispatch job fails
 
 A failed `Dispatch the release onto main` job built nothing. Its error annotation, titled `release-dispatch-failed`,
@@ -389,24 +408,37 @@ version, `Cargo.lock`, `CHANGELOG.md`) and every other release-only edit back to
 from the released baseline and `anc audit`'s embedded badge URL points at the released slug:
 
 ```bash
-scripts/sync-dev-after-release.sh v0.2.0 --dry-run   # preview: creates no branch, leaves the tree clean
+scripts/sync-dev-after-release.sh v0.2.0 --dry-run   # preview: creates no branch, returns to the starting branch
 scripts/sync-dev-after-release.sh v0.2.0
 ```
 
 The script writes the released version into `Cargo.toml`, refreshes the workspace entries in `Cargo.lock` from the
 synced manifests with `cargo update --workspace --offline`, and copies `CHANGELOG.md` verbatim from `origin/main`. Every
-other path `main` and `dev` disagree about, guarded paths excepted, is classified against the previous release tag:
+other path `main` and `dev` disagree about, guarded paths excepted, is classified against the previous release tag and
+`dev`'s own history. A path's copy is its content and file mode, or its absence:
 
-- **release-prep**: `dev`'s copy still matches the previous tag, so only the release changed it. Adopted.
-- **contested**: both branches changed it since the previous tag. Listed and left out; `--include-contested` adopts
+- **dev-only**: `main` has the previous tag's copy, or one `dev` ever had. Listed and never adopted, with or without a
+  flag: taking it would revert `dev`.
+- **release-prep**: `main`'s copy is neither, and `dev`'s copy still matches the previous tag, so only the release
+  changed it. Adopted.
+- **contested**: `main`'s copy is neither, and `dev` changed it too. Listed and left out; `--include-contested` adopts
   every contested path.
 
-`--only PATH` (repeatable) adopts exactly the discovered paths it names, release-prep or contested, and no other
-discovered path; the version carriers and changelog are synced either way. Resolve anything left out by hand.
+So a change `dev` makes after the cut stays on `dev`, a revert or deletion included. A release-branch edit that restores
+the previous tag's copy, or any copy `dev` had, however old, reads as dev-only too. Carry such an edit to `dev` in a `dev`
+PR before the next cut, or that cut ships `dev`'s copy again.
+
+`--only PATH` (repeatable) adopts exactly the release-prep or contested paths it names, and no other discovered path; a
+guarded, undiverged, dev-only, or misspelled path is refused with exit 64. The version carriers and changelog are synced
+either way. Resolve anything left out by hand. `--dry-run` fast-forwards the local `dev`, prints the dev-only and
+contested paths and the paths it would sync, creates no branch, and returns to the branch it started on, as does any run
+that stops before its commit. The script reads `dev`'s history, so a shallow clone is refused with exit 65
+(`git fetch --unshallow origin` deepens it).
 
 The offline lock refresh needs every crate in the local registry cache. When the lock does not resolve, the script stops
 with exit 70 before committing and leaves `dev` as it found it; run `cargo fetch` and re-run. Without `cargo` on `PATH`
-it stops with exit 69. Guarded paths never enter discovery, so the sync cannot remove `dev`-only content. After
+it stops with exit 69. Guarded paths never enter discovery, so the sync cannot remove what lives only on `dev` by
+design. After
 committing, when the sync carried `CHANGELOG.md` and `git-cliff` is installed, the script runs
 `scripts/generate-changelog.py --dry-run` and warns with the generator's own reason if the regenerated changelog would
 differ (a PR body edited after the release, or a difference in line wrapping only). The warning does not block the
@@ -421,8 +453,9 @@ push bypasses `dev`'s required checks.
 strips the web code and the release changelog leaves out the `(web)`-scoped PRs. Stripping `ci.yml`'s web jobs (`web`,
 `web-windows`, and `size`) takes them out of `prune-caches`' `needs` too. When the previous release tag has the web
 code, a plain run of the script reads each web file `dev` has not changed since that tag as release-prep and deletes it
-from `dev`. When that tag lacks the web code, the script lists every stripped web file as contested and suggests
-`--include-contested`, which deletes them from `dev`. So the script does not run after such a release. Backport the
+from `dev`. When that tag lacks the web code, the script lists the stripped web files as dev-only and leaves them alone,
+but lists the files the strip edited (`ci.yml`, `src/main.rs`, and others) as contested, and `--include-contested` takes
+`main`'s stripped copy of each. So the script does not run after such a release. Backport the
 three bookkeeping files from `origin/main` by hand (the `Cargo.toml` version, `Cargo.lock`, and `CHANGELOG.md`) in a PR
 titled `chore(release): sync dev after v<version>`, the subject the postflight backport gate looks for.
 

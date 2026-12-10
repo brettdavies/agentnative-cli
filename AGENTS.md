@@ -103,8 +103,9 @@ machine fixes it; `docs` is the site repo's issue tracker).
 Exit codes follow the P4 convention: `0` for success, `1` for any envelope error (typed `reason` set), `2` for clap
 usage errors (unknown host, missing positional, bare `anc skill`) and for an I/O error that is not a write beside the
 destination, such as reading the destination, which prints an `app-error` JSON envelope on stderr under `--output json`
-and an `error:` line in text mode. Under `--all`, neither a `write-failed` host nor an `app-error` host stops the
-remaining hosts, and the run exits with the highest code any host produced.
+and an `error:` line in text mode. That envelope's `next_step` is `fix-environment`, with the same `command` as above.
+Under `--all`, neither a `write-failed` host nor an `app-error` host stops the remaining hosts, and the run exits with
+the highest code any host produced.
 
 The download runs `curl` through `Command::args`, with no shell and no `env_clear`, restricted to `https` (or `http` to
 a loopback URL) with no redirect followed, and bounded in size and time. The record names the archive; the install reads
@@ -184,7 +185,8 @@ Suppressed audits appear in `results[]` as `status: "skip"` with evidence starti
 Exit 2 is overloaded. To distinguish "ran but found problems" from "called incorrectly", parse stderr; usage errors
 include `Usage:` text, and audit failures don't. Under `--output json`, every error is one envelope on stderr with a
 `next_step` whose `action` is `show-help`, `choose-bin`, or `rerun`, or, for `anc web`, `retry`, `fix-target`,
-`list-checks`, or `add-ca-cert`; README § "Errors under `--output json`" has the contract.
+`list-checks`, or `add-ca-cert`, or, for an `anc skill` `app-error`, `fix-environment`; README § "Errors under
+`--output json`" has the contract.
 
 ## Project Structure
 

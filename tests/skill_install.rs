@@ -426,6 +426,59 @@ fn curl_not_on_path_emits_curl_not_found_envelope() {
     assert!(!tmp.path().join(".claude").exists(), "nothing was written");
 }
 
+/// A destination that cannot be read is an `app-error` on stderr whose
+/// `next_step.command` is the failed host's `anc skill` command, with
+/// `--dry-run` on a dry run and no `--output` or `--all`, for one host and
+/// under `--all` alike.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_destination_names_the_hosts_command() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().expect("tempdir");
+    let dest = home.path().join(".claude/skills/agent-native-cli");
+    std::fs::create_dir_all(&dest).expect("mkdir");
+    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    if std::fs::read_dir(&dest).is_ok() {
+        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        eprintln!("skipped: an unreadable directory is readable for this user");
+        return;
+    }
+    let mut seen = Vec::new();
+    for verb in ["install", "update"] {
+        for dry_run in [false, true] {
+            for target in ["claude_code", "--all"] {
+                let mut args = vec!["skill", verb, target, "--output", "json"];
+                if dry_run {
+                    args.push("--dry-run");
+                }
+                let out = cmd_with_home(home.path())
+                    .args(&args)
+                    .output()
+                    .expect("anc spawn");
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+                let errors: Vec<Value> = stderr
+                    .lines()
+                    .filter(|l| l.starts_with('{'))
+                    .map(|l| serde_json::from_str(l).expect("envelope"))
+                    .collect();
+                assert_eq!(errors.len(), 1, "{args:?}: {stderr}");
+                let step = &errors[0]["next_step"];
+                assert_eq!(errors[0]["error"], "app-error", "{args:?}");
+                let flag = if dry_run { " --dry-run" } else { "" };
+                assert_eq!(
+                    step["command"],
+                    format!("anc skill {verb}{flag} claude_code"),
+                    "{args:?}"
+                );
+                seen.push(step["action"].clone());
+            }
+        }
+    }
+    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    assert!(seen.iter().all(|a| a == "fix-environment"), "{seen:?}");
+}
+
 /// An update does not remove an install that is a link to a directory
 /// elsewhere: it stops at the populated destination, as an install does.
 #[cfg(unix)]

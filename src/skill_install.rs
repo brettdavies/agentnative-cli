@@ -618,8 +618,8 @@ type DestCheck = fn(&Path) -> Result<DestinationStatus, AppError>;
 /// Compute the install envelope: dry run (reads the record, writes nothing)
 /// or the install itself. Internal I/O failures that don't fit the typed
 /// reason taxonomy (e.g., `DestReadFailed` from a permission-denied
-/// `read_dir`) propagate as `AppError` — the top-level handler renders them
-/// on stderr and exits 2 (internal-error reserved per P4).
+/// `read_dir`) propagate as `AppError`; `run_hosts` renders them on stderr
+/// and exits 2 (internal-error reserved per P4).
 pub fn compute_install_envelope(
     host: SkillHost,
     dry_run: bool,
@@ -796,18 +796,18 @@ pub fn emit_result_json(env: &InstallEnvelope) -> String {
         .expect("InstallEnvelope serialization is infallible by construction")
 }
 
-/// Orchestrate the install pipeline. Always emits an envelope (text or
-/// json) on stdout. Exit code is `0` for success, `1` for envelope errors
-/// (typed reason set), and `AppError` for internal I/O failures handled by
-/// `main` (exit 2 — internal-error reserved per P4).
+/// Orchestrate the install pipeline for one host. Always emits an envelope
+/// (text or json) on stdout. Exit code is `0` for success, `1` for envelope
+/// errors (typed reason set), and `2` for an internal I/O failure, reported
+/// on stderr (internal-error reserved per P4).
 pub fn run_install(host: SkillHost, dry_run: bool, output: OutputFormat) -> Result<i32, AppError> {
-    let envelope = compute_install_envelope(host, dry_run)?;
-    emit_envelope(&envelope, output);
-    Ok(if envelope.status == STATUS_SUCCESS {
-        0
-    } else {
-        EXIT_ENVELOPE_ERROR
-    })
+    Ok(run_hosts(
+        &[host],
+        Verb::Install,
+        dry_run,
+        output,
+        install_one,
+    ))
 }
 
 /// Multi-host wrapper exposed via the top-level `Install` verb (and the
@@ -829,7 +829,12 @@ pub fn run_install_multi(
         };
         return run_install(host, dry_run, output);
     }
-    run_for_all_hosts(dry_run, output, install_one)
+    Ok(run_for_all_hosts(
+        Verb::Install,
+        dry_run,
+        output,
+        install_one,
+    ))
 }
 
 /// Refresh an existing install by swapping the downloaded package in for
@@ -849,31 +854,39 @@ pub fn run_update_multi(
                 "missing target host; pass <host> or --all"
             )));
         };
-        let envelope = compute_update_envelope(host, dry_run)?;
-        emit_envelope(&envelope, output);
-        return Ok(if envelope.status == STATUS_SUCCESS {
-            0
-        } else {
-            EXIT_ENVELOPE_ERROR
-        });
+        return Ok(run_hosts(
+            &[host],
+            Verb::Update,
+            dry_run,
+            output,
+            update_one,
+        ));
     }
-    run_for_all_hosts(dry_run, output, update_one)
+    Ok(run_for_all_hosts(Verb::Update, dry_run, output, update_one))
 }
 
-/// Shared dispatch for `--all`. Walks `KNOWN_HOSTS` in registration order,
-/// emits each envelope as it completes, and folds the per-host exit codes
-/// into a single worst-case value. One [`PackageSource`] serves every host.
-fn run_for_all_hosts(
+type HostOp = fn(SkillHost, bool, &PackageSource) -> Result<InstallEnvelope, AppError>;
+
+/// Shared dispatch for `--all`: every host in `KNOWN_HOSTS` order.
+fn run_for_all_hosts(verb: Verb, dry_run: bool, output: OutputFormat, op: HostOp) -> i32 {
+    use clap::ValueEnum as _;
+    run_hosts(SkillHost::value_variants(), verb, dry_run, output, op)
+}
+
+/// Runs `op` for each host in order, emits each envelope as it completes,
+/// and folds the per-host exit codes into a single worst-case value. One
+/// [`PackageSource`] serves every host.
+fn run_hosts(
+    hosts: &[SkillHost],
+    verb: Verb,
     dry_run: bool,
     output: OutputFormat,
-    op: fn(SkillHost, bool, &PackageSource) -> Result<InstallEnvelope, AppError>,
-) -> Result<i32, AppError> {
-    use clap::ValueEnum as _;
-
+    op: HostOp,
+) -> i32 {
     let source = PackageSource::new();
     let mut worst = 0;
-    for host in SkillHost::value_variants() {
-        match op(*host, dry_run, &source) {
+    for &host in hosts {
+        match op(host, dry_run, &source) {
             Ok(envelope) => {
                 emit_envelope(&envelope, output.clone());
                 if envelope.status != STATUS_SUCCESS {
@@ -881,17 +894,19 @@ fn run_for_all_hosts(
                 }
             }
             Err(e) => {
-                report_host_error(&e, output.clone());
+                let invocation = verb.invocation(host_envelope_str(host), dry_run);
+                report_host_error(&e, output.clone(), invocation);
                 worst = worst.max(2);
             }
         }
     }
-    Ok(worst)
+    worst
 }
 
-/// An I/O failure at one host, rendered as `main` renders any `AppError`, so
-/// the hosts after it still run.
-fn report_host_error(e: &AppError, output: OutputFormat) {
+/// An I/O failure at one host, on stderr: an `error:` line, or an
+/// `app-error` envelope whose step repeats `invocation`, the host's own
+/// command, once what `message` names is fixed. The hosts after it still run.
+fn report_host_error(e: &AppError, output: OutputFormat, invocation: String) {
     match output {
         OutputFormat::Text => eprintln!("error: {e}"),
         OutputFormat::Json => eprintln!(
@@ -901,7 +916,7 @@ fn report_host_error(e: &AppError, output: OutputFormat) {
                 "app-error",
                 &e.to_string(),
                 2,
-                &crate::json_error::NextStep::show_help("anc skill --help".to_string()),
+                &NextStep::fix_environment(invocation),
             )
         ),
     }

@@ -37,7 +37,8 @@
 //! ```
 //!
 //! Every error envelope carries a `message` and a `next_step` whose
-//! `command` is the invocation that failed.
+//! `command` is `anc skill <verb> <host>` for the host that failed, with
+//! `--dry-run` on a dry run and without `--output` or `--all`.
 //!
 //! The record and the archive are fetched and verified once per invocation,
 //! so `--all` makes one request for each and extracts once per host.
@@ -203,8 +204,9 @@ pub fn check_destination(path: &Path) -> Result<DestinationStatus, AppError> {
 ///   destination, or, when an update could not move the old install back,
 ///   where it is.
 /// - `message` and `next_step` — present on error only. `message` says what
-///   failed; `next_step.command` is the invocation that failed, with
-///   `--dry-run` on a dry run, and `next_step.action` says when to run it:
+///   failed; `next_step.command` is `anc skill <verb> <host>` for this
+///   host, with `--dry-run` on a dry run and without `--output` or `--all`,
+///   and `next_step.action` says when to run it:
 ///   `retry` (`record-unreadable` and `download-failed` on a `curl` exit a
 ///   later run can clear: 5, 6, 7, 18, 22, 28, 52, 55, 56, 92),
 ///   `report-issue` (`record-invalid`, `digest-mismatch`, `package-invalid`,

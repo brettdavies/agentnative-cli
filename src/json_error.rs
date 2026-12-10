@@ -110,8 +110,8 @@ pub enum NextAction {
     /// Run `command`, the same invocation corrected.
     Rerun,
     /// Run `command` once the target is up: the same `anc web` target with
-    /// `--verbose`, which reports each probe, or the `anc skill` invocation
-    /// that failed to read the hosted package.
+    /// `--verbose`, which reports each probe, or, when the hosted package
+    /// could not be read, the failed host's `anc skill` command.
     Retry,
     /// Pass a target `anc web` can read: `command` prints the forms it
     /// accepts.
@@ -124,11 +124,11 @@ pub enum NextAction {
     AddCaCert,
     /// Change what `message` names on this machine (set `HOME`, install
     /// `curl`, move a path away, or make a directory writable), then run
-    /// `command`, the `anc skill` invocation that failed.
+    /// `command`, the failed host's `anc skill` command.
     FixEnvironment,
     /// Report it where `docs` points: the hosted skill package or its record
     /// is not one this `anc` accepts, and nothing on this machine changes
-    /// that. `command` is the `anc skill` invocation that failed, to run
+    /// that. `command` is the failed host's `anc skill` command, to run
     /// once the package is fixed or `anc` is upgraded.
     ReportIssue,
 }

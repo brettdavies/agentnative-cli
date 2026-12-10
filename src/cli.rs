@@ -37,7 +37,7 @@ When the first argument is not a subcommand, one is inserted automatically —
   anc localhost:8787     ≡  anc web localhost:8787
 A path that exists always wins, so `anc ./anc.dev` audits the directory.
 
-Exit codes:
+Exit codes of `anc audit` and `anc web`:
   0  clean   1  warnings only   2  failures or usage error   3  could not check
 
 Bare `anc` (no arguments) prints this help and exits 2 — a deliberate guard
@@ -57,7 +57,7 @@ When the first argument is not a subcommand, `audit` is inserted automatically:
   anc .                  ≡  anc audit .
   anc --command rg       ≡  anc audit --command rg
 
-Exit codes:
+Exit codes of `anc audit`:
   0  clean   1  warnings only   2  failures or usage error   3  could not check
 
 Bare `anc` (no arguments) prints this help and exits 2 — a deliberate guard

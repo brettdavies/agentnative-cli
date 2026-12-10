@@ -193,7 +193,8 @@ Cumulative history:
 - `0.5`: `badge` block surfacing agent-native badge eligibility, embed snippet, and badge/scorecard URLs derived from
   the live run.
 - `0.6`: 7-status taxonomy (`opt_out` and `n_a` added to `status`), matching counters in `summary`, `tier` on each
-  result, one result per requirement row instead of per-`audit_id`, antecedent propagation for conditional rows.
+  result, one result per requirement row instead of per-`audit_id` (an audit that covers no requirement keeps one row
+  under its own id), antecedent propagation for conditional rows.
 - `0.7`: reserved bump for the role-based JSON-error-envelope validator reframe (PR #79). Shape unchanged from `0.6`.
 - `0.8`: optional `using_domain_verbs: bool` and `domain_match_count: usize` on each result row, populated when
   `p6-standard-names` Passes via per-CLI `.anc.toml [p6] domain_verbs` recognition; Pass evidence string is populated

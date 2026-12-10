@@ -13,30 +13,25 @@ use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence}
 /// Any one responding satisfies the SHOULD requirement.
 const SHORT_VERSION_FLAGS: &[&str] = &["-V", "-v", "-version"];
 
-/// What a description says of a flag that prints the tool's version. Each
-/// phrase says the version is printed, because the bare word also names
+/// Phrases rather than the bare word, because the bare word also names
 /// versions a flag acts on: `-V  retain VMS version numbers` (unzip).
 const VERSION: Meaning = Meaning {
     what: "the version",
     long_names: &["--version", "-version"],
     words: &[
-        "display the version",
-        "display version",
-        "displays the version",
-        "displays version",
-        "output the version",
-        "output version",
-        "outputs the version",
-        "outputs version",
-        "print the version",
-        "print version",
-        "prints the version",
-        "prints version",
-        "show the version",
-        "show version",
-        "shows the version",
-        "shows version",
-        "version number and exit",
+        "display … version",
+        "displays … version",
+        "output … version",
+        "outputs … version",
+        "print … version",
+        "prints … version",
+        "report … version",
+        "reports … version",
+        "show … version",
+        "shows … version",
+        "version info",
+        "version information",
+        "version number",
     ],
 };
 
@@ -108,11 +103,13 @@ impl Audit for VersionAudit {
 /// The short version aliases (`-V`, `-v`, `-version`) that `help` declares
 /// as version flags, in probe order.
 ///
-/// A single letter counts only where its own definition means the version,
-/// by also declaring `--version` or by saying in its description that it
-/// prints the version:
-/// `-v` beside `--verbose` is another flag, and a launcher run with a flag
-/// its help does not declare can start the whole app it launches.
+/// A single letter counts only where its own definition means the version:
+/// it also declares `--version` or `-version`, or its description has
+/// print, show, display, output, or report (or their -s forms) at most two
+/// words before "version", or says "version number", "version information",
+/// or "version info". `-v` beside `--verbose` is another flag, and a
+/// launcher run with a flag its help does not declare can start the whole
+/// app it launches.
 pub fn declared_short_aliases(help: &HelpOutput) -> Vec<&'static str> {
     SHORT_VERSION_FLAGS
         .iter()
@@ -406,11 +403,11 @@ mod tests {
         assert!(declared_short_aliases(&HelpOutput::from_raw(help)).is_empty());
     }
 
-    /// A letter alone on its line counts where its description says it
-    /// prints the version.
+    /// A letter alone on its line counts where its description states the
+    /// tool's version, and not where it names some other version.
     #[test]
-    fn a_lone_alias_whose_description_prints_the_version_counts() {
-        for (help, alias) in [
+    fn a_lone_alias_counts_where_its_description_states_the_version() {
+        for (help, declared) in [
             // argparse's `action="version"`.
             ("  -V          show program's version number and exit", "-V"),
             // python3 -h.
@@ -428,13 +425,23 @@ mod tests {
                 "  -v              Print version; set $VERBOSE to true",
                 "-v",
             ),
+            ("  -v  Print the current version", "-v"),
+            ("  -V  Print program version", "-V"),
+            ("  -v  Show the CLI version and exit", "-v"),
+            ("  -V  Report the tmux version.", "-V"),
+            ("  -v  Version number", "-v"),
         ] {
             assert_eq!(
                 declared_short_aliases(&HelpOutput::from_raw(help)),
-                vec![alias],
+                vec![declared],
                 "{help}"
             );
         }
+        let help = "  -V  retain VMS version numbers";
+        assert!(
+            declared_short_aliases(&HelpOutput::from_raw(help)).is_empty(),
+            "{help}"
+        );
     }
 
     /// less declares `-V  ........  --version`, a layout the parser reads as

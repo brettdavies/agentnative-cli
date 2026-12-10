@@ -41,7 +41,9 @@
 //! `--dry-run` on a dry run and without `--output` or `--all`.
 //!
 //! The record and the archive are fetched and verified once per invocation,
-//! so `--all` makes one request for each and extracts once per host.
+//! so `--all` makes one request for each and extracts once per host. A host
+//! whose directory could not take the download does not end that: the next
+//! host downloads beside its own destination.
 //!
 //! The `curl` command line, its environment, and the archive rules are in
 //! the `fetch`, `record`, and `archive` modules. `ANC_SKILL_RECORD_URL` replaces
@@ -266,6 +268,10 @@ const CURL_TRANSIENT: &[i32] = &[5, 6, 7, 18, 22, 28, 52, 55, 56, 92];
 /// serves the record or archive from somewhere it should not.
 const CURL_REDIRECT_REFUSED: i32 = 47;
 
+/// `curl`'s exit status when it could not write the download file: a fault
+/// of the directory beside one host's destination, not of the package.
+const CURL_WRITE_ERROR: i32 = 23;
+
 /// Which verb the envelope answers.
 #[derive(Clone, Copy)]
 enum Verb {
@@ -462,13 +468,16 @@ impl PackageSource {
     }
 
     /// The package for `record`, downloaded into a file beside `dest`. A
-    /// download file that could not be created is not kept: the next host
-    /// downloads beside its own destination.
+    /// download file that could not be created, or that `curl` could not
+    /// write, is not kept: the next host downloads beside its own destination.
     fn package(&self, record: &Record, dest: &Path) -> Result<Result<&Package, Failure>, AppError> {
         let loaded = match self.package.get() {
             Some(loaded) => loaded,
             None => match load_package(record, dest)? {
-                Err(failure @ Failure::WriteFailed(..)) => return Ok(Err(failure)),
+                Err(
+                    failure @ (Failure::WriteFailed(..)
+                    | Failure::DownloadFailed(CURL_WRITE_ERROR, _)),
+                ) => return Ok(Err(failure)),
                 loaded => self.package.get_or_init(|| loaded),
             },
         };

@@ -392,7 +392,8 @@ and accepted. `exit_code` is `curl`'s exit status on `record-unreadable` and `do
 `write-failed`: a write beside the destination that failed (`stage::WriteError`), whether creating the directory the
 destination goes in, creating the download file, writing the staging directory, or the swap. Its envelope names the
 `path` the write was creating or moving. `place` creates that directory for each host before it reads the package
-`--all` shares, and a download file that could not be created is not kept, so each host reports its own write. Every
+`--all` shares, and a download file that could not be created, or that `curl` could not write (exit 23), is not kept,
+so each host reports its own write. Every
 error envelope carries a `message` and a `next_step` (`json_error::NextStep`) whose `command` is
 `anc skill <verb> <host>` for the host that failed, with `--dry-run` on a dry run and without `--output` or `--all`.
 Its `action` is `retry` on `record-unreadable` and `download-failed` when
@@ -401,7 +402,8 @@ Its `action` is `retry` on `record-unreadable` and `download-failed` when
 success carries neither. An I/O failure that is not such a write, such as reading the destination or the download, is
 an `AppError`: exit 2, with an `app-error` envelope on stderr under `--output json`. The dry-run `command` is
 `anc skill <verb> <host>`, and `would_succeed` covers both the record and the destination. `--all` makes one record
-request and one archive request for every host.
+request and one archive request for every host, and another archive request only after a host whose directory could not
+take the download.
 
 **Rules for changes touching skill install:**
 

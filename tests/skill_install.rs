@@ -1061,6 +1061,60 @@ mod hosted {
         assert_eq!(hits(&server), ["/skill.json", ARCHIVE_PATH]);
     }
 
+    /// `curl` exit 23, a local write error, belongs to the host whose
+    /// directory took the download, so the next host downloads beside its
+    /// own destination. A `curl` on `PATH` ahead of the real one exits 23
+    /// for any download into `~/.claude/skills`.
+    #[cfg(unix)]
+    #[test]
+    fn all_hosts_go_on_past_a_download_curl_could_not_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let path = std::env::var_os("PATH").expect("PATH");
+        let real = std::env::split_paths(&path)
+            .map(|dir| dir.join("curl"))
+            .find(|curl| curl.is_file())
+            .expect("curl on PATH");
+        let bin = home.path().join("bin");
+        std::fs::create_dir(&bin).expect("mkdir");
+        let fake = bin.join("curl");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\nfor a; do case \"$a\" in */.claude/skills/*) exit 23;; esac; done\nexec '{}' \"$@\"\n",
+                real.display()
+            ),
+        )
+        .expect("write");
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)))
+            .expect("join PATH");
+        let server = serve(archive(&package()));
+
+        let out = anc(home.path(), &server)
+            .env("PATH", path)
+            .args(["skill", "install", "--all", "--output", "json"])
+            .output()
+            .expect("anc spawn");
+
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{stdout}");
+        let envelopes: Vec<Value> = serde_json::Deserializer::from_str(&stdout)
+            .into_iter::<Value>()
+            .map(|v| v.expect("envelope"))
+            .collect();
+        let claude = envelopes
+            .iter()
+            .find(|v| v["host"] == "claude_code")
+            .expect("claude_code envelope");
+        assert_eq!(claude["reason"], "download-failed", "{claude}");
+        assert_eq!(claude["exit_code"], 23, "{claude}");
+        for envelope in envelopes.iter().filter(|v| v["host"] != "claude_code") {
+            assert_eq!(envelope["status"], "success", "{envelope}");
+        }
+        assert_eq!(hits(&server), ["/skill.json", ARCHIVE_PATH]);
+    }
+
     /// A host whose directory cannot be written ends neither the run nor the
     /// installs after it: its error is reported, the run exits 1, and the
     /// other hosts get the package.

@@ -1,15 +1,16 @@
 //! Audits of this repository run a few at a time. Every test that audits it
 //! goes through `common::self_audit`, which holds one of
 //! `common::self_audit::SLOTS` machine-wide slots per run, and the slots hold
-//! their bound.
+//! their bound. A result shared on disk is read back rather than run again.
 
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use common::self_audit::{SLOTS, audit_slot};
+use common::self_audit::{SLOTS, audit_slot, once_per_run};
 
 mod common;
 
@@ -123,4 +124,22 @@ fn no_more_than_slots_holders_run_at_once() {
         (1..=SLOTS).contains(&peak),
         "{peak} threads held a slot at once; the bound is {SLOTS}"
     );
+}
+
+#[test]
+fn a_shared_result_is_read_back_rather_than_run_again() {
+    let dir = tempfile::tempdir().expect("create a temp directory");
+    let result = dir.path().join("result");
+    let first = once_per_run(Some(result.clone()), || {
+        Command::new(env!("CARGO_BIN_EXE_anc"))
+            .arg("--not-a-flag")
+            .output()
+            .expect("spawn anc")
+    });
+    assert!(
+        !first.status.success() && !first.stderr.is_empty(),
+        "a bad flag should exit non-zero with an error on stderr"
+    );
+    let second = once_per_run(Some(result), || panic!("the audit ran a second time"));
+    assert_eq!(second, first);
 }

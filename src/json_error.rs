@@ -1,7 +1,7 @@
 //! JSON envelope renderer for clap-level errors, help, and version output
 //! when the user requests JSON mode at the top level, and for the errors
 //! `anc audit` and `anc web` raise at run time. Both verbs share one
-//! [`NextStep`] shape.
+//! [`NextStep`] shape, which the `anc skill` envelope carries too.
 //!
 //! Clap intercepts `--help`, `--version`, and parse failures before our
 //! orchestration sees them, so the only way to honor `--output json` for
@@ -75,6 +75,13 @@ pub const BIN_SELECTION_DOCS: &str =
 pub const WEB_AUDIT_DOCS: &str =
     "https://github.com/brettdavies/agentnative-cli#auditing-a-website";
 
+/// The README section on `anc skill install`, linked from its failure steps.
+pub const SKILL_INSTALL_DOCS: &str =
+    "https://github.com/brettdavies/agentnative-cli#install-the-skill";
+
+/// Where a hosted skill package or record that `anc` refuses is reported.
+pub const SKILL_ISSUES_DOCS: &str = "https://github.com/brettdavies/agentnative-site/issues";
+
 /// What the caller does next, carried by every error envelope as
 /// `next_step`. A step carries `command`, runnable verbatim by a non-TTY
 /// caller, or `template`, whose angle-bracket placeholder only the caller
@@ -103,7 +110,8 @@ pub enum NextAction {
     /// Run `command`, the same invocation corrected.
     Rerun,
     /// Run `command` once the target is up: the same `anc web` target with
-    /// `--verbose`, which reports each probe.
+    /// `--verbose`, which reports each probe, or, when the hosted package
+    /// could not be read, the failed host's `anc skill` command.
     Retry,
     /// Pass a target `anc web` can read: `command` prints the forms it
     /// accepts.
@@ -114,6 +122,15 @@ pub enum NextAction {
     /// target with `--ca-cert <FILE>`, the file being the CA's PEM
     /// certificate.
     AddCaCert,
+    /// Change what `message` names on this machine (set `HOME`, install
+    /// `curl`, move a path away, or make a directory writable), then run
+    /// `command`, the failed host's `anc skill` command.
+    FixEnvironment,
+    /// Report it where `docs` points: the hosted skill package or its record
+    /// is not one this `anc` accepts, and nothing on this machine changes
+    /// that. `command` is the failed host's `anc skill` command, to run
+    /// once the package is fixed or `anc` is upgraded.
+    ReportIssue,
 }
 
 impl NextStep {
@@ -165,12 +182,29 @@ impl NextStep {
         }
     }
 
+    /// [`NextAction::Retry`] for an `anc skill` read of the hosted package.
+    pub fn skill_retry(command: String) -> Self {
+        Self::with_command(NextAction::Retry, command, SKILL_INSTALL_DOCS)
+    }
+
+    pub fn fix_environment(command: String) -> Self {
+        Self::with_command(NextAction::FixEnvironment, command, SKILL_INSTALL_DOCS)
+    }
+
+    pub fn report_issue(command: String) -> Self {
+        Self::with_command(NextAction::ReportIssue, command, SKILL_ISSUES_DOCS)
+    }
+
     fn web(action: NextAction, command: String) -> Self {
+        Self::with_command(action, command, WEB_AUDIT_DOCS)
+    }
+
+    fn with_command(action: NextAction, command: String, docs: &'static str) -> Self {
         Self {
             action,
             command: Some(command),
             template: None,
-            docs: Some(WEB_AUDIT_DOCS),
+            docs: Some(docs),
         }
     }
 }

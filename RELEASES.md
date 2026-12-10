@@ -493,13 +493,15 @@ drift the next regeneration overwrites.
 Two rulesets are committed under `.github/rulesets/` and applied to the repo via the GitHub API:
 
 - `protect-main.json` (required signatures, linear history, squash-only merges via PR, required status checks
-  (`ci / Fmt, clippy, test`, `ci / Windows check`, `ci / Package check`, `ci / Security audit (advisories)`,
+  (`ci / Fmt, clippy`, `ci / Tests (1/1)`, `ci / Windows check`, `ci / Package check`,
+  `ci / Security audit (advisories)`,
   `ci / Security audit (bans licenses sources)`, `ci / Shellcheck`, `ci / Changelog`,
   `guard-docs / check-forbidden-docs`, `guard-provenance / check-provenance`,
   `guard-release / check-release-branch-name`, `lint / actionlint`), creation/deletion blocked, non-fast-forward
   blocked).
 - `protect-dev.json` (required signatures, deletion blocked, non-fast-forward blocked, required status checks
-  (`ci / Fmt, clippy, test`, `ci / Windows check`, `ci / Package check`, `ci / Security audit (advisories)`,
+  (`ci / Fmt, clippy`, `ci / Tests (1/1)`, `ci / Windows check`, `ci / Package check`,
+  `ci / Security audit (advisories)`,
   `ci / Security audit (bans licenses sources)`, `ci / Shellcheck`, `ci / Completions freshness`, `lint / actionlint`,
   `Web feature (clippy, test)`, `changelog-bump / Surface growth needs a minor section`)). PR-only norm is convention +
   `guard-release-branch` on the main side.

@@ -175,7 +175,9 @@ Defaults: path = `.`, output = text, no principle filter.
 
 Config: anc applies every `.anc.toml` from the target's repository root down to the target, over `~/.anc.toml`. A binary is located by its real file, symlinks resolved. AGENTNATIVE_HOME_CONFIG relocates `~/.anc.toml`. Where anc looks, merging, and the hint: https://github.com/brettdavies/agentnative-cli#configuration-anctoml
 
-", crate::exit_table!()))]
+", crate::exit_table!(), "
+
+A missing path, a command not on PATH, or a non-executable file also exits 2."))]
     Audit {
         /// Path to project directory or binary
         #[arg(default_value = ".")]
@@ -303,7 +305,9 @@ automatically:
   anc localhost:8787 ≡  anc web localhost:8787
 A path that exists wins, so `anc ./anc.dev` still audits the directory.
 
-", crate::exit_table!()))]
+", crate::exit_table!(), "
+
+An unreachable target, or a check the deadline cut short, also exits 3."))]
     Web {
         /// Target URL or host. A scheme-less target defaults to https,
         /// localhost included: every run sends HTTPS only, and an http://

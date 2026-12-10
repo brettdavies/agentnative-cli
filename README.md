@@ -881,7 +881,7 @@ On `anc audit`, a missing path, a command not on PATH, and a non-executable file
 line, or an `app-error` envelope under `--output json`.
 
 On `anc web`, a target that is invalid, not https, unreachable, or serving an untrusted certificate also exits 3, and so
-does a check the deadline cut short. That separates "nobody reached the site" from "the site has failures", which is
+does a check the deadline cut short. That separates "nothing could be audited" from "the site has failures", which is
 the distinction a CI gate needs.
 `anc web <target> --check <id>` returns the same table for one row, so `3` there means the check could not run or does
 not apply to that site.

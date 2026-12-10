@@ -307,6 +307,7 @@ A path that exists wins, so `anc ./anc.dev` still audits the directory.
 
 ", crate::exit_table!(), "
 
+A check fails on a MUST miss and warns on a SHOULD or MAY miss.
 A target that is invalid, not https, unreachable, or serving an untrusted
 certificate also exits 3, and so does a check the deadline cut short."))]
     Web {

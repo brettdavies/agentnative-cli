@@ -87,8 +87,11 @@ installation steps on [anc.dev/skill](https://anc.dev/skill), which verify the d
 
 The destinations are compiled into this binary; new hosts ship in the `anc` release after the site publishes them. An
 install failure names a `reason` (`curl-not-found`, `record-unreadable`, `record-invalid`, `download-failed`,
-`digest-mismatch`, `package-invalid`, or a destination reason), and `AGENTS.md` § Skill install gives each one's retry
-answer.
+`digest-mismatch`, `package-invalid`, `write-failed`, or a destination reason), and `AGENTS.md` § Skill install gives
+each one's retry answer. `write-failed` is a write that failed while the package was staged beside the destination,
+the directory it goes in included, or swapped in, and its envelope names the `path` it was writing. Every error
+envelope carries a `message` and a `next_step` whose `command` is `anc skill <verb> <host>` for the host that failed,
+without `--output` or `--all`; [Errors under `--output json`](#errors-under---output-json) lists the actions.
 
 ## Quick Start
 
@@ -889,25 +892,29 @@ not apply to that site.
 ### Errors under `--output json`
 
 Every error prints one JSON envelope on stderr: `kind` (`usage` or `runtime`), `error` (a stable kebab-case reason),
-`message`, `exit_code`, and `next_step`, the recovery an agent can act on without parsing `message`. `next_step.action`
-is one of a closed set, and a newer release can add to it:
+`message`, `exit_code`, and `next_step`, the recovery an agent can act on without parsing `message`. `anc skill install`
+and `anc skill update` print theirs on stdout instead, with the reason in `reason` and the same `message` and
+`next_step`. `next_step.action` is one of a closed set, and a newer release can add to it:
 
-| `action`      | Carries                                                                                      | Raised by                                                                                                                                            |
-| ------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `show-help`   | `command`: the help of the subcommand the invocation reached, such as `anc audit --help`     | parse errors, `missing-subcommand`, `app-error`, `invalid-ca-cert`, `empty-token`, `invalid-token`, `token-stdin-terminal`, `token-stdin-unreadable` |
-| `choose-bin`  | `template`: the invocation with `--bin <name>`; `candidates` holds one runnable command each | `binary-ambiguous`, `unknown-bin`                                                                                                                    |
-| `rerun`       | `command`: the same invocation without `--bin`                                               | `bin-needs-directory`                                                                                                                                |
-| `retry`       | `command`: the same `anc web` target with `--verbose`, once the site is up                   | `target-unreachable`                                                                                                                                 |
-| `fix-target`  | `command`: `anc web --help`, which shows the targets `anc web` accepts                       | `invalid-target`, `insecure-scheme`                                                                                                                  |
-| `list-checks` | `command`: `anc emit web-checks`, every check id the build scores                            | `unknown-check`                                                                                                                                      |
-| `add-ca-cert` | `template`: the same `anc web` target with `--ca-cert <FILE>`, the server CA's PEM file      | `untrusted-certificate`                                                                                                                              |
+| `action`          | Carries                                                                                                                                                                      | Raised by                                                                                                                                                                                            |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `show-help`       | `command`: the help of the subcommand the invocation reached, such as `anc audit --help`                                                                                     | parse errors, `missing-subcommand`, `app-error`, `invalid-ca-cert`, `empty-token`, `invalid-token`, `token-stdin-terminal`, `token-stdin-unreadable`                                                 |
+| `choose-bin`      | `template`: the invocation with `--bin <name>`; `candidates` holds one runnable command each                                                                                 | `binary-ambiguous`, `unknown-bin`                                                                                                                                                                    |
+| `rerun`           | `command`: the same invocation without `--bin`                                                                                                                               | `bin-needs-directory`                                                                                                                                                                                |
+| `retry`           | `command`: the same `anc web` target with `--verbose`, once the site is up, or the failed host's `anc skill` command, once `anc.dev` answers                                 | `target-unreachable`; `record-unreadable` and `download-failed` on a `curl` exit a later run can clear (5, 6, 7, 18, 22, 28, 52, 55, 56, 92)                                                         |
+| `fix-target`      | `command`: `anc web --help`, which shows the targets `anc web` accepts                                                                                                       | `invalid-target`, `insecure-scheme`                                                                                                                                                                  |
+| `list-checks`     | `command`: `anc emit web-checks`, every check id the build scores                                                                                                            | `unknown-check`                                                                                                                                                                                      |
+| `add-ca-cert`     | `template`: the same `anc web` target with `--ca-cert <FILE>`, the server CA's PEM file                                                                                      | `untrusted-certificate`                                                                                                                                                                              |
+| `fix-environment` | `command`: the failed host's `anc skill` command, to run once the change `message` names is made, such as setting `HOME`, installing `curl`, or making a directory writable  | `home-not-set`, `curl-not-found`, `destination-not-empty`, `destination-is-file`, `write-failed`, and any other `curl` exit on `record-unreadable` or `download-failed`, such as a TLS trust failure |
+| `report-issue`    | `command`: the failed host's `anc skill` command, to run once the hosted package is fixed or `anc` upgraded; `docs` is the site's issue tracker                              | `record-invalid`, `digest-mismatch`, `package-invalid`, and a redirect `curl` refused (exit 47)                                                                                                      |
 
 A step carries `command`, runnable as printed, or `template`, whose placeholder you fill; never both. `docs` links the
-README section that explains the error. The offending input is echoed beside the reason: `bin` for `unknown-bin` and
-`bin-needs-directory`, and `argument` and `value` for parse errors when the parser reports them and for every `anc web`
-error, where `value` is the target (the URL probed, for `target-unreachable` and `untrusted-certificate`), the `--check`
-id, or the `--ca-cert` file. A token error names `ANC_WEB_TOKEN` or `--token-stdin` as its `argument`, and its `value`
-is never the token: empty, or `[redacted]` for a token that was read.
+README section that explains the error, or, on `report-issue`, the issue tracker to report it on. The offending input is
+echoed beside the reason: `path` for `write-failed`, `bin` for `unknown-bin` and `bin-needs-directory`, and `argument`
+and `value` for parse errors when the parser reports them and for every `anc web` error, where `value` is the target
+(the URL probed, for `target-unreachable` and `untrusted-certificate`), the `--check` id, or the `--ca-cert` file. A
+token error names `ANC_WEB_TOKEN` or `--token-stdin` as its `argument`, and its `value` is never the token: empty, or
+`[redacted]` for a token that was read.
 
 ### Shell Completions
 
@@ -995,9 +1002,9 @@ and how. Each scorecard conforms to the JSON Schema emitted by `anc emit schema`
 }
 ```
 
-- `results`: one row per requirement an audit that ran covers. `id` is the requirement ID from the spec registry,
-  `tier` its level (`must`, `should`, or `may`), and `audit_id` the audit that produced the row; an audit that covers
-  several requirements produces one row for each. `status` is one of the seven in [Scoring](#scoring).
+- `results`: one row per requirement an audit that ran covers. `id` is the requirement ID from the spec registry, `tier`
+  its level (`must`, `should`, or `may`), and `audit_id` the audit that produced the row; an audit that covers several
+  requirements produces one row for each. `status` is one of the seven in [Scoring](#scoring).
 - `coverage_summary`: how many MUSTs/SHOULDs/MAYs the audits that ran actually verified, against the spec registry's
   totals. See `docs/coverage-matrix.md` for the per-requirement breakdown. Audits suppressed by `--audit-profile` do
   **not** count toward `verified`. Suppression means the requirement was not verified, even when the audit shows as Skip
@@ -1052,10 +1059,10 @@ and how. Each scorecard conforms to the JSON Schema emitted by `anc emit schema`
   outside any repository; read from a checkout or through `--repo`), or `user` (applies to every audit on the machine).
   The repository's file comes first. `domain_verbs` lists the flagged verbs to add under `[p6]`, and `docs` links
   [Configuration](#configuration-anctoml). Schema `0.9` addition.
-- `waivers`: present only on a `p5-must-force-yes` row, of any status, where `[p5] not_destructive` took a subcommand out
-  of the audit. One `{subcommand, file}` per subcommand: `subcommand` as the help lists it, and `file` as evidence names
-  it (`.anc.toml`, a repo-relative path, `~/.anc.toml`, or `$AGENTNATIVE_HOME_CONFIG`; never an absolute path). See
-  [Configuration](#configuration-anctoml). Schema `0.10` addition.
+- `waivers`: present only on a `p5-must-force-yes` row, of any status, where `[p5] not_destructive` took a subcommand
+  out of the audit. One `{subcommand, file}` per subcommand: `subcommand` as the help lists it, and `file` as evidence
+  names it (`.anc.toml`, a repo-relative path, `~/.anc.toml`, or `$AGENTNATIVE_HOME_CONFIG`; never an absolute path).
+  See [Configuration](#configuration-anctoml). Schema `0.10` addition.
 
 > Publishing a scorecard? `run.invocation` may carry usernames or absolute paths from the machine that produced the
 > scorecard. `target.path` is intentionally the basename only and is safe to commit. Review `run.invocation` before

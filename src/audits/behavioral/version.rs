@@ -13,10 +13,31 @@ use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence}
 /// Any one responding satisfies the SHOULD requirement.
 const SHORT_VERSION_FLAGS: &[&str] = &["-V", "-v", "-version"];
 
+/// What a description says of a flag that prints the tool's version. Each
+/// phrase says the version is printed, because the bare word also names
+/// versions a flag acts on: `-V  retain VMS version numbers` (unzip).
 const VERSION: Meaning = Meaning {
     what: "the version",
     long_names: &["--version", "-version"],
-    words: &["version"],
+    words: &[
+        "display the version",
+        "display version",
+        "displays the version",
+        "displays version",
+        "output the version",
+        "output version",
+        "outputs the version",
+        "outputs version",
+        "print the version",
+        "print version",
+        "prints the version",
+        "prints version",
+        "show the version",
+        "show version",
+        "shows the version",
+        "shows version",
+        "version number and exit",
+    ],
 };
 
 const SHORT_ALIAS_ROW: &str = "p3-should-version-short";
@@ -88,7 +109,8 @@ impl Audit for VersionAudit {
 /// as version flags, in probe order.
 ///
 /// A single letter counts only where its own definition means the version,
-/// by also declaring `--version` or by saying version in its description:
+/// by also declaring `--version` or by saying in its description that it
+/// prints the version:
 /// `-v` beside `--verbose` is another flag, and a launcher run with a flag
 /// its help does not declare can start the whole app it launches.
 pub fn declared_short_aliases(help: &HelpOutput) -> Vec<&'static str> {
@@ -360,6 +382,59 @@ mod tests {
             msg.contains("no declared short alias responded (tried -V)"),
             "{msg}"
         );
+    }
+
+    /// unzip declares `-V  retain VMS version numbers`: the description names
+    /// a version, but not that `-V` prints the tool's.
+    #[test]
+    fn an_alias_whose_description_only_mentions_a_version_is_not_run() {
+        let help = "Options:\n  -q, --quiet      Print nothing but errors\n  \
+                    -V               retain VMS version numbers\n  \
+                    -h, --help       Print help\n      --version    Print version";
+        let project = logging_project(help, "--version|-V");
+        let (must, should) = rows(&project);
+        assert_eq!(must, AuditStatus::Pass);
+        let msg = warn_message(should);
+        assert!(
+            msg.contains(
+                "`-V` is declared, but its definition (`-V  retain VMS version numbers`) does \
+                 not mean the version."
+            ),
+            "{msg}"
+        );
+        assert_eq!(probed(&project), vec!["--version", "--help"]);
+        assert!(declared_short_aliases(&HelpOutput::from_raw(help)).is_empty());
+    }
+
+    /// A letter alone on its line counts where its description says it
+    /// prints the version.
+    #[test]
+    fn a_lone_alias_whose_description_prints_the_version_counts() {
+        for (help, alias) in [
+            // argparse's `action="version"`.
+            ("  -V          show program's version number and exit", "-V"),
+            // python3 -h.
+            (
+                "-V     : print the Python version number and exit (also --version)",
+                "-V",
+            ),
+            // perl -h.
+            (
+                "  -v                    print version, patchlevel and license",
+                "-v",
+            ),
+            // ruby -h.
+            (
+                "  -v              Print version; set $VERBOSE to true",
+                "-v",
+            ),
+        ] {
+            assert_eq!(
+                declared_short_aliases(&HelpOutput::from_raw(help)),
+                vec![alias],
+                "{help}"
+            );
+        }
     }
 
     /// less declares `-V  ........  --version`, a layout the parser reads as

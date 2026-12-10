@@ -426,6 +426,24 @@ fn curl_not_on_path_emits_curl_not_found_envelope() {
     assert!(!tmp.path().join(".claude").exists(), "nothing was written");
 }
 
+/// A text-mode dry run that fails prints nothing on stdout, so
+/// `eval $(anc skill install --dry-run <host>)` runs nothing, and its
+/// `error:` line goes to stderr.
+#[test]
+fn a_failed_text_dry_run_prints_nothing_on_stdout() {
+    let home = tempfile::tempdir().expect("tempdir");
+
+    let out = cmd_with_home(home.path())
+        .args(["skill", "install", "--dry-run", "claude_code"])
+        .output()
+        .expect("anc spawn");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{stderr}");
+    assert!(stderr.contains("error: record-unreadable: "), "{stderr}");
+}
+
 /// A destination that cannot be read is an `app-error` on stderr whose
 /// `next_step.command` is the failed host's `anc skill` command, with
 /// `--dry-run` on a dry run and no `--output` or `--all`, for one host and

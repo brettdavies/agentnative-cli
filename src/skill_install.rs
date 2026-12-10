@@ -933,12 +933,19 @@ fn report_host_error(e: &AppError, output: OutputFormat, invocation: String) {
     }
 }
 
+/// Prints the envelope on stdout, except a text-mode dry run that failed:
+/// its error line goes to stderr, so `eval $(anc skill install --dry-run
+/// <host>)` runs nothing.
 fn emit_envelope(envelope: &InstallEnvelope, output: OutputFormat) {
-    let rendered = match output {
-        OutputFormat::Text => emit_result_text(envelope),
-        OutputFormat::Json => emit_result_json(envelope),
-    };
-    crate::output::emit_line(&rendered);
+    match output {
+        OutputFormat::Text
+            if envelope.mode == MODE_DRY_RUN && envelope.status != STATUS_SUCCESS =>
+        {
+            eprintln!("{}", emit_result_text(envelope));
+        }
+        OutputFormat::Text => crate::output::emit_line(&emit_result_text(envelope)),
+        OutputFormat::Json => crate::output::emit_line(&emit_result_json(envelope)),
+    }
 }
 
 /// Compute the update envelope: same shape as install, but the action

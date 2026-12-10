@@ -70,7 +70,7 @@ lost. `anc skill install --all` and `anc skill update --all` cover every host fr
 
 Inspect the command before running it. A dry run reads the record, checks that the install could write where it goes,
 prints the command, and writes nothing. On Windows the check covers only that each directory is one, and on every
-platform it leaves out free space and quota:
+platform it leaves out free space and quota. A dry run that fails prints its error on stderr and nothing on stdout:
 
 ```bash
 anc skill install --dry-run claude_code

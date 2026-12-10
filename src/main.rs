@@ -424,7 +424,8 @@ fn run(raw_argv: Vec<std::ffi::OsString>) -> Result<i32, AppError> {
     let audience_label = audience::classify(&results);
     let audit_profile_label = exception_category.map(|c| c.as_kebab_case().to_string());
 
-    // Fan the raw probe results out to per-requirement rows and apply
+    // Fan the raw probe results out to per-requirement rows (an audit that
+    // covers no requirement keeps one row under its own id) and apply
     // antecedent propagation — the same pipeline `build_scorecard` runs for
     // JSON. The text renderer, the badge, and the exit code all read this
     // projected set, so every surface agrees on the row set, counts, score,

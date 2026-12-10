@@ -2207,8 +2207,8 @@ fn test_exit_code_table_holds_across_both_verbs() {
         .assert()
         .code(2);
 
-    // 3: could not check. Only the web verb can reach this, because only it
-    // has a target that can fail to answer.
+    // 3: could not check, here because the web target never answers. `anc
+    // audit` returns it too, when an audit errored or none applied.
     cmd().args(["web", "127.0.0.1:9"]).assert().code(3);
 
     // 0, 1 or 2 from a real audit: the verdict codes. The dogfood run is
@@ -2217,7 +2217,7 @@ fn test_exit_code_table_holds_across_both_verbs() {
     let code = audit.get_output().status.code().expect("an exit code");
     assert!(
         (0..=2).contains(&code),
-        "`anc audit .` returned {code}, which is outside the table"
+        "`anc audit .` returned {code}; a self-audit reaches a verdict, 0, 1 or 2"
     );
 
     // The table is published in one place and every run names its code.

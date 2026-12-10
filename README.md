@@ -613,7 +613,7 @@ Code Quality
      [![agent-native](https://anc.dev/badge/anc.svg)](https://anc.dev/score/anc)
    Convention: https://anc.dev/badge
 
-exit 0: every applicable audit passed
+exit 0: clean: no audit warned or failed
 ```
 
 The badge hint appears in `text` output when a tool scores at or above the 70% eligibility floor. Below the floor, `anc`
@@ -1006,11 +1006,11 @@ and how. Each scorecard conforms to the JSON Schema emitted by `anc emit schema`
 }
 ```
 
-- `results`: one row per requirement an audit that ran covers. On those rows, `id` is the requirement ID from the spec
-  registry, `tier` its level (`must`, `should`, or `may`), and `audit_id` the audit that produced the row; an audit that
-  covers several requirements produces one row for each. An audit that covers none, such as `code-unwrap`, also produces
-  one row, whose `id` is its own audit ID and whose `tier` is `null`. `status` is one of the seven in
-  [Scoring](#scoring).
+- `results`: one row for each requirement that each audit that ran covers, so a requirement covered by two audits gets
+  two rows. On those rows, `id` is the requirement ID from the spec registry, `tier` its level (`must`, `should`, or
+  `may`), and `audit_id` the audit that produced the row; an audit that covers several requirements produces one row for
+  each. An audit that covers none, such as `code-unwrap`, also produces one row, whose `id` is its own audit ID and
+  whose `tier` is `null`. `status` is one of the seven in [Scoring](#scoring).
 - `coverage_summary`: how many MUSTs/SHOULDs/MAYs the audits that ran actually verified, against the spec registry's
   totals. See `docs/coverage-matrix.md` for the per-requirement breakdown. Audits suppressed by `--audit-profile` do
   **not** count toward `verified`. Suppression means the requirement was not verified, even when the audit shows as Skip

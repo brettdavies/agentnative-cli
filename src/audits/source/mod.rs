@@ -20,10 +20,10 @@ pub fn all_source_audits(language: Language) -> Vec<Box<dyn Audit>> {
     }
 }
 
-/// Fold source results that two languages' audits produced under one id, so
-/// each requirement keeps one row: the most severe status stands, carrying
-/// the evidence of every result at that status. Rows keep their first
-/// position.
+/// Fold source results that two languages' audits produced under one id into
+/// one result per audit id, which then fans out per requirement. The most
+/// severe status stands, carrying the evidence of every result at that
+/// status. Rows keep their first position.
 pub fn merge_shared(results: Vec<AuditResult>) -> Vec<AuditResult> {
     let mut merged: Vec<AuditResult> = Vec::with_capacity(results.len());
     for result in results {

@@ -27,7 +27,7 @@
     },
     "results": {
       "type": "array",
-      "description": "Result rows (schema 0.7+). Most are requirement rows, one for each requirement covered by an audit that ran in this invocation; a single probe whose `Audit::covers()` lists multiple requirements produces multiple entries (each entry's `audit_id` carries the probe's id for provenance). An audit that covers no requirement produces one row, keyed by that audit's id, with a null `tier`.",
+      "description": "Result rows (schema 0.7+). Most are requirement rows, one for each requirement that each audit that ran in this invocation covers, so a requirement covered by two audits gets two rows; a single probe whose `Audit::covers()` lists multiple requirements produces multiple entries (each entry's `audit_id` carries the probe's id for provenance). An audit that covers no requirement produces one row, keyed by that audit's id, with a null `tier`.",
       "items": { "$ref": "#/$defs/AuditResultView" }
     },
     "summary": { "$ref": "#/$defs/Summary" },

@@ -2051,9 +2051,11 @@ fn a_missing_subcommand_envelope_points_at_the_top_level_help() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_runtime_error_envelope_points_at_the_subcommands_help() {
     // With no `which` on PATH, `--command` cannot be resolved at all: a
-    // runtime error, not one of the unusable-target reasons.
+    // runtime error, not one of the unusable-target reasons. Windows finds
+    // `where` in System32 whatever PATH holds.
     let empty = tempfile::tempdir().expect("tempdir");
     let envelope = error_envelope_of(cmd().env("PATH", empty.path()).args([
         "audit",

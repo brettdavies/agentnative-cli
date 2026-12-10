@@ -6,7 +6,8 @@
 # rust-change-scope.yml decides whether the change can reach cargo at all, by
 # the repo's scripts/cargo-inputs.sh (copy it verbatim from rust-tool-release).
 # Without that script the scope job fails, and every Rust job runs.
-# rust-ci.yml runs fmt, clippy, test, cargo-deny check, package check, Windows
+# rust-ci.yml runs fmt and clippy, the tests under cargo-nextest (the `ci`
+# profile in .config/nextest.toml), cargo-deny check, package check, Windows
 # check, and changelog verification (on PRs to main), plus each job an input
 # below turns on.
 # lint-basics.yml runs actionlint and markdownlint.
@@ -99,6 +100,10 @@ jobs:
     #   anc_score_floor             the lowest badge score that audit accepts
     #   anc_blocking_tiers          which failing audit rows block: `must` or `any`
     #   release_size_ceiling_bytes  with anc_version set, the largest release binary allowed
+    #   test_runner                 `nextest` runs `Fmt, clippy` and `Tests` for `Fmt, clippy, test` (set below)
+    #   nextest_version             the exact cargo-nextest release `Tests` installs (set below)
+    #   test_partitions             split `Tests` into this many jobs, 1 to 4
+    #   anc_debug_audit             with anc_version set, `Tests` also audits the debug anc_bin
     with:
       # An advisory turns this run red rather than leaving it green with one
       # failed job, so the run's colour matches what a human scanning the
@@ -111,6 +116,8 @@ jobs:
       # definition; the job fails when a help string changes without a
       # regeneration.
       completions: true
+      test_runner: nextest
+      nextest_version: &nextest-version 0.9.150
 
   # A job of its own so its checks report as `warm / <job>`, never under a
   # required `ci / <job>` name. rust-cache keys on the reusable's job ids, not
@@ -125,6 +132,8 @@ jobs:
       docs: true
       msrv: true
       completions: true
+      test_runner: nextest
+      nextest_version: *nextest-version
 
   # The reusable workflow above builds the default feature set. The local web
   # audit is the `web` feature, off by default, so these jobs hold that build

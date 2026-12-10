@@ -23,8 +23,8 @@ use agentnative::principles::registry::SPEC_VERSION;
 use agentnative::principles::registry::{
     ExceptionCategory, SUPPRESSION_EVIDENCE_PREFIX, suppresses,
 };
-use agentnative::project::Project;
 use agentnative::project::select::{self, Choice, Unselected};
+use agentnative::project::{DiscoverError, Project};
 use agentnative::runner::{BinaryRunner, RunStatus, adopt_orphans};
 use agentnative::scorecard::{
     AncInfo, PlatformInfo, RunInfo, RunMetadata, TargetInfo, TextOptions, ToolInfo, audience,
@@ -256,19 +256,49 @@ fn run(raw_argv: Vec<std::ffi::OsString>) -> Result<i32, AppError> {
         output
     };
 
+    let json_output = matches!(output, OutputFormat::Json);
+
     // --command resolves a binary from PATH and runs behavioral audits against
     // it. conflicts_with = "path" ensures only one of the two is provided.
     let command_name = command.clone();
     let resolved_path = match command {
-        Some(name) => resolve_command_on_path(&name)?,
+        Some(name) => match resolve_command_on_path(&name)? {
+            Some(found) => found,
+            None => {
+                let message = format!("command '{name}' not found on PATH");
+                return Ok(unusable_target(
+                    "command-not-found",
+                    &message,
+                    ("command", &name),
+                    &argv,
+                    json_output,
+                ));
+            }
+        },
         None => path.clone(),
     };
 
-    let mut project = Project::discover_with_tests(&resolved_path, include_tests)?;
+    let mut project = match Project::discover_with_tests(&resolved_path, include_tests) {
+        Ok(project) => project,
+        Err(error) => {
+            let message = error.to_string();
+            let (slug, given) = match error {
+                DiscoverError::NotFound(given) => ("path-not-found", given),
+                DiscoverError::NotExecutable(given) => ("path-not-executable", given),
+                DiscoverError::Other(error) => return Err(AppError::ProjectDetection(error)),
+            };
+            return Ok(unusable_target(
+                slug,
+                &message,
+                ("path", &given.to_string_lossy()),
+                &argv,
+                json_output,
+            ));
+        }
+    };
     for warning in &project.inventory.warnings {
         eprintln!("warning: {warning}");
     }
-    let json_output = matches!(output, OutputFormat::Json);
     if project.path.is_dir() {
         let candidates = &project.inventory.candidates;
         let selected = match select::select(candidates, &project.path, bin.as_deref()) {
@@ -899,6 +929,26 @@ fn usage_error(
     2
 }
 
+/// Print why `anc audit` cannot use its target, with the value the caller
+/// passed as `(key, value)`, and return the usage-error exit code.
+fn unusable_target(
+    slug: &str,
+    message: &str,
+    (key, value): (&str, &str),
+    argv: &[std::ffi::OsString],
+    json: bool,
+) -> i32 {
+    let mut extra = serde_json::Map::new();
+    extra.insert(key.into(), value.into());
+    usage_error(
+        slug,
+        message,
+        &json_error::NextStep::audit_fix_target(argv::help_command(argv)),
+        extra,
+        json,
+    )
+}
+
 fn audit_usage() -> String {
     let mut cli = <Cli as clap::CommandFactory>::command();
     cli.build();
@@ -928,10 +978,10 @@ fn unbuilt_warning(names: &[String], target_dirs: &[String], binary_only: bool) 
 }
 
 /// Resolve a command name to an absolute path by shelling out to `which`
-/// (Unix) or `where` (Windows). Returns a clear, actionable error when the
-/// name cannot be found on PATH. Subsequent `Project::discover()` validates
-/// that the resolved path is an executable file.
-fn resolve_command_on_path(name: &str) -> Result<std::path::PathBuf, AppError> {
+/// (Unix) or `where` (Windows), or `None` when the name is not on PATH.
+/// Subsequent `Project::discover()` validates that the resolved path is an
+/// executable file.
+fn resolve_command_on_path(name: &str) -> Result<Option<std::path::PathBuf>, AppError> {
     let locator = if cfg!(windows) { "where" } else { "which" };
 
     let output = withhold_anc_secrets(&mut std::process::Command::new(locator))
@@ -942,21 +992,13 @@ fn resolve_command_on_path(name: &str) -> Result<std::path::PathBuf, AppError> {
         })?;
 
     if !output.status.success() {
-        return Err(AppError::ProjectDetection(anyhow::anyhow!(
-            "command '{name}' not found on PATH"
-        )));
+        return Ok(None);
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     // `which` and `where` both print one match per line; take the first.
     let first = stdout.lines().next().map(str::trim).unwrap_or("");
-    if first.is_empty() {
-        return Err(AppError::ProjectDetection(anyhow::anyhow!(
-            "command '{name}' not found on PATH"
-        )));
-    }
-
-    Ok(std::path::PathBuf::from(first))
+    Ok((!first.is_empty()).then(|| std::path::PathBuf::from(first)))
 }
 
 fn run_skill(cmd: SkillCmd, json_alias: bool) -> Result<i32, AppError> {

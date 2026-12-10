@@ -881,7 +881,8 @@ distinguishing a usage error from a check failure should parse `stderr`, where a
 mode and a typed envelope in `--output json` mode, or call `anc --help` first to confirm the invocation shape.
 
 On `anc audit`, a missing path, a command not on PATH, and a non-executable file also exit 2. Each prints an `error:`
-line, or an `app-error` envelope under `--output json`.
+line and the usage, or, under `--output json`, an envelope whose reason is `path-not-found`, `command-not-found`, or
+`path-not-executable`, holding the path or command name as it was given.
 
 On `anc web`, a target that is invalid, not https, unreachable, or serving an untrusted certificate also exits 3, and so
 does a check the deadline cut short. That separates "nothing could be audited" from "the site has failures", which is
@@ -902,7 +903,7 @@ and `anc skill update` print theirs on stdout instead, with the reason in `reaso
 | `choose-bin`      | `template`: the invocation with `--bin <name>`; `candidates` holds one runnable command each                                                                                 | `binary-ambiguous`, `unknown-bin`                                                                                                                                                                    |
 | `rerun`           | `command`: the same invocation without `--bin`                                                                                                                               | `bin-needs-directory`                                                                                                                                                                                |
 | `retry`           | `command`: the same `anc web` target with `--verbose`, once the site is up, or the failed host's `anc skill` command, once `anc.dev` answers                                 | `target-unreachable`; `record-unreadable` and `download-failed` on a `curl` exit a later run can clear (5, 6, 7, 18, 22, 28, 52, 55, 56, 92)                                                         |
-| `fix-target`      | `command`: `anc web --help`, which shows the targets `anc web` accepts                                                                                                       | `invalid-target`, `insecure-scheme`                                                                                                                                                                  |
+| `fix-target`      | `command`: `anc audit --help` or `anc web --help`, which shows the targets that verb accepts                                                                                 | `path-not-found`, `command-not-found`, `path-not-executable`, `invalid-target`, `insecure-scheme`                                                                                                    |
 | `list-checks`     | `command`: `anc emit web-checks`, every check id the build scores                                                                                                            | `unknown-check`                                                                                                                                                                                      |
 | `add-ca-cert`     | `template`: the same `anc web` target with `--ca-cert <FILE>`, the server CA's PEM file                                                                                      | `untrusted-certificate`                                                                                                                                                                              |
 | `fix-environment` | `command`: the failed host's `anc skill` command, to run once the change `message` names is made, such as setting `HOME`, installing `curl`, or making a directory writable  | `home-not-set`, `curl-not-found`, `destination-not-empty`, `destination-is-file`, `write-failed`, and any other `curl` exit on `record-unreadable` or `download-failed`, such as a TLS trust failure |
@@ -910,7 +911,8 @@ and `anc skill update` print theirs on stdout instead, with the reason in `reaso
 
 A step carries `command`, runnable as printed, or `template`, whose placeholder you fill; never both. `docs` links the
 README section that explains the error, or, on `report-issue`, the issue tracker to report it on. The offending input is
-echoed beside the reason: `path` for `write-failed`, `bin` for `unknown-bin` and `bin-needs-directory`, and `argument`
+echoed beside the reason: `path` for `path-not-found`, `path-not-executable`, and `write-failed`, `command` for
+`command-not-found`, `bin` for `unknown-bin` and `bin-needs-directory`, and `argument`
 and `value` for parse errors when the parser reports them and for every `anc web` error, where `value` is the target
 (the URL probed, for `target-unreachable` and `untrusted-certificate`), the `--check` id, or the `--ca-cert` file. A
 token error names `ANC_WEB_TOKEN` or `--token-stdin` as its `argument`, and its `value` is never the token: empty, or

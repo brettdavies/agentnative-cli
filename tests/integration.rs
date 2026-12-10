@@ -1107,6 +1107,73 @@ fn test_command_flag_unknown_binary_errors() {
         ));
 }
 
+/// Run `anc` in `dir` and return its exit code and the JSON error envelope
+/// it printed on stderr.
+fn error_envelope_in(dir: &std::path::Path, args: &[&str]) -> (Option<i32>, serde_json::Value) {
+    let output = cmd()
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("spawn anc");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let envelope = serde_json::from_str(stderr.trim())
+        .unwrap_or_else(|e| panic!("stderr is one JSON envelope ({e}): {stderr}"));
+    (output.status.code(), envelope)
+}
+
+#[test]
+fn a_missing_audit_path_is_path_not_found_with_the_path_as_given() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (code, envelope) =
+        error_envelope_in(dir.path(), &["audit", "./missing", "--output", "json"]);
+
+    assert_eq!(code, Some(2), "{envelope}");
+    assert_eq!(envelope["error"], "path-not-found", "{envelope}");
+    assert_eq!(envelope["path"], "./missing", "{envelope}");
+    assert_eq!(envelope["next_step"]["action"], "fix-target", "{envelope}");
+}
+
+#[test]
+fn a_command_not_on_path_is_command_not_found_with_the_name() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (code, envelope) = error_envelope_in(
+        dir.path(),
+        &[
+            "audit",
+            "--command",
+            "this-binary-does-not-exist-xyz-12345",
+            "--output",
+            "json",
+        ],
+    );
+
+    assert_eq!(code, Some(2), "{envelope}");
+    assert_eq!(envelope["error"], "command-not-found", "{envelope}");
+    assert_eq!(
+        envelope["command"], "this-binary-does-not-exist-xyz-12345",
+        "{envelope}"
+    );
+    assert_eq!(envelope["next_step"]["action"], "fix-target", "{envelope}");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_file_without_execute_permission_is_path_not_executable_with_the_path_as_given() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("notes.txt");
+    std::fs::write(&file, "text").expect("write file");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    let (code, envelope) =
+        error_envelope_in(dir.path(), &["audit", "./notes.txt", "--output", "json"]);
+
+    assert_eq!(code, Some(2), "{envelope}");
+    assert_eq!(envelope["error"], "path-not-executable", "{envelope}");
+    assert_eq!(envelope["path"], "./notes.txt", "{envelope}");
+    assert_eq!(envelope["next_step"]["action"], "fix-target", "{envelope}");
+}
+
 #[test]
 fn test_command_flag_conflicts_with_path() {
     // `anc audit --command ls .` — clap rejects both arguments.

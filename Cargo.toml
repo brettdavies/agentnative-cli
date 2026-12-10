@@ -105,7 +105,7 @@ rustls-native-certs = { version = "0.8", optional = true }
 # each trust class's rustls client config, and matches rustls's
 # certificate-error variants inside ureq's error to tell a root rejection
 # from other TLS failures; ureq does not treat the wrapped error as API.
-rustls = { version = "=0.23.46", optional = true, default-features = false, features = [
+rustls = { version = "=0.23.47", optional = true, default-features = false, features = [
     "aws-lc-rs",
     "std",
     "tls12",

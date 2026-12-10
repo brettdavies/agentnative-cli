@@ -201,7 +201,7 @@ _arguments "${_arguments_options[@]}" : \
 '--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
-'::host -- Target host (claude_code, codex, cursor, opencode). Required unless `--all` is set:(claude_code codex cursor factory kiro opencode)' \
+'::host -- Target host. Required unless `--all` is set:(claude_code codex cursor factory kiro opencode)' \
 && ret=0
 ;;
 (update)

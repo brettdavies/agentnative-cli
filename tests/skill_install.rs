@@ -311,6 +311,28 @@ fn help_describes_the_download_install() {
     assert!(!skill.contains("git"), "{skill}");
 }
 
+/// The `HOST` help names hosts only in clap's possible values, which come
+/// from the compiled host map, so no hand-written list can fall behind it.
+#[test]
+fn host_help_names_hosts_only_in_the_possible_values() {
+    for verb in ["install", "update"] {
+        let out = cmd()
+            .args(["skill", verb, "--help"])
+            .output()
+            .expect("anc spawn");
+        let help = String::from_utf8_lossy(&out.stdout).into_owned();
+        let possible = format!(
+            "[possible values: {}]",
+            agentnative::skill_install::KNOWN_HOSTS.join(", ")
+        );
+        for &host in agentnative::skill_install::KNOWN_HOSTS {
+            let lines: Vec<&str> = help.lines().filter(|l| l.contains(host)).collect();
+            assert_eq!(lines.len(), 1, "{verb} {host}: {lines:?}");
+            assert_eq!(lines[0].trim(), possible, "{verb} {host}");
+        }
+    }
+}
+
 /// P4's exit-code shape for the envelope errors that need no server.
 #[test]
 fn exit_codes_match_p4_convention() {

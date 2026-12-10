@@ -416,8 +416,7 @@ pub enum SkillCmd {
     /// `https://anc.dev/skill` gives a download, a SHA-256 check, and an
     /// extraction for any destination.
     Install {
-        /// Target host (claude_code, codex, cursor, opencode). Required
-        /// unless `--all` is set.
+        /// Target host. Required unless `--all` is set.
         host: Option<SkillHost>,
 
         /// Install into every known host in one invocation.

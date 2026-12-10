@@ -79,8 +79,8 @@ pub const BADGE_BASE_URL: &str = "https://anc.dev";
 /// stay snake_case via their `#[serde(rename_all = "snake_case")]`
 /// derives — they are a different contract with broader consumer history,
 /// and share spelling with the Rust type-system identifiers they come from.
-/// `results[]` holds one row per requirement, except a row from an audit
-/// that covers no requirement, which is keyed by that audit's id.
+/// Each row in `results[]` is one requirement's row, except a row from an
+/// audit that covers no requirement, which is keyed by that audit's id.
 ///
 /// Consumers key on the exact string; never transform case.
 #[derive(Debug, Serialize)]

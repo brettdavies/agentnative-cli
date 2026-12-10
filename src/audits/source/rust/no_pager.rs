@@ -18,8 +18,15 @@ use crate::project::{Language, Project};
 use crate::source::has_any;
 use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence};
 
-/// Pager-related patterns to detect in source text.
-const PAGER_INDICATORS: &[&str] = &["pager::Pager", "Pager::new", "Pager::with_pager"];
+/// Pager-related names to detect in source text, each matched whole, so
+/// `pagerank` and `MyPager::new` are not the `pager` crate.
+const PAGER_INDICATORS: &[&str] = &[
+    "use pager",
+    "extern crate pager",
+    "pager::Pager",
+    "Pager::new",
+    "Pager::with_pager",
+];
 
 static PAGER_COMMANDS: LazyLock<[Pattern; 2]> = LazyLock::new(|| {
     [
@@ -103,14 +110,25 @@ pub struct PagerUse {
 
 fn pager_use(file: &SourceFile<'_, Rust>) -> PagerUse {
     let source = file.source();
-    let pager_code = PAGER_INDICATORS.iter().any(|p| source.contains(p))
-        || source.contains("use pager")
-        || source.contains("extern crate pager")
+    let pager_code = PAGER_INDICATORS
+        .iter()
+        .any(|name| names_whole(source, name))
         || has_any(&file.root(), &*PAGER_COMMANDS);
     PagerUse {
         pager_code,
         no_pager_flag: source.contains("no-pager") || source.contains("no_pager"),
     }
+}
+
+/// Whether `source` holds `name` with no identifier character on either side.
+fn names_whole(source: &str, name: &str) -> bool {
+    let joins = |c: char| c.is_alphanumeric() || c == '_';
+    source.match_indices(name).any(|(start, found)| {
+        let before = source.get(..start);
+        let after = source.get(start + found.len()..);
+        !before.is_some_and(|text| text.ends_with(joins))
+            && !after.is_some_and(|text| text.starts_with(joins))
+    })
 }
 
 fn verdict(has_pager: bool, has_no_pager_flag: bool) -> AuditStatus {
@@ -214,6 +232,63 @@ fn show_output(text: &str, no_pager: bool) {
 "#;
         let status = audit_no_pager(&pass::rust(source, "src/main.rs"));
         assert_eq!(status, AuditStatus::Pass);
+    }
+
+    #[test]
+    fn pass_when_crate_name_only_starts_with_pager() {
+        let source = r#"
+use pagerank::PageRank;
+
+fn main() {
+    let _rank = PageRank::default();
+}
+"#;
+        let status = audit_no_pager(&pass::rust(source, "src/main.rs"));
+        assert_eq!(status, AuditStatus::Pass);
+    }
+
+    fn is_pager_code(source: &&str) -> bool {
+        pager_use(&pass::rust(source, "src/main.rs")).pager_code
+    }
+
+    #[test]
+    fn the_pager_crate_is_pager_code() {
+        let missed: Vec<_> = [
+            "use pager;",
+            "use pager::Pager;",
+            "use pager::{Pager};",
+            "use pager as p;",
+            "pub use pager::*;",
+            "extern crate pager;",
+            "extern crate pager as p;",
+            "fn f() { pager::Pager::with_env(\"MY_PAGER\").setup(); }",
+            "fn f() { Pager::new().setup(); }",
+            "fn f() { Pager::with_pager(\"less -R\").setup(); }",
+        ]
+        .into_iter()
+        .filter(|source| !is_pager_code(source))
+        .collect();
+        assert!(missed.is_empty(), "not read as pager code: {missed:#?}");
+    }
+
+    #[test]
+    fn a_longer_name_is_not_pager_code() {
+        let counted: Vec<_> = [
+            "use pagerank::PageRank;",
+            "extern crate pagerank;",
+            "use pager_utils::render;",
+            "// Reuse pager settings.",
+            "use mypager::Pager;",
+            "fn f() { crate::pager::PagerConfig::load(); }",
+            "fn f() { MyPager::new(); }",
+            "fn f() { Pager::new_page(); }",
+            "fn f() { MyPager::with_pager(\"x\"); }",
+            "fn f() { Pager::with_pager_size(4096); }",
+        ]
+        .into_iter()
+        .filter(is_pager_code)
+        .collect();
+        assert!(counted.is_empty(), "read as pager code: {counted:#?}");
     }
 
     #[test]

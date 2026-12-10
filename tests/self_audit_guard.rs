@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -127,19 +127,39 @@ fn no_more_than_slots_holders_run_at_once() {
 }
 
 #[test]
-fn a_shared_result_is_read_back_rather_than_run_again() {
+fn concurrent_callers_share_one_result_read_back_from_disk() {
     let dir = tempfile::tempdir().expect("create a temp directory");
     let result = dir.path().join("result");
-    let first = once_per_run(Some(result.clone()), || {
-        Command::new(env!("CARGO_BIN_EXE_anc"))
-            .arg("--not-a-flag")
-            .output()
-            .expect("spawn anc")
+    let status = Command::new(env!("CARGO_BIN_EXE_anc"))
+        .arg("--not-a-flag")
+        .status()
+        .expect("spawn anc");
+    assert!(!status.success(), "a bad flag should exit non-zero");
+    let expected = Output {
+        status,
+        stdout: b"line one\nline two\n".to_vec(),
+        stderr: b"warning\n".to_vec(),
+    };
+    let runs = AtomicUsize::new(0);
+    let outputs: Vec<Output> = thread::scope(|scope| {
+        let callers: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    once_per_run(Some(result.clone()), || {
+                        runs.fetch_add(1, Ordering::SeqCst);
+                        thread::sleep(Duration::from_millis(100));
+                        expected.clone()
+                    })
+                })
+            })
+            .collect();
+        callers
+            .into_iter()
+            .map(|caller| caller.join().expect("caller thread"))
+            .collect()
     });
-    assert!(
-        !first.status.success() && !first.stderr.is_empty(),
-        "a bad flag should exit non-zero with an error on stderr"
-    );
-    let second = once_per_run(Some(result), || panic!("the audit ran a second time"));
-    assert_eq!(second, first);
+    assert_eq!(runs.into_inner(), 1, "the audit ran more than once");
+    for output in outputs {
+        assert_eq!(output, expected);
+    }
 }

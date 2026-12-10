@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://anc.dev/scorecard-v0.10.schema.json",
   "title": "agentnative scorecard",
-  "description": "JSON Schema for `anc audit --output json` scorecards (schema version 0.10). Each result is one requirement row, carrying its RFC 2119 `tier` and the `audit_id` of the probe that produced it; `status` takes one of seven values, with a matching counter in `summary`; a conditional requirement whose antecedent is unmet reads `n_a`. The field reference is at https://anc.dev/scorecard-schema.",
+  "description": "JSON Schema for `anc audit --output json` scorecards (schema version 0.10). Most results are requirement rows, each carrying its RFC 2119 `tier` and the `audit_id` of the probe that produced it; a result from an audit that covers no requirement is keyed by that audit's id and has a null `tier`. `status` takes one of seven values, with a matching counter in `summary`; a conditional requirement whose antecedent is unmet reads `n_a`. The field reference is at https://anc.dev/scorecard-schema.",
   "type": "object",
   "required": [
     "schema_version",
@@ -27,7 +27,7 @@
     },
     "results": {
       "type": "array",
-      "description": "Per-requirement-row outcomes (schema 0.7+). One entry per requirement row covered by an audit that ran in this invocation; a single probe whose `Audit::covers()` lists multiple rows produces multiple entries (each entry's `audit_id` carries the probe's id for provenance).",
+      "description": "Result rows (schema 0.7+). Most are requirement rows, one for each requirement covered by an audit that ran in this invocation; a single probe whose `Audit::covers()` lists multiple requirements produces multiple entries (each entry's `audit_id` carries the probe's id for provenance). An audit that covers no requirement produces one row, keyed by that audit's id, with a null `tier`.",
       "items": { "$ref": "#/$defs/AuditResultView" }
     },
     "summary": { "$ref": "#/$defs/Summary" },
@@ -66,7 +66,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "Requirement-row identifier (schema 0.7+; matches `coverage/matrix.json` row ids, e.g. `p1-must-no-interactive`). The site's `/score/<tool>` page and external leaderboards pin on these strings."
+          "description": "Row identifier (schema 0.7+). Most rows are requirement rows, whose id matches a `coverage/matrix.json` row id, e.g. `p1-must-no-interactive`. A row from an audit that covers no requirement is keyed by that audit's id, e.g. `code-unwrap`, and has a null `tier`. The site's `/score/<tool>` page and external leaderboards pin on these strings."
         },
         "label": {
           "type": "string",
@@ -98,7 +98,7 @@
         },
         "tier": {
           "type": ["string", "null"],
-          "description": "Requirement-row RFC 2119 level (schema 0.7+). `null` only when the row id is not in the registry — an internal inconsistency that should be loud.",
+          "description": "Requirement-row RFC 2119 level (schema 0.7+). `null` on a row from an audit that covers no requirement; that row's `id` is the audit's own id, not a requirement id.",
           "enum": ["must", "should", "may", null]
         },
         "audit_id": {

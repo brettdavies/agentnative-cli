@@ -40,8 +40,9 @@ in those fields even when every result row is identical.
 
 ### Audit
 
-One check anc runs against a target CLI that reports a status with evidence as proof of one or more Requirements. Every
-audit belongs to exactly one layer: a Behavioral audit, a Source audit, or a Project audit.
+One check anc runs against a target CLI that reports a status with evidence. Most audits prove one or more Requirements;
+a few cover none, and each of those reports one row of its own with no tier. Every audit belongs to exactly one layer: a
+Behavioral audit, a Source audit, or a Project audit.
 
 ### Behavioral audit
 

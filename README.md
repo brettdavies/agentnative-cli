@@ -1002,9 +1002,11 @@ and how. Each scorecard conforms to the JSON Schema emitted by `anc emit schema`
 }
 ```
 
-- `results`: one row per requirement an audit that ran covers. `id` is the requirement ID from the spec registry, `tier`
-  its level (`must`, `should`, or `may`), and `audit_id` the audit that produced the row; an audit that covers several
-  requirements produces one row for each. `status` is one of the seven in [Scoring](#scoring).
+- `results`: one row per requirement an audit that ran covers. On those rows, `id` is the requirement ID from the spec
+  registry, `tier` its level (`must`, `should`, or `may`), and `audit_id` the audit that produced the row; an audit that
+  covers several requirements produces one row for each. An audit that covers none, such as `code-unwrap`, also produces
+  one row, whose `id` is its own audit ID and whose `tier` is `null`. `status` is one of the seven in
+  [Scoring](#scoring).
 - `coverage_summary`: how many MUSTs/SHOULDs/MAYs the audits that ran actually verified, against the spec registry's
   totals. See `docs/coverage-matrix.md` for the per-requirement breakdown. Audits suppressed by `--audit-profile` do
   **not** count toward `verified`. Suppression means the requirement was not verified, even when the audit shows as Skip

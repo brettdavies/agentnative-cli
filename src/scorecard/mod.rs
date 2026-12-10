@@ -391,13 +391,14 @@ pub struct Summary {
 
 /// One row of `results[]` in the scorecard JSON.
 ///
-/// Schema 0.6 changed the unit of emission from "per audit_id" to "per
-/// requirement-row". `id` is now the requirement row id (matches
-/// `coverage/matrix.json` row IDs). `tier` carries the row's RFC 2119
-/// level (`must`/`should`/`may`) so downstream scoring consumers do not
-/// need a matrix join. `audit_id` is the probe that produced this row,
-/// preserved for provenance and so the site renderer / audience classifier
-/// can find the originating probe without a registry walk.
+/// A requirement row reports one requirement an audit covers: `id` is the
+/// requirement row id (matches `coverage/matrix.json` row IDs) and `tier`
+/// carries its RFC 2119 level (`must`/`should`/`may`) so downstream scoring
+/// consumers do not need a matrix join. An audit that covers no requirement
+/// reports one row keyed by its own id, with a null `tier`. `audit_id` is
+/// the probe that produced the row, preserved for provenance and so the site
+/// renderer / audience classifier can find the originating probe without a
+/// registry walk.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct AuditResultView {
@@ -411,8 +412,8 @@ pub struct AuditResultView {
     /// feature-detect and tolerate missing keys.
     pub confidence: String,
     /// Requirement tier (`must`/`should`/`may`). Pre-launch additive
-    /// (schema `0.6`). `null` only for results whose row id is not in the
-    /// registry — an internal inconsistency that should be loud.
+    /// (schema `0.6`). `null` on a row from an audit that covers no
+    /// requirement; that row is keyed by the audit's own id.
     pub tier: Option<String>,
     /// Underlying probe that produced this row (e.g., `p3-version` covers
     /// both `p3-must-version` and `p3-should-version-short` — two rows
@@ -480,7 +481,8 @@ impl AuditResultView {
 
     /// Construct from a fanned-out per-row result with explicit probe
     /// provenance. `audit_id` is the probe's `Audit::id()`; `r.id` is the
-    /// requirement row id.
+    /// requirement row id, or that same audit id for an audit that covers no
+    /// requirement.
     pub fn from_row(r: &AuditResult, audit_id: &str) -> Self {
         let (status, evidence) = match &r.status {
             AuditStatus::Pass => ("pass".to_string(), pass_row_evidence(r)),
@@ -511,11 +513,9 @@ impl AuditResultView {
             .ok()
             .and_then(|v| v.as_str().map(|s| s.to_string()))
             .unwrap_or_else(|| format!("{:?}", r.confidence));
-        // Look up tier from the registry. The row ID is the result ID under
-        // the per-row emission contract introduced in schema 0.6. Per-audit
-        // results fed in by older callers (or test fixtures) won't find a
-        // match here — `tier` falls back to None, which surfaces as JSON
-        // null and is a visible sign of inconsistency.
+        // A row from an audit that covers no requirement is keyed by that
+        // audit's own id, which the registry does not hold, so its `tier` is
+        // null.
         let tier =
             crate::principles::registry::find(&r.id).map(|req| req.level.as_str().to_string());
         AuditResultView {
@@ -680,10 +680,9 @@ pub fn format_text(
             };
             let painted =
                 crate::color::paint(crate::color::status_style(prefix, opts.color), prefix);
-            // Tier comes from the requirement registry keyed on the row id.
-            // Unregistered ids (legacy per-audit rows, test fixtures) yield
-            // no suffix rather than panicking — the same tolerance
-            // `AuditResultView::from_row` applies for the JSON `tier` field.
+            // A row from an audit that covers no requirement is keyed by that
+            // audit's own id, so the registry gives it no tier and the line
+            // takes no suffix.
             let tier_suffix = crate::principles::registry::find(&r.id)
                 .map(|req| format!(" ({})", req.level.as_str()))
                 .unwrap_or_default();
@@ -802,9 +801,9 @@ fn format_text_raw(results: &[AuditResult]) -> String {
 /// emitted row so downstream consumers (AuditResultView, propagation) know
 /// the originating probe without a registry walk.
 ///
-/// Audits that declare no `covers()` rows produce a single passthrough
-/// entry keyed by their own id — preserves the legacy per-audit_id shape
-/// for audits not yet wired into the requirement registry.
+/// An audit that declares no `covers()` rows produces a single passthrough
+/// entry keyed by its own id. That id is not a requirement id, so the
+/// row's `tier` is null.
 pub fn fan_out_per_row(
     raw: &[AuditResult],
     catalog: &[Box<dyn Audit>],
@@ -850,7 +849,8 @@ pub fn fan_out_per_row(
 /// | `skip`            | `skip` (inherited indeterminacy)    |
 /// | `error`           | `error` (inherited indeterminacy)   |
 ///
-/// Rows with no registry entry (legacy / unknown ids) are left untouched.
+/// Rows with no registry entry, such as the row of an audit that covers no
+/// requirement, are left untouched.
 /// Rows whose antecedent did not produce a raw result (the antecedent
 /// probe didn't run this invocation, e.g., source-only mode) are left
 /// untouched — propagation needs an antecedent status to act on.
@@ -2044,8 +2044,7 @@ mod tests {
     #[test]
     fn fan_out_emits_passthrough_for_audits_without_covers() {
         // Audits that don't declare any covers() pass through as a single
-        // row keyed by audit.id() — preserves the legacy shape for any
-        // future audit not yet wired into the registry.
+        // row keyed by audit.id().
         let raw = vec![make_raw("orphan-audit", AuditStatus::Pass)];
         let catalog: Vec<Box<dyn crate::audit::Audit>> = vec![Box::new(FakeAudit {
             id: "orphan-audit",
@@ -2449,8 +2448,9 @@ mod tests {
 
     #[test]
     fn audit_result_view_tier_is_null_for_unknown_row_id() {
-        // Test fixtures with synthetic ids that don't exist in the registry
-        // surface as JSON null for tier — visible signal of inconsistency.
+        // An id the registry does not hold serializes `tier` as JSON null,
+        // whether it is the id of an audit that covers no requirement or a
+        // synthetic one like this fixture's.
         let r = make_raw("not-a-real-row-id", AuditStatus::Pass);
         let view = AuditResultView::from_row(&r, "some-audit");
         assert!(view.tier.is_none(), "got: {:?}", view.tier);

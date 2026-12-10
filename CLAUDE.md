@@ -296,10 +296,10 @@ Existing field semantics:
 - `read_not_destructive` (`src/audits/behavioral/force_yes.rs`) applies an entry that is lowercase and names a
   subcommand the top-level help lists. Any other entry is not applied, and the row's evidence says why; it never changes
   a status on its own. An entry for a listed subcommand whose name does not read as destructive has nothing to waive.
-- `ALWAYS_DESTRUCTIVE` (`src/audits/behavioral/destructive_ops.rs`) holds `delete`, `destroy`, `purge`, and `wipe`, which
-  P5 says a declaration cannot cover. An entry for one is refused, in any case and whether or not the help lists it, so
-  the subcommand stays in the destructive set and the row's evidence names the entry. It compares the whole name, so
-  `delete-key` stays open to a declaration.
+- `ALWAYS_DESTRUCTIVE` (`src/audits/behavioral/destructive_ops.rs`) holds `delete`, `destroy`, `purge`, and `wipe`,
+  which P5 says a declaration cannot cover. An entry for one is refused, in any case and whether or not the help lists
+  it, so the subcommand stays in the destructive set and the row's evidence names the entry. It compares the whole name,
+  so `delete-key` stays open to a declaration.
 - `AuditResultView.waivers` mirrors the carrier with `skip_serializing_if = "Vec::is_empty"`: absent from every row
   without a waiver, on any status. The carrier sits on `Mitigation` rather than as a new `AuditResult` field because
   every `Audit::run()` builds that struct literally. `evidence` on the variant is the Pass row's prose, and text mode
@@ -383,11 +383,17 @@ the same URL rules as the record's archive URL: `https://`, or loopback `http://
 `tests/skill_install.rs::hosted` runs against a loopback server in the debug profile only.
 
 **Envelope.** `skill-install` and `skill-update` envelopes carry `url`, `digest`, and `version` once the record was read
-and accepted. `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`. The reasons are
-`destination-not-empty`, `destination-is-file`, `home-not-set`, `curl-not-found`, `record-unreadable`, `record-invalid`,
-`download-failed`, `digest-mismatch`, and `package-invalid`. The dry-run `command` is `anc skill <verb> <host>`, and
-`would_succeed` covers both the record and the destination. `--all` makes one record request and one archive request for
-every host.
+and accepted. `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`, and `1`, the status
+`anc` exits with, on `write-failed`. The reasons are `destination-not-empty`, `destination-is-file`, `home-not-set`,
+`curl-not-found`, `record-unreadable`, `record-invalid`, `download-failed`, `digest-mismatch`, `package-invalid`, and
+`write-failed`: a write that failed while staging or swapping (`stage::WriteError`), whose envelope names the `path` it
+was creating or moving. Every error envelope carries a `message` and a `next_step` (`json_error::NextStep`) whose
+`command` is the invocation that failed, with `--dry-run` on a dry run. Its `action` is `retry` on `record-unreadable`
+and `download-failed`, `report-issue` on `record-invalid`, `digest-mismatch`, and `package-invalid`, and
+`fix-environment` on every other reason. A success carries neither. An I/O failure outside staging and swapping, such as
+reading the destination or creating the download file beside it, is an `AppError`: exit 2, with an `app-error` envelope
+on stderr under `--output json`. The dry-run `command` is `anc skill <verb> <host>`, and `would_succeed` covers both the
+record and the destination. `--all` makes one record request and one archive request for every host.
 
 **Rules for changes touching skill install:**
 

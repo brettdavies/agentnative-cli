@@ -24,6 +24,7 @@ const CLOSED_REASONS: &[&str] = &[
     "download-failed",
     "digest-mismatch",
     "package-invalid",
+    "write-failed",
 ];
 
 /// A record URL nothing listens on, so a test that reaches the record step
@@ -57,7 +58,9 @@ fn cmd_with_home(home: &Path) -> Command {
 }
 
 /// Runs `command` and returns its exit code and the JSON envelope it
-/// printed. An error envelope's `reason` must come from the closed set.
+/// printed. An error envelope's `reason` must come from the closed set, and
+/// it carries a `message` and a `next_step` that repeats the invocation; a
+/// success carries neither.
 fn run_json(command: &mut Command) -> (Option<i32>, Value) {
     let out = command.output().expect("anc spawn");
     let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
@@ -72,6 +75,41 @@ fn run_json(command: &mut Command) -> (Option<i32>, Value) {
         assert!(
             CLOSED_REASONS.contains(&reason),
             "reason {reason:?} is outside the closed set"
+        );
+        assert!(v["message"].is_string(), "{v}");
+        let step = &v["next_step"];
+        assert!(
+            ["retry", "report-issue", "fix-environment"]
+                .contains(&step["action"].as_str().unwrap_or("")),
+            "{v}"
+        );
+        let command = step["command"].as_str().expect("next_step.command");
+        let verb = v["action"]
+            .as_str()
+            .unwrap_or("")
+            .trim_start_matches("skill-");
+        let dry_run = if v["mode"] == "dry-run" {
+            " --dry-run"
+        } else {
+            ""
+        };
+        assert_eq!(
+            command,
+            format!(
+                "anc skill {verb}{dry_run} {}",
+                v["host"].as_str().unwrap_or("")
+            )
+        );
+        assert!(
+            step["docs"]
+                .as_str()
+                .is_some_and(|d| d.starts_with("https://")),
+            "{v}"
+        );
+    } else {
+        assert!(
+            v.get("message").is_none() && v.get("next_step").is_none(),
+            "{v}"
         );
     }
     (out.status.code(), v)
@@ -1662,5 +1700,63 @@ mod hosted {
             read(&dest.join("SKILL.md")).as_deref(),
             Some("# installed\n")
         );
+    }
+
+    /// A staging write that fails is `write-failed`: the envelope names the
+    /// path it could not write and the exit code, and the destination keeps
+    /// what it held. The destination is a link to an empty directory whose
+    /// parent is read-only, so the download beside the link succeeds and the
+    /// staging directory beside the link's target cannot be created.
+    #[cfg(unix)]
+    #[test]
+    fn a_staging_write_that_fails_is_write_failed_and_names_its_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let outside = tempfile::tempdir().expect("tempdir");
+        let target = outside.path().join("agent-native-cli");
+        std::fs::create_dir(&target).expect("mkdir target");
+        let skills = home.path().join(".claude/skills");
+        std::fs::create_dir_all(&skills).expect("mkdir skills");
+        std::os::unix::fs::symlink(&target, skills.join("agent-native-cli")).expect("symlink");
+        let server = serve(archive(&package()));
+        let chmod = |mode| {
+            std::fs::set_permissions(outside.path(), std::fs::Permissions::from_mode(mode))
+                .expect("chmod")
+        };
+        chmod(0o555);
+        if std::fs::create_dir(outside.path().join("probe")).is_ok() {
+            chmod(0o755);
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+
+        let out = anc(home.path(), &server)
+            .args(["skill", "install", "claude_code", "--output", "json"])
+            .output()
+            .expect("anc spawn");
+
+        chmod(0o755);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let v: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|e| panic!("envelope is not JSON: {e}; stderr={stderr}"));
+        assert_eq!(out.status.code(), Some(1), "{v} stderr={stderr}");
+        assert_eq!(v["status"], "error");
+        assert_eq!(v["reason"], "write-failed");
+        assert_eq!(v["exit_code"], 1);
+        let outside = std::fs::canonicalize(outside.path()).expect("canonicalize");
+        let path = v["path"].as_str().expect("the envelope names the path");
+        assert!(Path::new(path).starts_with(&outside), "{path}");
+        assert!(
+            v["message"].as_str().expect("message").contains(path),
+            "{v}"
+        );
+        assert_eq!(v["next_step"]["action"], "fix-environment");
+        assert_eq!(v["next_step"]["command"], "anc skill install claude_code");
+        assert_eq!(
+            std::fs::read_dir(&target).expect("read target").count(),
+            0,
+            "the destination was left empty"
+        );
+        assert_eq!(skills_dir_entries(home.path()), ["agent-native-cli"]);
     }
 }

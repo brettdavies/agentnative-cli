@@ -5,11 +5,49 @@
 //! The package is written to a hidden sibling of the destination, so the
 //! swap is a rename within one directory.
 
+use std::fmt;
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use super::archive::PackageFile;
+
+/// A write beside the destination that failed: the path it was creating or
+/// moving, and a sentence saying what failed and where the install is.
+#[derive(Debug)]
+pub struct WriteError {
+    pub path: PathBuf,
+    pub message: String,
+}
+
+impl WriteError {
+    fn new(path: &Path, message: String) -> Self {
+        WriteError {
+            path: path.to_path_buf(),
+            message,
+        }
+    }
+
+    /// A write that failed before anything reached the destination.
+    pub fn unchanged(path: &Path, e: io::Error) -> Self {
+        let message = format!(
+            "could not write {}, so the destination was left unchanged: {e}",
+            path.display()
+        );
+        WriteError::new(path, message)
+    }
+}
+
+/// Maps an I/O error from a write to `path` into a [`WriteError`].
+fn at(path: &Path) -> impl FnOnce(io::Error) -> WriteError + '_ {
+    move |e| WriteError::unchanged(path, e)
+}
+
+impl fmt::Display for WriteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
 
 /// A hidden sibling of `dest` for one step of an install, named for this
 /// process so two runs side by side do not share it.
@@ -46,20 +84,21 @@ pub fn create_exclusive(path: &Path) -> io::Result<()> {
 /// Writes `files` into a new directory at `staging`. Every path was checked
 /// by the archive reader, so each stays inside `staging`. A file that exists
 /// already is an error.
-pub fn write_package(files: &[PackageFile], staging: &Path) -> io::Result<()> {
-    clear(staging)?;
-    fs::create_dir(staging)?;
+pub fn write_package(files: &[PackageFile], staging: &Path) -> Result<(), WriteError> {
+    clear(staging).map_err(at(staging))?;
+    fs::create_dir(staging).map_err(at(staging))?;
     for file in files {
         let target = staging.join(&file.path);
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent).map_err(at(parent))?;
         }
         let mut out = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&target)?;
-        out.write_all(&file.data)?;
-        set_mode(&out, file.executable)?;
+            .open(&target)
+            .map_err(at(&target))?;
+        out.write_all(&file.data).map_err(at(&target))?;
+        set_mode(&out, file.executable).map_err(at(&target))?;
     }
     Ok(())
 }
@@ -85,23 +124,47 @@ fn set_mode(_file: &fs::File, _executable: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn context(kind: io::ErrorKind, message: String) -> io::Error {
-    io::Error::new(kind, message)
+/// Puts `staging` at `dest`, where nothing is installed: `dest` is absent,
+/// or an empty directory, which is removed first.
+pub fn move_in(staging: &Path, dest: &Path, empty_dir: bool) -> Result<(), WriteError> {
+    if empty_dir {
+        fs::remove_dir(dest).map_err(|e| {
+            WriteError::new(
+                dest,
+                format!(
+                    "could not replace the empty directory at {}, so it was left unchanged: {e}",
+                    dest.display()
+                ),
+            )
+        })?;
+    }
+    fs::rename(staging, dest).map_err(|e| {
+        WriteError::new(
+            dest,
+            format!(
+                "could not move the new install into {}: {e}",
+                dest.display()
+            ),
+        )
+    })
 }
 
 /// Puts `staging` in place of the install at `dest`. The install moves to
 /// `aside` first, and is deleted only once `staging` is in place. When the
 /// swap fails the install is moved back, and the error says where it is if
 /// even that fails. `rename` is a parameter so a test can fail one of the moves.
+///
+/// The error's path is `dest` when the install is there, and `aside` when it
+/// could not be moved back.
 pub fn swap_in(
     staging: &Path,
     dest: &Path,
     aside: &Path,
     rename: impl Fn(&Path, &Path) -> io::Result<()>,
-) -> io::Result<()> {
+) -> Result<(), WriteError> {
     rename(dest, aside).map_err(|e| {
-        context(
-            e.kind(),
+        WriteError::new(
+            dest,
             format!(
                 "could not move the install at {} aside to {}, so it was left unchanged: {e}",
                 dest.display(),
@@ -111,15 +174,15 @@ pub fn swap_in(
     })?;
     if let Err(e) = rename(staging, dest) {
         return match rename(aside, dest) {
-            Ok(()) => Err(context(
-                e.kind(),
+            Ok(()) => Err(WriteError::new(
+                dest,
                 format!(
                     "could not move the new install into {}, so the install was restored: {e}",
                     dest.display()
                 ),
             )),
-            Err(restore) => Err(context(
-                restore.kind(),
+            Err(_) => Err(WriteError::new(
+                aside,
                 format!(
                     "the update failed ({e}) and could not move the install back to {}. The install is at {}; move it back to {} once nothing is there.",
                     dest.display(),
@@ -303,6 +366,34 @@ mod tests {
             "{err}"
         );
         assert_eq!(names(&dest), ["old"]);
+    }
+
+    /// A failed swap names the install's path while the install is there,
+    /// and the path it was moved aside to when it could not be moved back.
+    #[test]
+    fn a_failed_swap_names_where_the_install_is() {
+        for (case, at_aside) in [("aside", false), ("move in", false), ("restore", true)] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let (dest, staging, aside) = install_and_staging(tmp.path());
+            let blocked = match case {
+                "aside" => vec![dest.clone()],
+                "move in" => vec![staging.clone()],
+                _ => vec![staging.clone(), aside.clone()],
+            };
+            let rename = move |from: &Path, to: &Path| {
+                if blocked.iter().any(|b| b == from) {
+                    Err(io::Error::from(io::ErrorKind::PermissionDenied))
+                } else {
+                    fs::rename(from, to)
+                }
+            };
+
+            let err = swap_in(&staging, &dest, &aside, rename).expect_err(case);
+
+            let install = if at_aside { &aside } else { &dest };
+            assert_eq!(&err.path, install, "{case}");
+            assert_eq!(names(&err.path), ["old"], "{case}");
+        }
     }
 
     #[test]

@@ -635,18 +635,11 @@ impl Frame {
 
 type DestCheck = fn(&Path) -> Result<DestinationStatus, AppError>;
 
-/// Compute the install envelope: dry run (reads the record, writes nothing)
-/// or the install itself. Internal I/O failures that don't fit the typed
-/// reason taxonomy (e.g., `DestReadFailed` from a permission-denied
-/// `read_dir`) propagate as `AppError`; `run_hosts` renders them on stderr
-/// and exits 2 (internal-error reserved per P4).
-pub fn compute_install_envelope(
-    host: SkillHost,
-    dry_run: bool,
-) -> Result<InstallEnvelope, AppError> {
-    install_one(host, dry_run, &PackageSource::new())
-}
-
+/// The install envelope: dry run (reads the record, writes nothing) or the
+/// install itself. Internal I/O failures that don't fit the typed reason
+/// taxonomy (e.g., `DestReadFailed` from a permission-denied `read_dir`)
+/// propagate as `AppError`; `run_hosts` renders them on stderr and exits 2
+/// (internal-error reserved per P4).
 fn install_one(
     host: SkillHost,
     dry_run: bool,
@@ -719,7 +712,7 @@ fn envelope(
         Err(e) => return Err(e),
     };
 
-    // Step 3: the record. A dry run stops here.
+    // Step 3: the record.
     let record = match source.record()? {
         Ok(record) => record,
         Err(failure) => {
@@ -829,25 +822,13 @@ pub fn emit_result_json(env: &InstallEnvelope) -> String {
         .expect("InstallEnvelope serialization is infallible by construction")
 }
 
-/// Orchestrate the install pipeline for one host. Always emits an envelope
-/// (text or json) on stdout. Exit code is `0` for success, `1` for envelope
-/// errors (typed reason set), and `2` for an internal I/O failure, reported
-/// on stderr (internal-error reserved per P4).
-pub fn run_install(host: SkillHost, dry_run: bool, output: OutputFormat) -> Result<i32, AppError> {
-    Ok(run_hosts(
-        &[host],
-        Verb::Install,
-        dry_run,
-        output,
-        install_one,
-    ))
-}
-
 /// Multi-host wrapper exposed via the top-level `Install` verb (and the
 /// hidden `skill install` back-compat path). When `all` is set, iterates
-/// every entry in `KNOWN_HOSTS`; otherwise dispatches to `run_install` for
-/// the single host. Per-host failures are reported in the result stream
-/// but do not abort the run — the exit code is the worst observed.
+/// every entry in `KNOWN_HOSTS`; otherwise runs the single host. Exit code
+/// is `0` for success, `1` for envelope errors (typed reason set), and `2`
+/// for an internal I/O failure, reported on stderr (internal-error reserved
+/// per P4). Per-host failures are reported in the result stream but do not
+/// abort the run — the exit code is the worst observed.
 pub fn run_install_multi(
     host: Option<SkillHost>,
     all: bool,
@@ -860,7 +841,13 @@ pub fn run_install_multi(
                 "missing target host; pass <host> or --all"
             )));
         };
-        return run_install(host, dry_run, output);
+        return Ok(run_hosts(
+            &[host],
+            Verb::Install,
+            dry_run,
+            output,
+            install_one,
+        ));
     }
     Ok(run_for_all_hosts(
         Verb::Install,
@@ -970,7 +957,7 @@ fn emit_envelope(envelope: &InstallEnvelope, output: OutputFormat) {
     }
 }
 
-/// Compute the update envelope: same shape as install, but the action
+/// The update envelope: same shape as install, but the action
 /// label switches to `skill-update` and an installed bundle at the resolved
 /// destination is replaced.
 ///
@@ -982,13 +969,6 @@ fn emit_envelope(envelope: &InstallEnvelope, output: OutputFormat) {
 /// destination holds when the command runs, so an update that replaces an
 /// install reads `non-empty-dir` and one that creates it reads `absent`; a
 /// dry run over an installed bundle reports that status and would succeed.
-pub fn compute_update_envelope(
-    host: SkillHost,
-    dry_run: bool,
-) -> Result<InstallEnvelope, AppError> {
-    update_one(host, dry_run, &PackageSource::new())
-}
-
 fn update_one(
     host: SkillHost,
     dry_run: bool,

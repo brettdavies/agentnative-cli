@@ -159,13 +159,13 @@ domain_verbs = ["post", "like", "repost", "timeline"]
 ### The settings
 
 `json_probe`: `p2-must-output-flag` accepts `--output`, a `--format` or `--output-format` whose definition names `json`,
-and the `--json` and `--jsonl` aliases the spec names, when an option definition in the help declares one. It checks the
-flag by passing `json` to it (an alias goes alone), spelled as the help prints it, beside `--help` and `--version`, the
-only calls `anc` makes unprompted. A `--json` that takes a value, such as a field list, is not the alias. Most tools
-answer those calls in text, and then the row is `skip`: `anc` could not check, so the row is not scored. A declared
-probe is the call `anc` runs instead, exactly as written: no shell, with the timeout, closed stdin, and `NO_COLOR=1` of
-every other probe. The row passes when the call exits 0 and its stdout parses as JSON, and fails otherwise, with
-evidence naming the call and the file:
+and the `--json` and `--jsonl` aliases the spec names, when an option definition in the help declares one. It checks
+the flag by passing `json` to it (an alias goes alone), spelled as
+the help prints it, beside `--help` and `--version`, the only calls `anc` makes unprompted. A `--json` that takes a
+value, such as a field list, is not the alias. Most tools answer those calls in text, and then the row is `skip`: `anc`
+could not check, so the row is not scored. A declared probe is the call `anc` runs instead, exactly as written: no
+shell, with the timeout, closed stdin, and `NO_COLOR=1` of every other probe. The row passes when the call exits 0 and
+its stdout parses as JSON, and fails otherwise, with evidence naming the call and the file:
 `` `kubectl version --client -o json` printed JSON; probe declared via .anc.toml [p2].json_probe ``. Declare a call that
 only reads and exits on its own; `kubectl version -o json` contacts a cluster and exits 1 without one, while
 `version --client` stays local. A probe that prints JSON also shows `p2-must-schema-print` that the tool emits
@@ -514,9 +514,9 @@ The token goes only to the endpoint's handshake and session requests (`Authoriza
 the endpoint sits on a declared host that confirms it, and never to a declared host's documents, the RFC 9728 metadata,
 a listed authorization server, any other check, or a redirect to another origin. Whether the endpoint requires sign-in
 is still decided from what a client without a token is answered: the run asks the two handshakes again without the
-token, and the `mcp-auth-enforced` row sends its `tools/list` without one. The scorecard records
-`vantage.credentialed: true` and never the token, which no output, evidence line, or error prints. Every process anc
-starts, an audited binary or a `git clone` included, runs without `ANC_WEB_TOKEN`.
+token, and the `mcp-auth-enforced` row sends its `tools/list` without one. The scorecard records `vantage.credentialed:
+true` and never the token, which no output, evidence line, or error prints. Every process anc starts, an audited binary
+or a `git clone` included, runs without `ANC_WEB_TOKEN`.
 
 A token that is empty (`empty-token`), or holds whitespace, a control character, or non-ASCII (`invalid-token`), ends
 the run before any request goes out, exit 2. `--token-stdin` refuses a terminal stdin (`token-stdin-terminal`) rather
@@ -872,9 +872,9 @@ the code it returns and what earned it.
 | 2    | Failures present: a MUST check missed, or a usage error                                                           |
 | 3    | Could not check: the target was unreachable, an audit or probe errored or was cut short, or every check was `n_a` |
 
-On the web path, a status becomes a warning or a failure through the tier the check carries: a MUST miss fails, a SHOULD
-or MAY miss warns. On `anc audit`, each audit reports `fail` or `warn` itself; an audit that errored returns 3 even when
-another failed, and a suppressed (`--audit-profile`) or not-applicable audit counts toward no code.
+On the web path, a status becomes a warning or a failure through the tier the check carries: a MUST miss fails, a
+SHOULD or MAY miss warns. On `anc audit`, each audit reports `fail` or `warn` itself; an audit that errored returns 3
+even when another failed, and a suppressed (`--audit-profile`) or not-applicable audit counts toward no code.
 
 Exit 2 also covers usage errors (bare `anc`, an unknown flag, mutually exclusive flags, an unknown `--check` id). Agents
 distinguishing a usage error from a check failure should parse `stderr`, where a usage error prints `Usage:` in text

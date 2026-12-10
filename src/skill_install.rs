@@ -314,14 +314,17 @@ impl Failure {
         ))
     }
 
-    fn destination_not_empty(verb: Verb, host: &str, dest: &str) -> Self {
-        Failure::DestinationNotEmpty(match verb {
-            Verb::Install => format!(
-                "{dest} already holds files, so nothing was written; `anc skill update {host}` replaces a skill install there, and any other path has to be moved away first"
-            ),
-            Verb::Update => format!(
-                "{dest} holds files and is not a directory holding a skill install, so nothing was written; move it away and run the command again"
-            ),
+    /// `installed` is set when `dest` holds a skill install that `anc skill
+    /// update` would replace.
+    fn destination_not_empty(installed: bool, host: &str, dest: &str) -> Self {
+        Failure::DestinationNotEmpty(if installed {
+            format!(
+                "{dest} holds a skill install, so nothing was written; `anc skill update {host}` replaces it, and local edits there are lost"
+            )
+        } else {
+            format!(
+                "{dest} holds files that are not a skill install anc can replace, so nothing was written; move it away and run the command again"
+            )
         })
     }
 
@@ -641,8 +644,10 @@ fn envelope(
             // Without $HOME the resolved destination is unknown. Surface the
             // template (with its literal `~`); destination_status is
             // `absent` because the filesystem was never reached.
+            let failure = Failure::home_not_set(template);
+            failure.report();
             let frame = frame(template.to_string(), DestinationStatus::Absent);
-            return Ok(frame.envelope(Some(&Failure::home_not_set(template)), None));
+            return Ok(frame.envelope(Some(&failure), None));
         }
         Err(e) => return Err(e),
     };
@@ -654,11 +659,13 @@ fn envelope(
         Ok(s) => s,
         Err(AppError::DestIsFile { .. }) => {
             let failure = Failure::destination_is_file(&dest_str);
+            failure.report();
             let frame = frame(dest_str, DestinationStatus::File);
             return Ok(frame.envelope(Some(&failure), None));
         }
         Err(AppError::DestNotEmpty { .. }) => {
-            let failure = Failure::destination_not_empty(verb, host_str, &dest_str);
+            let failure = Failure::destination_not_empty(holds_bundle(&dest), host_str, &dest_str);
+            failure.report();
             let frame = frame(dest_str, DestinationStatus::NonEmptyDir);
             return Ok(frame.envelope(Some(&failure), None));
         }
@@ -719,7 +726,15 @@ fn stage_and_swap(
     replace: bool,
 ) -> Result<(), stage::WriteError> {
     if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| stage::WriteError::unchanged(parent, e))?;
+        fs::create_dir_all(parent).map_err(|e| {
+            stage::WriteError::new(
+                parent,
+                format!(
+                    "could not create {}, so the destination was left unchanged: {e}",
+                    parent.display()
+                ),
+            )
+        })?;
     }
     let staging = stage::sibling(target, "install");
     let _cleanup = stage::Cleanup(staging.clone());
@@ -1128,7 +1143,7 @@ mod tests {
         let cases = [
             (Failure::home_not_set("~/x"), "fix-environment"),
             (
-                Failure::destination_not_empty(Verb::Install, "codex", "/x"),
+                Failure::destination_not_empty(true, "codex", "/x"),
                 "fix-environment",
             ),
             (Failure::destination_is_file("/x"), "fix-environment"),

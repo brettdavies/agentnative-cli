@@ -21,26 +21,27 @@ pub struct WriteError {
 }
 
 impl WriteError {
-    fn new(path: &Path, message: String) -> Self {
+    pub fn new(path: &Path, message: String) -> Self {
         WriteError {
             path: path.to_path_buf(),
             message,
         }
     }
+}
 
-    /// A write that failed before anything reached the destination.
-    pub fn unchanged(path: &Path, e: io::Error) -> Self {
+/// Maps an I/O error from a write to `path`, in the staging directory that
+/// sits in `dir`, into a [`WriteError`]. The message names `dir` because the
+/// staging directory is removed before anyone reads it, and `dir` is the
+/// directory that has to be writable and have space.
+fn at<'a>(path: &'a Path, dir: &'a Path) -> impl FnOnce(io::Error) -> WriteError + 'a {
+    move |e| {
         let message = format!(
-            "could not write {}, so the destination was left unchanged: {e}",
-            path.display()
+            "could not write {} in {}, so the destination was left unchanged: {e}",
+            path.display(),
+            dir.display()
         );
         WriteError::new(path, message)
     }
-}
-
-/// Maps an I/O error from a write to `path` into a [`WriteError`].
-fn at(path: &Path) -> impl FnOnce(io::Error) -> WriteError + '_ {
-    move |e| WriteError::unchanged(path, e)
 }
 
 impl fmt::Display for WriteError {
@@ -85,20 +86,21 @@ pub fn create_exclusive(path: &Path) -> io::Result<()> {
 /// by the archive reader, so each stays inside `staging`. A file that exists
 /// already is an error.
 pub fn write_package(files: &[PackageFile], staging: &Path) -> Result<(), WriteError> {
-    clear(staging).map_err(at(staging))?;
-    fs::create_dir(staging).map_err(at(staging))?;
+    let dir = staging.parent().unwrap_or(staging);
+    clear(staging).map_err(at(staging, dir))?;
+    fs::create_dir(staging).map_err(at(staging, dir))?;
     for file in files {
         let target = staging.join(&file.path);
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(at(parent))?;
+            fs::create_dir_all(parent).map_err(at(parent, dir))?;
         }
         let mut out = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&target)
-            .map_err(at(&target))?;
-        out.write_all(&file.data).map_err(at(&target))?;
-        set_mode(&out, file.executable).map_err(at(&target))?;
+            .map_err(at(&target, dir))?;
+        out.write_all(&file.data).map_err(at(&target, dir))?;
+        set_mode(&out, file.executable).map_err(at(&target, dir))?;
     }
     Ok(())
 }

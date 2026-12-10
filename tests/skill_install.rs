@@ -1019,6 +1019,46 @@ mod hosted {
         assert_eq!(hits(&server), ["/skill.json", ARCHIVE_PATH]);
     }
 
+    /// A host after the first whose directory cannot be written is the same
+    /// error as the first: it reads the package `--all` already downloaded,
+    /// and still reports `app-error`, never a stdout envelope.
+    #[cfg(unix)]
+    #[test]
+    fn all_hosts_report_an_unwritable_directory_alike_after_the_first() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let codex = home.path().join(".codex");
+        std::fs::create_dir(&codex).expect("mkdir");
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        let writable = std::fs::create_dir(codex.join("probe")).is_ok();
+        let server = serve(archive(&package()));
+
+        let out = anc(home.path(), &server)
+            .args(["skill", "install", "--all", "--output", "json"])
+            .output()
+            .expect("anc spawn");
+
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        if writable {
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "stderr: {stderr}");
+        assert!(stderr.contains("\"app-error\""), "stderr: {stderr}");
+        let stdout = String::from_utf8(out.stdout).expect("utf-8");
+        let hosts: Vec<Value> = serde_json::Deserializer::from_str(&stdout)
+            .into_iter::<Value>()
+            .map(|v| v.expect("envelope")["host"].clone())
+            .collect();
+        assert!(!hosts.contains(&Value::from("codex")), "{stdout}");
+        assert!(
+            home.path()
+                .join(".claude/skills/agent-native-cli/SKILL.md")
+                .is_file()
+        );
+    }
+
     /// An invalid package under `--all` is refused for every host, with one
     /// download.
     #[test]

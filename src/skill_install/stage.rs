@@ -21,7 +21,7 @@ pub struct WriteError {
 }
 
 impl WriteError {
-    pub fn new(path: &Path, message: String) -> Self {
+    fn new(path: &Path, message: String) -> Self {
         WriteError {
             path: path.to_path_buf(),
             message,
@@ -396,6 +396,25 @@ mod tests {
             assert_eq!(&err.path, install, "{case}");
             assert_eq!(names(&err.path), ["old"], "{case}");
         }
+    }
+
+    /// A move into an empty destination that cannot remove it leaves it as
+    /// it was, and one whose rename fails names the destination.
+    #[test]
+    fn a_failed_move_in_names_the_destination() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (dest, staging, _) = install_and_staging(tmp.path());
+
+        let err = move_in(&staging, &dest, true).expect_err("dest is not empty");
+
+        assert_eq!(err.path, dest);
+        assert!(err.message.contains("left unchanged"), "{err}");
+        assert_eq!(names(&dest), ["old"]);
+
+        let absent = tmp.path().join("absent");
+        let err = move_in(&tmp.path().join("missing"), &absent, false).expect_err("no staging");
+
+        assert_eq!(err.path, absent);
     }
 
     #[test]

@@ -204,9 +204,11 @@ pub fn check_destination(path: &Path) -> Result<DestinationStatus, AppError> {
 /// - `message` and `next_step` — present on error only. `message` says what
 ///   failed; `next_step.command` is the invocation that failed, with
 ///   `--dry-run` on a dry run, and `next_step.action` says when to run it:
-///   `retry` (`record-unreadable`, `download-failed`), `report-issue`
-///   (`record-invalid`, `digest-mismatch`, `package-invalid`), or
-///   `fix-environment` (every other reason).
+///   `retry` (`record-unreadable` and `download-failed` on a `curl` exit a
+///   later run can clear: 5, 6, 7, 18, 22, 28, 52, 55, 56, 92),
+///   `report-issue` (`record-invalid`, `digest-mismatch`, `package-invalid`,
+///   and a refused redirect, `curl` exit 47), or `fix-environment` (every
+///   other reason and `curl` exit).
 /// - `url`, `digest`, `version` — the archive URL, its SHA-256, and the
 ///   package version, present once the record was read and accepted.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -251,6 +253,15 @@ const STATUS_ERROR: &str = "error";
 
 /// The status `anc skill` exits with on an envelope error.
 const EXIT_ENVELOPE_ERROR: i32 = 1;
+
+/// `curl` exit statuses a later run can clear: no proxy or host name
+/// resolved, no connection, a timeout, a transfer cut short, and 22, an HTTP
+/// error status, which includes a 429 or a 5xx.
+const CURL_TRANSIENT: &[i32] = &[5, 6, 7, 18, 22, 28, 52, 55, 56, 92];
+
+/// `curl`'s exit status for a redirect `--max-redirs 0` refused: the site
+/// serves the record or archive from somewhere it should not.
+const CURL_REDIRECT_REFUSED: i32 = 47;
 
 /// Which verb the envelope answers.
 #[derive(Clone, Copy)]
@@ -385,12 +396,16 @@ impl Failure {
     }
 
     /// What to do next: `command` is `invocation`, the one that failed, and
-    /// the action says when to run it.
+    /// the action says when to run it. A `curl` failure is `retry` only when
+    /// a later run can clear it; any other, such as a TLS trust failure or a
+    /// local write error, needs this machine changed first.
     fn next_step(&self, invocation: String) -> NextStep {
         match self {
-            Failure::RecordUnreadable(..) | Failure::DownloadFailed(..) => {
-                NextStep::skill_retry(invocation)
-            }
+            Failure::RecordUnreadable(code, _) | Failure::DownloadFailed(code, _) => match *code {
+                c if CURL_TRANSIENT.contains(&c) => NextStep::skill_retry(invocation),
+                CURL_REDIRECT_REFUSED => NextStep::report_issue(invocation),
+                _ => NextStep::fix_environment(invocation),
+            },
             Failure::RecordInvalid(_) | Failure::DigestMismatch(_) | Failure::PackageInvalid(_) => {
                 NextStep::report_issue(invocation)
             }
@@ -476,15 +491,13 @@ fn load_record() -> Result<Result<Record, Failure>, AppError> {
     }
 }
 
-/// Downloads the archive `record` names into a file beside `dest`, checks
-/// its length and SHA-256 against the record, and reads it under the
-/// archive rules. The file is removed on every path out.
+/// Downloads the archive `record` names into a file beside `dest`, whose
+/// parent `place` created, checks its length and SHA-256 against the record,
+/// and reads it under the archive rules. The file is removed on every path
+/// out.
 fn load_package(record: &Record, dest: &Path) -> Result<Result<Package, Failure>, AppError> {
     let download = stage::sibling(dest, "download");
     let _cleanup = stage::Cleanup(download.clone());
-    if let Some(parent) = download.parent() {
-        fs::create_dir_all(parent).map_err(|e| unchanged(e, dest))?;
-    }
     stage::create_exclusive(&download).map_err(|e| unchanged(e, dest))?;
     match fetch::download(&record.url, record.size, &download) {
         Ok(()) => {}
@@ -702,6 +715,11 @@ fn place(
     status: DestinationStatus,
     replace: bool,
 ) -> Result<Result<(), Failure>, AppError> {
+    // Every host creates its own parent here, before the package that `--all`
+    // shares is read, so an unwritable parent is the same error for each.
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| unchanged(e, dest))?;
+    }
     let package = match source.package(record, dest)? {
         Ok(package) => package,
         Err(failure) => return Ok(Err(failure.clone())),
@@ -725,17 +743,6 @@ fn stage_and_swap(
     status: DestinationStatus,
     replace: bool,
 ) -> Result<(), stage::WriteError> {
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| {
-            stage::WriteError::new(
-                parent,
-                format!(
-                    "could not create {}, so the destination was left unchanged: {e}",
-                    parent.display()
-                ),
-            )
-        })?;
-    }
     let staging = stage::sibling(target, "install");
     let _cleanup = stage::Cleanup(staging.clone());
     stage::write_package(files, &staging)?;
@@ -1150,6 +1157,11 @@ mod tests {
             (Failure::CurlNotFound, "fix-environment"),
             (Failure::RecordUnreadable(7, String::new()), "retry"),
             (Failure::DownloadFailed(22, String::new()), "retry"),
+            (Failure::RecordUnreadable(47, String::new()), "report-issue"),
+            (
+                Failure::DownloadFailed(60, String::new()),
+                "fix-environment",
+            ),
             (Failure::RecordInvalid("x".into()), "report-issue"),
             (Failure::DigestMismatch("x".into()), "report-issue"),
             (Failure::PackageInvalid("x".into()), "report-issue"),

@@ -389,11 +389,14 @@ and accepted. `exit_code` is `curl`'s exit status on `record-unreadable` and `do
 `write-failed`: a write that failed while staging or swapping (`stage::WriteError`), whose envelope names the `path` it
 was creating or moving. Every error envelope carries a `message` and a `next_step` (`json_error::NextStep`) whose
 `command` is the invocation that failed, with `--dry-run` on a dry run. Its `action` is `retry` on `record-unreadable`
-and `download-failed`, `report-issue` on `record-invalid`, `digest-mismatch`, and `package-invalid`, and
-`fix-environment` on every other reason. A success carries neither. An I/O failure outside staging and swapping, such as
-reading the destination or creating the download file beside it, is an `AppError`: exit 2, with an `app-error` envelope
-on stderr under `--output json`. The dry-run `command` is `anc skill <verb> <host>`, and `would_succeed` covers both the
-record and the destination. `--all` makes one record request and one archive request for every host.
+and `download-failed` when `curl`'s exit is one a later run can clear (`CURL_TRANSIENT`), `report-issue` on
+`record-invalid`, `digest-mismatch`, `package-invalid`, and a refused redirect (exit 47), and `fix-environment` on every
+other reason and `curl` exit. A success carries neither. An I/O failure outside staging and swapping, such as reading the
+destination, creating its parent directory, or creating the download file beside it, is an `AppError`: exit 2, with an
+`app-error` envelope on stderr under `--output json`. `place` creates the parent for each host before it reads the
+package `--all` shares, so an unwritable parent is that error for every host. The dry-run `command` is
+`anc skill <verb> <host>`, and `would_succeed` covers both the record and the destination. `--all` makes one record
+request and one archive request for every host.
 
 **Rules for changes touching skill install:**
 

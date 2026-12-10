@@ -68,7 +68,9 @@ anc skill install opencode      # ~/.config/opencode/skills/agent-native-cli
 `anc skill update <host>` replaces an install with the current package, so local edits in the install directory are
 lost. `anc skill install --all` and `anc skill update --all` cover every host from one download.
 
-Inspect the command before running it. A dry run reads the record, prints the command, and writes nothing:
+Inspect the command before running it. A dry run reads the record, checks that the install could write where it goes,
+prints the command, and writes nothing. On Windows the check covers only that each directory is one, and on every
+platform it leaves out free space and quota. A dry run that fails prints its error on stderr and nothing on stdout:
 
 ```bash
 anc skill install --dry-run claude_code
@@ -76,7 +78,8 @@ anc skill install --dry-run claude_code
 ```
 
 JSON output (modes `dry-run` and `install`, success and error) shares one envelope shape. Agents parse the same fields
-on every outcome:
+on every outcome. On a dry run, `would_succeed` says whether the install would go through, and a directory the install
+could not write in is `write-failed`, with a `message` that names the directory to make writable:
 
 ```bash
 anc skill install --dry-run claude_code --output json
@@ -89,9 +92,10 @@ The destinations are compiled into this binary; new hosts ship in the `anc` rele
 install failure names a `reason` (`curl-not-found`, `record-unreadable`, `record-invalid`, `download-failed`,
 `digest-mismatch`, `package-invalid`, `write-failed`, or a destination reason), and `AGENTS.md` § Skill install gives
 each one's retry answer. `write-failed` is a write that failed while the package was staged beside the destination,
-the directory it goes in included, or swapped in, and its envelope names the `path` it was writing. Every error
-envelope carries a `message` and a `next_step` whose `command` is `anc skill <verb> <host>` for the host that failed,
-without `--output` or `--all`; [Errors under `--output json`](#errors-under---output-json) lists the actions.
+the directory it goes in included, or swapped in, and its envelope names the `path` it was writing, or on a dry run
+the directory the write would be in. Every error envelope carries a `message` and a `next_step` whose `command` is
+`anc skill <verb> <host>` for the host that failed, without `--output` or `--all`;
+[Errors under `--output json`](#errors-under---output-json) lists the actions.
 
 ## Quick Start
 
@@ -896,17 +900,17 @@ Every error prints one JSON envelope on stderr: `kind` (`usage` or `runtime`), `
 and `anc skill update` print theirs on stdout instead, with the reason in `reason` and the same `message` and
 `next_step`. `next_step.action` is one of a closed set, and a newer release can add to it:
 
-| `action`          | Carries                                                                                                                                                                      | Raised by                                                                                                                                                                                            |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `show-help`       | `command`: the help of the subcommand the invocation reached, such as `anc audit --help`                                                                                     | parse errors, `missing-subcommand`, `app-error`, `invalid-ca-cert`, `empty-token`, `invalid-token`, `token-stdin-terminal`, `token-stdin-unreadable`                                                 |
-| `choose-bin`      | `template`: the invocation with `--bin <name>`; `candidates` holds one runnable command each                                                                                 | `binary-ambiguous`, `unknown-bin`                                                                                                                                                                    |
-| `rerun`           | `command`: the same invocation without `--bin`                                                                                                                               | `bin-needs-directory`                                                                                                                                                                                |
-| `retry`           | `command`: the same `anc web` target with `--verbose`, once the site is up, or the failed host's `anc skill` command, once `anc.dev` answers                                 | `target-unreachable`; `record-unreadable` and `download-failed` on a `curl` exit a later run can clear (5, 6, 7, 18, 22, 28, 52, 55, 56, 92)                                                         |
-| `fix-target`      | `command`: `anc web --help`, which shows the targets `anc web` accepts                                                                                                       | `invalid-target`, `insecure-scheme`                                                                                                                                                                  |
-| `list-checks`     | `command`: `anc emit web-checks`, every check id the build scores                                                                                                            | `unknown-check`                                                                                                                                                                                      |
-| `add-ca-cert`     | `template`: the same `anc web` target with `--ca-cert <FILE>`, the server CA's PEM file                                                                                      | `untrusted-certificate`                                                                                                                                                                              |
-| `fix-environment` | `command`: the failed host's `anc skill` command, to run once the change `message` names is made, such as setting `HOME`, installing `curl`, or making a directory writable  | `home-not-set`, `curl-not-found`, `destination-not-empty`, `destination-is-file`, `write-failed`, and any other `curl` exit on `record-unreadable` or `download-failed`, such as a TLS trust failure |
-| `report-issue`    | `command`: the failed host's `anc skill` command, to run once the hosted package is fixed or `anc` upgraded; `docs` is the site's issue tracker                              | `record-invalid`, `digest-mismatch`, `package-invalid`, and a redirect `curl` refused (exit 47)                                                                                                      |
+| `action`          | Carries                                                                                                                                                                     | Raised by                                                                                                                                                                                                                                                                        |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `show-help`       | `command`: the help of the subcommand the invocation reached, such as `anc audit --help`                                                                                    | parse errors, `missing-subcommand`, `app-error` (from `anc skill`, only when no host was named, as in `anc skill install` with neither a host nor `--all`), `invalid-ca-cert`, `empty-token`, `invalid-token`, `token-stdin-terminal`, `token-stdin-unreadable`                  |
+| `choose-bin`      | `template`: the invocation with `--bin <name>`; `candidates` holds one runnable command each                                                                                | `binary-ambiguous`, `unknown-bin`                                                                                                                                                                                                                                                |
+| `rerun`           | `command`: the same invocation without `--bin`                                                                                                                              | `bin-needs-directory`                                                                                                                                                                                                                                                            |
+| `retry`           | `command`: the same `anc web` target with `--verbose`, once the site is up, or the failed host's `anc skill` command, once `anc.dev` answers                                | `target-unreachable`; `record-unreadable` and `download-failed` on a `curl` exit a later run can clear (5, 6, 7, 18, 22, 28, 52, 55, 56, 92)                                                                                                                                     |
+| `fix-target`      | `command`: `anc web --help`, which shows the targets `anc web` accepts                                                                                                      | `invalid-target`, `insecure-scheme`                                                                                                                                                                                                                                              |
+| `list-checks`     | `command`: `anc emit web-checks`, every check id the build scores                                                                                                           | `unknown-check`                                                                                                                                                                                                                                                                  |
+| `add-ca-cert`     | `template`: the same `anc web` target with `--ca-cert <FILE>`, the server CA's PEM file                                                                                     | `untrusted-certificate`                                                                                                                                                                                                                                                          |
+| `fix-environment` | `command`: the failed host's `anc skill` command, to run once the change `message` names is made, such as setting `HOME`, installing `curl`, or making a directory writable | `home-not-set`, `curl-not-found`, `destination-not-empty`, `destination-is-file`, `write-failed`, an `app-error` at one `anc skill` host (such as an unreadable destination), and any other `curl` exit on `record-unreadable` or `download-failed`, such as a TLS trust failure |
+| `report-issue`    | `command`: the failed host's `anc skill` command, to run once the hosted package is fixed or `anc` upgraded; `docs` is the site's issue tracker                             | `record-invalid`, `digest-mismatch`, `package-invalid`, and a redirect `curl` refused (exit 47)                                                                                                                                                                                  |
 
 A step carries `command`, runnable as printed, or `template`, whose placeholder you fill; never both. `docs` links the
 README section that explains the error, or, on `report-issue`, the issue tracker to report it on. The offending input is

@@ -191,7 +191,7 @@ _arguments "${_arguments_options[@]}" : \
 '--output=[Output format for the result envelope]:OUTPUT:(text json)' \
 '--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
 '()--all[Install into every known host in one invocation]' \
-'--dry-run[Read the package record and print the install command, writing nothing. Captures cleanly via \`eval \$(anc skill install --dry-run <host>)\`]' \
+'--dry-run[Read the package record, check that the install could write where it goes, and print the install command, writing nothing. Captures cleanly via \`eval \$(anc skill install --dry-run <host>)\`]' \
 '-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
@@ -201,7 +201,7 @@ _arguments "${_arguments_options[@]}" : \
 '--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
-'::host -- Target host (claude_code, codex, cursor, opencode). Required unless `--all` is set:(claude_code codex cursor factory kiro opencode)' \
+'::host -- Target host. Required unless `--all` is set:(claude_code codex cursor factory kiro opencode)' \
 && ret=0
 ;;
 (update)
@@ -209,7 +209,7 @@ _arguments "${_arguments_options[@]}" : \
 '--output=[Output format for the result envelope]:OUTPUT:(text json)' \
 '--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
 '()--all[Refresh every known host in one invocation]' \
-'--dry-run[Read the package record and print the update command, writing nothing]' \
+'--dry-run[Read the package record, check that the update could write where it goes, and print the update command, writing nothing]' \
 '-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \

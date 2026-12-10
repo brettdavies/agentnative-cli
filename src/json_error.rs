@@ -14,7 +14,7 @@
 //! - error: `{"kind":"usage"|"runtime","error":"<reason>","message":"<full>",
 //!   "exit_code":2,"next_step":{"action":"<action>","command"|"template":"...",
 //!   "docs":"<url>"}}`, plus the offending value (`bin`, `path`, `command`,
-//!   `argument`, `value`)
+//!   `argument`, `value`), the `host` of an `anc skill` error,
 //!   and the `candidates` of a binary-selection error when they apply
 //! - help:  `{"kind":"help","data":"<text>"}`
 //! - version: `{"kind":"version","data":{"name":"...","version":"..."}}`

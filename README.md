@@ -915,7 +915,8 @@ and `anc skill update` print theirs on stdout instead, with the reason in `reaso
 
 A step carries `command`, runnable as printed, or `template`, whose placeholder you fill; never both. `docs` links the
 README section that explains the error, or, on `report-issue`, the issue tracker to report it on. The offending input is
-echoed beside the reason: `path` for `path-not-found`, `path-not-executable`, and `write-failed`, `command` for
+echoed beside the reason: `path` for `path-not-found`, `path-not-executable`, and `write-failed`, `host`, and the
+`path` it could not read when it names one, for an `app-error` at one `anc skill` host, `command` for
 `command-not-found`, `bin` for `unknown-bin` and `bin-needs-directory`, and `argument`
 and `value` for parse errors when the parser reports them and for every `anc web` error, where `value` is the target
 (the URL probed, for `target-unreachable` and `untrusted-certificate`), the `--check` id, or the `--ca-cert` file. A

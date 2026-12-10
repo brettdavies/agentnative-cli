@@ -536,6 +536,66 @@ fn an_unreadable_destination_names_the_hosts_command() {
     assert!(seen.iter().all(|a| a == "fix-environment"), "{seen:?}");
 }
 
+/// Runs `anc skill install <target> --output json` with the `claude_code`
+/// destination unreadable, and returns the one `app-error` envelope on
+/// stderr beside the destination as `anc` resolves it, or `None` when this
+/// user can read the directory anyway.
+#[cfg(unix)]
+fn app_error_at_an_unreadable_destination(target: &str) -> Option<(Value, String)> {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().expect("tempdir");
+    let dest = home.path().join(".claude/skills/agent-native-cli");
+    std::fs::create_dir_all(&dest).expect("mkdir");
+    let resolved = std::fs::canonicalize(&dest).expect("canonicalize");
+    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let readable = std::fs::read_dir(&dest).is_ok();
+    let out = cmd_with_home(home.path())
+        .args(["skill", "install", target, "--output", "json"])
+        .output()
+        .expect("anc spawn");
+    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    if readable {
+        eprintln!("skipped: an unreadable directory is readable for this user");
+        return None;
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    let errors: Vec<Value> = stderr
+        .lines()
+        .filter(|l| l.starts_with('{'))
+        .map(|l| serde_json::from_str(l).expect("envelope"))
+        .collect();
+    assert_eq!(errors.len(), 1, "{stderr}");
+    assert_eq!(errors[0]["error"], "app-error", "{stderr}");
+    Some((errors[0].clone(), resolved.display().to_string()))
+}
+
+/// An `app-error` at one host names that host and the path it could not
+/// read, and its message ends with what to do.
+#[cfg(unix)]
+#[test]
+fn an_app_error_names_its_host_and_path() {
+    let Some((envelope, dest)) = app_error_at_an_unreadable_destination("claude_code") else {
+        return;
+    };
+    assert_eq!(envelope["host"], "claude_code", "{envelope}");
+    assert_eq!(envelope["path"], dest.as_str(), "{envelope}");
+    let message = envelope["message"].as_str().expect("message");
+    assert!(message.ends_with("run the command again"), "{envelope}");
+}
+
+/// Under `--all`, the `app-error` names the host whose destination failed,
+/// so an agent can tell it from the hosts that ran.
+#[cfg(unix)]
+#[test]
+fn an_app_error_under_all_names_its_host_and_path() {
+    let Some((envelope, dest)) = app_error_at_an_unreadable_destination("--all") else {
+        return;
+    };
+    assert_eq!(envelope["host"], "claude_code", "{envelope}");
+    assert_eq!(envelope["path"], dest.as_str(), "{envelope}");
+}
+
 /// An update does not remove an install that is a link to a directory
 /// elsewhere: it stops at the populated destination, as an install does.
 #[cfg(unix)]

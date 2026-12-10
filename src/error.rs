@@ -17,10 +17,25 @@ pub enum AppError {
     #[error("destination directory is not empty: {path}")]
     DestNotEmpty { path: std::path::PathBuf },
 
-    #[error("failed to read destination at {path}: {source}")]
+    #[error(
+        "could not read the destination {path}, so it was left unchanged: {source}; once {path} can be read, run the command again"
+    )]
     DestReadFailed {
         path: std::path::PathBuf,
         #[source]
         source: std::io::Error,
     },
+}
+
+impl AppError {
+    /// The path the failed operation was reading, for the variants that name
+    /// one.
+    pub fn path(&self) -> Option<&std::path::Path> {
+        match self {
+            AppError::DestIsFile { path }
+            | AppError::DestNotEmpty { path }
+            | AppError::DestReadFailed { path, .. } => Some(path),
+            AppError::ProjectDetection(_) | AppError::Io(_) | AppError::MissingHome => None,
+        }
+    }
 }

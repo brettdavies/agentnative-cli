@@ -30,7 +30,8 @@ use crate::types::{
 /// rather than a round-trip to the site), `0.6` (7-status taxonomy:
 /// `opt_out` + `n_a` added to `status`; matching counters in `summary`;
 /// `tier` field on each result; one result per requirement-row instead of
-/// per-audit_id; antecedent propagation for conditional rows), `0.7`
+/// per-audit_id, except that an audit covering no requirement keeps one row
+/// under its own id; antecedent propagation for conditional rows), `0.7`
 /// (unchanged shape over `0.6` per the role-based validators handoff;
 /// reserved bump for the JSON-error envelope reframe), `0.8`
 /// (`using_domain_verbs` and `domain_match_count` optional fields on
@@ -76,9 +77,10 @@ pub const BADGE_BASE_URL: &str = "https://anc.dev";
 ///
 /// Per-result enum values in `results[].group` / `layer` / `confidence`
 /// stay snake_case via their `#[serde(rename_all = "snake_case")]`
-/// derives — they are a different contract (one row per audit) with
-/// broader consumer history, and share spelling with the Rust
-/// type-system identifiers they come from.
+/// derives — they are a different contract with broader consumer history,
+/// and share spelling with the Rust type-system identifiers they come from.
+/// `results[]` holds one row per requirement, except a row from an audit
+/// that covers no requirement, which is keyed by that audit's id.
 ///
 /// Consumers key on the exact string; never transform case.
 #[derive(Debug, Serialize)]
@@ -900,7 +902,8 @@ fn short_status_name(s: &AuditStatus) -> &'static str {
     }
 }
 
-/// Fan raw probe results out to per-requirement rows and apply antecedent
+/// Fan raw probe results out to per-requirement rows (an audit that covers no
+/// requirement keeps one row under its own id) and apply antecedent
 /// propagation. The shared derivation every output surface routes through —
 /// the JSON scorecard, the text renderer, the badge, and the process exit
 /// code all build their per-row set with this one function, so they cannot
@@ -933,7 +936,8 @@ pub struct RunMetadata {
 /// that produced `raw_results`.
 ///
 /// Pipeline (schema 0.6):
-///   raw probe results → fan out per requirement-row → antecedent
+///   raw probe results → fan out per requirement-row (an audit that covers
+///   no requirement keeps one row under its own id) → antecedent
 ///   propagation → JSON view. Audience and coverage_summary still consume
 ///   raw probe results (signal classification keys on audit_ids; coverage
 ///   counts requirements covered by the underlying probes).

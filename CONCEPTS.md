@@ -31,9 +31,10 @@ declared coverage, and a drift check fails when the published copy disagrees wit
 
 ### Scorecard
 
-The structured report one anc run produces for a target: a result row per Requirement with its status and evidence,
-totals, and a description of the tool, the run, and the target. Its shape evolves additively, and consumers detect newer
-fields rather than assume them.
+The structured report one anc run produces for a target: result rows with their status and evidence, totals, and a
+description of the tool, the run, and the target. A row is one Requirement's row, except a row from an Audit that covers
+none, which is keyed by that Audit's id. The scorecard's shape evolves additively, and consumers detect newer fields
+rather than assume them.
 
 The run description records when and how the scorecard was produced, so two scorecards of the same target always differ
 in those fields even when every result row is identical.

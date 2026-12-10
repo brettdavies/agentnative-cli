@@ -13,7 +13,8 @@
 //!
 //! - error: `{"kind":"usage"|"runtime","error":"<reason>","message":"<full>",
 //!   "exit_code":2,"next_step":{"action":"<action>","command"|"template":"...",
-//!   "docs":"<url>"}}`, plus the offending value (`bin`, `argument`, `value`)
+//!   "docs":"<url>"}}`, plus the offending value (`bin`, `path`, `command`,
+//!   `argument`, `value`)
 //!   and the `candidates` of a binary-selection error when they apply
 //! - help:  `{"kind":"help","data":"<text>"}`
 //! - version: `{"kind":"version","data":{"name":"...","version":"..."}}`
@@ -113,8 +114,8 @@ pub enum NextAction {
     /// `--verbose`, which reports each probe, or, when the hosted package
     /// could not be read, the failed host's `anc skill` command.
     Retry,
-    /// Pass a target `anc web` can read: `command` prints the forms it
-    /// accepts.
+    /// Pass a target the verb can use: `command` is `anc audit --help` or
+    /// `anc web --help`, which prints the forms that verb accepts.
     FixTarget,
     /// Pick a real check id: `command` lists every id this build scores.
     ListChecks,
@@ -167,6 +168,11 @@ impl NextStep {
 
     pub fn fix_target(command: String) -> Self {
         Self::web(NextAction::FixTarget, command)
+    }
+
+    /// [`NextAction::FixTarget`] for a target `anc audit` cannot use.
+    pub fn audit_fix_target(command: String) -> Self {
+        Self::with_command(NextAction::FixTarget, command, CLI_REFERENCE_DOCS)
     }
 
     pub fn list_checks(command: String) -> Self {

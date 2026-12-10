@@ -1107,6 +1107,75 @@ fn test_command_flag_unknown_binary_errors() {
         ));
 }
 
+/// The `next_step` of every unusable-target envelope.
+fn audit_fix_target_step() -> serde_json::Value {
+    serde_json::json!({
+        "action": "fix-target",
+        "command": "anc audit --help",
+        "docs": CLI_REFERENCE_DOCS,
+    })
+}
+
+#[test]
+fn a_missing_audit_path_is_path_not_found_with_the_path_as_given() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let envelope = error_envelope_of(cmd().current_dir(dir.path()).args([
+        "audit",
+        "./missing",
+        "--output",
+        "json",
+    ]));
+
+    assert_eq!(envelope["exit_code"], 2, "{envelope}");
+    assert_eq!(envelope["error"], "path-not-found", "{envelope}");
+    assert_eq!(envelope["path"], "./missing", "{envelope}");
+    assert_eq!(envelope["kind"], "usage", "{envelope}");
+    assert_eq!(envelope["next_step"], audit_fix_target_step(), "{envelope}");
+}
+
+#[test]
+fn a_command_not_on_path_is_command_not_found_with_the_name() {
+    let envelope = error_envelope(&[
+        "audit",
+        "--command",
+        "this-binary-does-not-exist-xyz-12345",
+        "--output",
+        "json",
+    ]);
+
+    assert_eq!(envelope["exit_code"], 2, "{envelope}");
+    assert_eq!(envelope["error"], "command-not-found", "{envelope}");
+    assert_eq!(
+        envelope["command"], "this-binary-does-not-exist-xyz-12345",
+        "{envelope}"
+    );
+    assert_eq!(envelope["kind"], "usage", "{envelope}");
+    assert_eq!(envelope["next_step"], audit_fix_target_step(), "{envelope}");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_file_without_execute_permission_is_path_not_executable_with_the_path_as_given() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("notes.txt");
+    std::fs::write(&file, "text").expect("write file");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    let envelope = error_envelope_of(cmd().current_dir(dir.path()).args([
+        "audit",
+        "./notes.txt",
+        "--output",
+        "json",
+    ]));
+
+    assert_eq!(envelope["exit_code"], 2, "{envelope}");
+    assert_eq!(envelope["error"], "path-not-executable", "{envelope}");
+    assert_eq!(envelope["path"], "./notes.txt", "{envelope}");
+    assert_eq!(envelope["kind"], "usage", "{envelope}");
+    assert_eq!(envelope["next_step"], audit_fix_target_step(), "{envelope}");
+}
+
 #[test]
 fn test_command_flag_conflicts_with_path() {
     // `anc audit --command ls .` — clap rejects both arguments.
@@ -1927,7 +1996,12 @@ const CLI_REFERENCE_DOCS: &str = "https://github.com/brettdavies/agentnative-cli
 
 /// The first stderr line of a failing `--output json` invocation, parsed.
 fn error_envelope(args: &[&str]) -> serde_json::Value {
-    let output = cmd().args(args).output().expect("spawn anc");
+    error_envelope_of(cmd().args(args))
+}
+
+/// The JSON error envelope `anc` prints on stderr, once it exits 2.
+fn error_envelope_of(anc: &mut Command) -> serde_json::Value {
+    let output = anc.output().expect("spawn anc");
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     let stderr = String::from_utf8(output.stderr).expect("utf8 stderr");
     let line = stderr.lines().next().expect("envelope on the first line");
@@ -1977,8 +2051,20 @@ fn a_missing_subcommand_envelope_points_at_the_top_level_help() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_runtime_error_envelope_points_at_the_subcommands_help() {
-    let envelope = error_envelope(&["audit", "/nonexistent/anc-target", "--output", "json"]);
+    // With no `which` on PATH, `--command` cannot be resolved at all: a
+    // runtime error, not one of the unusable-target reasons. Windows finds
+    // `where` in System32 whatever PATH holds.
+    let empty = tempfile::tempdir().expect("tempdir");
+    let envelope = error_envelope_of(cmd().env("PATH", empty.path()).args([
+        "audit",
+        "--command",
+        "ls",
+        "--output",
+        "json",
+    ]));
+    assert_eq!(envelope["error"], "app-error", "{envelope}");
     assert_eq!(envelope["kind"], "runtime", "{envelope}");
     assert_eq!(
         envelope["next_step"],

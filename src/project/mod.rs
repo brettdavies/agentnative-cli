@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
 
 use crate::anc_toml::ResolvedConfig;
@@ -123,32 +123,57 @@ impl std::fmt::Debug for Project {
     }
 }
 
+/// Why discovery could not use its target. The typed cases hold the path as
+/// it was given, before canonicalization.
+#[derive(Debug, thiserror::Error)]
+pub enum DiscoverError {
+    #[error("path does not exist: {}", .0.display())]
+    NotFound(PathBuf),
+    #[error("not an executable file: {}", .0.display())]
+    NotExecutable(PathBuf),
+    #[error(transparent)]
+    Other(#[from] anyhow::Error),
+}
+
 impl Project {
     /// Discover `path` with Rust builds in its own `target`.
     #[cfg(test)]
-    pub fn discover(path: &Path) -> Result<Project> {
+    pub fn discover(path: &Path) -> Result<Project, DiscoverError> {
         let root = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         Self::discover_in(path, false, &CargoTarget::at(root.join("target")))
     }
 
     /// Discover `path`; `include_tests` lets the package scan and the source
     /// walk enter `tests` directories.
-    pub fn discover_with_tests(path: &Path, include_tests: bool) -> Result<Project> {
+    pub fn discover_with_tests(path: &Path, include_tests: bool) -> Result<Project, DiscoverError> {
         Self::discover_in(path, include_tests, &CargoTarget::from_env())
     }
 
     /// Discover `path`, finding Rust builds where `cargo` puts them.
-    fn discover_in(path: &Path, include_tests: bool, cargo: &CargoTarget) -> Result<Project> {
-        let path = path
-            .canonicalize()
-            .with_context(|| format!("path does not exist: {}", path.display()))?;
+    fn discover_in(
+        given: &Path,
+        include_tests: bool,
+        cargo: &CargoTarget,
+    ) -> Result<Project, DiscoverError> {
+        let path = match given.canonicalize() {
+            Ok(path) => path,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Err(DiscoverError::NotFound(given.to_path_buf()));
+            }
+            Err(e) => return Err(anyhow!("cannot resolve path {}: {e}", given.display()).into()),
+        };
 
         let meta = fs::metadata(&path)
             .with_context(|| format!("cannot read metadata: {}", path.display()))?;
 
         if meta.is_file() {
             if !is_executable(&meta) {
-                bail!("not an executable file: {}", path.display());
+                return Err(DiscoverError::NotExecutable(given.to_path_buf()));
             }
             let runner = BinaryRunner::new(path.clone(), Duration::from_secs(5)).ok();
             return Ok(Project {

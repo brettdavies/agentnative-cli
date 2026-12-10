@@ -391,14 +391,14 @@ pub struct Summary {
 
 /// One row of `results[]` in the scorecard JSON.
 ///
-/// A row reports one requirement an audit covers: `id` is the requirement
-/// row id (matches `coverage/matrix.json` row IDs) and `tier` carries its
-/// RFC 2119 level (`must`/`should`/`may`) so downstream scoring consumers
-/// do not need a matrix join. An audit that covers no requirement reports
-/// one row keyed by its own id, with a null `tier`. `audit_id` is the probe
-/// that produced the row, preserved for provenance and so the site renderer
-/// / audience classifier can find the originating probe without a registry
-/// walk.
+/// A requirement row reports one requirement an audit covers: `id` is the
+/// requirement row id (matches `coverage/matrix.json` row IDs) and `tier`
+/// carries its RFC 2119 level (`must`/`should`/`may`) so downstream scoring
+/// consumers do not need a matrix join. An audit that covers no requirement
+/// reports one row keyed by its own id, with a null `tier`. `audit_id` is
+/// the probe that produced the row, preserved for provenance and so the site
+/// renderer / audience classifier can find the originating probe without a
+/// registry walk.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct AuditResultView {
@@ -481,7 +481,8 @@ impl AuditResultView {
 
     /// Construct from a fanned-out per-row result with explicit probe
     /// provenance. `audit_id` is the probe's `Audit::id()`; `r.id` is the
-    /// requirement row id.
+    /// requirement row id, or that same audit id for an audit that covers no
+    /// requirement.
     pub fn from_row(r: &AuditResult, audit_id: &str) -> Self {
         let (status, evidence) = match &r.status {
             AuditStatus::Pass => ("pass".to_string(), pass_row_evidence(r)),

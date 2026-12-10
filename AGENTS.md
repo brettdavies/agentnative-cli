@@ -259,8 +259,7 @@ spec adds, removes, or reworks a requirement, propagate to the relevant audit(s)
 
 **Resync cadence:** rerun `scripts/sync-spec.sh` after every new `agentnative-spec` tag. The script queries the remote
 for the latest `v*` tag automatically and falls back to a local checkout (`$HOME/dev/agentnative-spec` by default) if
-the remote is unreachable. The companion `repository_dispatch` from the spec's publish workflow is the canonical
-trigger; if a future GitHub Action opens a resync PR automatically, this script becomes that action's body.
+the remote is unreachable. The resync is manual.
 
 For iteration workflow, pressure-test protocol, and per-file structure of the spec itself, see
 [`agentnative:principles/AGENTS.md`](https://github.com/brettdavies/agentnative/blob/main/principles/AGENTS.md). Read

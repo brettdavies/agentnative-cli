@@ -124,10 +124,9 @@ fn pager_use(file: &SourceFile<'_, Rust>) -> PagerUse {
 fn names_whole(source: &str, name: &str) -> bool {
     let joins = |c: char| c.is_alphanumeric() || c == '_';
     source.match_indices(name).any(|(start, found)| {
-        let before = source.get(..start);
-        let after = source.get(start + found.len()..);
-        !before.is_some_and(|text| text.ends_with(joins))
-            && !after.is_some_and(|text| text.starts_with(joins))
+        let (before, rest) = source.split_at(start);
+        let (_, after) = rest.split_at(found.len());
+        !before.ends_with(joins) && !after.starts_with(joins)
     })
 }
 

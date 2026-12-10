@@ -79,7 +79,8 @@ Field-presence rules: `would_succeed` only on `mode: "dry-run"`; `url`, `digest`
 and accepted; `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`, `1` (the status `anc`
 exits with) on `write-failed`, `0` on a live success, and absent on every other reason; `reason` only when
 `status: "error"`, with one of the typed values below; `path` only on `write-failed`, the path the write was creating or
-moving; `message` and `next_step` on every error and never on a success.
+moving, or on a dry run the directory the write would be in; `message` and `next_step` on every error and never on a
+success.
 `destination_status` is one of `absent` / `empty-dir` / `non-empty-dir` / `file`, and is what the destination holds
 when the command runs. An `update` over an installed package reads `non-empty-dir`, and one that creates the install
 reads `absent`, so an agent tells a replacement from a fresh install.
@@ -87,7 +88,8 @@ reads `absent`, so an agent tells a replacement from a fresh install.
 A dry run writes nothing. `would_succeed` covers the record, what the destination holds, and whether `anc` may write in
 the directories the install writes in, judged by the kernel's permission check on unix and on Windows only by whether
 each is a directory. It does not cover free space or quota. A dry run that finds a directory the install cannot write in
-reports `write-failed`, with that directory in `path` and the live run's `message`.
+reports `write-failed` with the live run's `message`, which names the directory to make writable. Its `path` is the
+directory the write would be in, which is the directory to create when that one is missing.
 
 In text mode an error is one `error: <reason>: <path>` line, naming the path to change on `write-failed` and the
 destination on any other reason. It goes to stdout, except on a dry run, which prints a failure on stderr and nothing on
@@ -194,7 +196,7 @@ Suppressed audits appear in `results[]` as `status: "skip"` with evidence starti
 Exit 2 is overloaded. To distinguish "ran but found problems" from "called incorrectly", parse stderr; usage errors
 include `Usage:` text, and audit failures don't. Under `--output json`, every error is one envelope on stderr with a
 `next_step` whose `action` is `show-help`, `choose-bin`, or `rerun`, or, for `anc web`, `retry`, `fix-target`,
-`list-checks`, or `add-ca-cert`, or, for an `anc skill` `app-error`, `fix-environment`; README § "Errors under
+`list-checks`, or `add-ca-cert`, or, for an `app-error` at one `anc skill` host, `fix-environment`; README § "Errors under
 `--output json`" has the contract.
 
 ## Project Structure

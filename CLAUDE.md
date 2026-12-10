@@ -391,9 +391,10 @@ and accepted. `exit_code` is `curl`'s exit status on `record-unreadable` and `do
 `curl-not-found`, `record-unreadable`, `record-invalid`, `download-failed`, `digest-mismatch`, `package-invalid`, and
 `write-failed`: a write beside the destination that failed (`stage::WriteError`), whether creating the directory the
 destination goes in, creating the download file, writing the staging directory, or the swap. Its envelope names the
-`path` the write was creating or moving. `place` creates that directory for each host before it reads the package
-`--all` shares, and a download file that could not be created, or that `curl` could not write (exit 23), is not kept, so
-each host reports its own write. Every error envelope carries a `message` and a `next_step` (`json_error::NextStep`)
+`path` the write was creating or moving, or on a dry run the directory the write would be in. `place` creates the
+directory the destination goes in for each host before it reads the package `--all` shares, and a download file that
+could not be created, or that `curl` could not write (exit 23), is not kept, so each host reports its own write. Every
+error envelope carries a `message` and a `next_step` (`json_error::NextStep`)
 whose `command` is `anc skill <verb> <host>` for the host that failed, with `--dry-run` on a dry run and without
 `--output` or `--all`. Its `action` is `retry` on `record-unreadable` and `download-failed` when `curl`'s exit is one a
 later run can clear (`CURL_TRANSIENT`), `report-issue` on `record-invalid`, `digest-mismatch`, `package-invalid`, and a

@@ -204,7 +204,7 @@ pub fn check_destination(path: &Path) -> Result<DestinationStatus, AppError> {
 ///   moving: the directory the destination goes in, the download file or a
 ///   file or directory in the staging directory beside the destination, the
 ///   destination, or, when an update could not move the old install back,
-///   where it is.
+///   where it is. On a dry run, the directory the write would be in.
 /// - `message` and `next_step` — present on error only. `message` says what
 ///   failed; `next_step.command` is `anc skill <verb> <host>` for this
 ///   host, with `--dry-run` on a dry run and without `--output` or `--all`,

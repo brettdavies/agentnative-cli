@@ -143,8 +143,9 @@ fn nearest(path: &Path) -> &Path {
 /// in has to be one this process may write in, or one `create_parent` can
 /// create; the directory `target` is in has to be writable. The error is
 /// the one the live run's first failing write gives, with `path` the
-/// directory to change. Free space and quota are not judged, and off unix
-/// only that each directory is one.
+/// directory the write would be in and `fix` the directory to change. Free
+/// space and quota are not judged, and off unix only that each directory is
+/// one.
 pub fn check_writes(dest: &Path, target: &Path) -> Result<(), WriteError> {
     let Some(parent) = dest.parent() else {
         return Ok(());

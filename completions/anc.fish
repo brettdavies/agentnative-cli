@@ -125,7 +125,7 @@ complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcomman
 always\t''
 never\t''"
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from install" -l all -d 'Install into every known host in one invocation'
-complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from install" -l dry-run -d 'Read the package record and print the install command, writing nothing. Captures cleanly via `eval $(anc skill install --dry-run <host>)`'
+complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from install" -l dry-run -d 'Read the package record, check that the install could write where it goes, and print the install command, writing nothing. Captures cleanly via `eval $(anc skill install --dry-run <host>)`'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from install" -s q -l quiet -d 'Suppress non-essential output. Default: false (warnings and progress notes are written to stderr). `AGENTNATIVE_QUIET` turns it on for any value but `0`, `false`, `no`, `off`, or empty'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from install" -s v -l verbose -d 'Escalate diagnostic detail. `-v` is shorthand for `--verbose`. Mutually exclusive with `--quiet`; the last flag on the command line wins when both appear. `AGENTNATIVE_VERBOSE` turns it on for any value but `0`, `false`, `no`, `off`, or empty'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from install" -l examples -d 'Print a curated examples block and exit. Pairs with `--output json` (or `--json`) so structured-output consumers can fetch the examples without parsing the full `--help` body'
@@ -138,7 +138,7 @@ complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcomman
 always\t''
 never\t''"
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -l all -d 'Refresh every known host in one invocation'
-complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -l dry-run -d 'Read the package record and print the update command, writing nothing'
+complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -l dry-run -d 'Read the package record, check that the update could write where it goes, and print the update command, writing nothing'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -s q -l quiet -d 'Suppress non-essential output. Default: false (warnings and progress notes are written to stderr). `AGENTNATIVE_QUIET` turns it on for any value but `0`, `false`, `no`, `off`, or empty'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -s v -l verbose -d 'Escalate diagnostic detail. `-v` is shorthand for `--verbose`. Mutually exclusive with `--quiet`; the last flag on the command line wins when both appear. `AGENTNATIVE_VERBOSE` turns it on for any value but `0`, `false`, `no`, `off`, or empty'
 complete -c anc -n "__fish_anc_using_subcommand skill; and __fish_seen_subcommand_from update" -l examples -d 'Print a curated examples block and exit. Pairs with `--output json` (or `--json`) so structured-output consumers can fetch the examples without parsing the full `--help` body'

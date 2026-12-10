@@ -1,5 +1,5 @@
 #!/usr/bin/env -S PYTHONDONTWRITEBYTECODE=1 uv run --script
-# Canonical version: 2026.11.03 (generic)
+# Canonical version: 2026.12.10 (generic)
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -23,7 +23,10 @@ Options:
                    integration branch that no earlier release carried, instead
                    of from the release branch's commits. This is the mode for an
                    overlay-built release branch, whose single commit carries no
-                   per-PR history. No git-cliff run.
+                   per-PR history. No git-cliff run. Ends by printing the
+                   closing references for the release PR body: `Fixes #N` for
+                   each issue those PRs' bodies close, an `unread:` line
+                   naming any PR GitHub did not return, or `none`.
     --dev-branch   Integration branch --from-dev-prs reads (default: dev).
     --audit-sections
                    List the PRs --from-dev-prs would read whose entry would
@@ -35,15 +38,18 @@ Options:
                    heading among their sections, raised to a minor when
                    rust-version rose since the previous tag, with a major or a
                    minor moving the middle number before 1.0, naming any
-                   heading outside the six, which counts as a patch. The rules are
+                   heading outside the six, which counts as a patch. With --crate,
+                   a member whose table sets breaking_bump = "minor" reads
+                   `### Breaking changes` as a minor. The rules are
                    references/versioning.md in github-repo-setup. With --tag,
                    that release's own section stays in the window. Writes
                    nothing.
     --crate NAME   Generate a workspace member's own changelog. The member's
                    [package.metadata.changelog] table in its Cargo.toml names
                    the PR-body heading that addresses it, its tag prefix, its
-                   changelog path and the paths it counts as its own; the
-                   workspace keeps one cliff.toml. Needs --tag.
+                   changelog path, the paths it counts as its own and, for
+                   --bump, breaking_bump ("major", the default, or "minor");
+                   the workspace keeps one cliff.toml. Needs --tag.
     --check        Verify CHANGELOG.md has a versioned section
                    (exit 1 if only [Unreleased]).
     --dry-run      Run the regen flow against the current CHANGELOG.md and
@@ -105,6 +111,8 @@ CATEGORIES = [
 # The bump each heading calls for; every other heading is a patch.
 MAJOR_HEADINGS = {"Breaking changes"}
 MINOR_HEADINGS = {"Added", "Deprecated"}
+# What a crate's `breaking_bump` may say a MAJOR_HEADINGS heading calls for.
+BREAKING_BUMPS = ("major", "minor")
 
 
 def fail(msg: str) -> None:
@@ -255,7 +263,8 @@ def read_crate_changelog_config(repo: Path, crate: str) -> dict:
     keeps one git-cliff config and each member states its own tag line, paths
     and changelog location beside its own manifest. `tag_prefix` defaults to
     `<crate>-v` and `changelog` to the file beside the manifest, which is what
-    a member added later needs no table to get.
+    a member added later needs no table to get. `breaking_bump` defaults to
+    `"major"`; `"minor"` makes `--bump` read `### Breaking changes` as a minor.
     """
     proc = run(
         ["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=str(repo)
@@ -268,6 +277,12 @@ def read_crate_changelog_config(repo: Path, crate: str) -> dict:
         manifest_dir = Path(package["manifest_path"]).parent
         table = (package.get("metadata") or {}).get("changelog") or {}
         rel = manifest_dir.relative_to(repo).as_posix()
+        breaking_bump = table.get("breaking_bump", "major")
+        if breaking_bump not in BREAKING_BUMPS:
+            fail(
+                f"{rel}/Cargo.toml: [package.metadata.changelog] breaking_bump is "
+                f'{json.dumps(breaking_bump)}; use "major" or "minor"'
+            )
         return {
             "heading": table.get("heading", f"Changelog ({crate})"),
             "tag_prefix": table.get("tag_prefix", f"{crate}-v"),
@@ -275,6 +290,7 @@ def read_crate_changelog_config(repo: Path, crate: str) -> dict:
             "include_paths": table.get("include_paths", [f"{rel}/**"]),
             "exclude_paths": table.get("exclude_paths", []),
             "manifest": f"{rel}/Cargo.toml",
+            "breaking_bump": breaking_bump,
         }
     fail(f"{crate} is not a workspace member of {repo}")
 
@@ -1000,6 +1016,47 @@ def member_pr_numbers(
     return kept, by_block
 
 
+# GitHub's closing keywords and their optional colon, then an issue number that
+# may name its repository.
+CLOSING_RE = re.compile(
+    r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?[ \t]+([\w.-]+/[\w.-]+)?#(\d+)\b",
+    re.IGNORECASE,
+)
+
+# A fenced block, an HTML comment, or an inline code span, none of which GitHub
+# links an issue from. A backtick fence's info string holds no backtick; a fence,
+# or a comment that opens its line, runs to the end when left open; and a code
+# span ends with its paragraph, which a blank line or a fence closes.
+UNLINKED_RE = re.compile(
+    r"^[ \t]*(?P<fence>`{3,}(?=[^`\n]*$)|~{3,}).*?(?:^[ \t]*(?P=fence)[`~]*[ \t]*$|\Z)"
+    r"|^[ \t]*<!--.*?(?:-->|\Z)"
+    r"|<!--.*?-->"
+    r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*(?:\n|```|~~~)).)+?(?<!`)(?P=ticks)(?!`)",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def closing_references(
+    owner: str, repo: str, pr_numbers: list[int]
+) -> tuple[list[int], list[int]]:
+    """The issues of OWNER/REPO that the PRs' bodies close by a GitHub keyword,
+    and the PRs GitHub did not return, whose closing keywords are unknown."""
+    here = f"{owner}/{repo}".lower()
+    issues: set[int] = set()
+    unread: list[int] = []
+    for num in pr_numbers:
+        pr = fetch_pr(owner, repo, num)
+        if pr is None:
+            unread.append(num)
+            continue
+        # A newline in each gap, so the text around it never reads as one reference.
+        body = UNLINKED_RE.sub("\n", pr.get("body") or "")
+        for named, issue in CLOSING_RE.findall(body):
+            if named.lower() in ("", here):
+                issues.add(int(issue))
+    return sorted(issues), unread
+
+
 def audit_sections_mode(
     args,
     cliff_toml: Path,
@@ -1088,6 +1145,8 @@ def from_dev_prs_mode(
         content = changelog.read_text()
         pr_nums = unreleased_pr_numbers(args.dev_branch, prev, content, version, prefix)
         prefetch_prs(owner, repo_name, pr_nums)
+        # Read before --crate narrows the list: the release PR ships them all.
+        closes, unread = closing_references(owner, repo_name, pr_nums)
         if crate_config and pr_nums:
             total = len(pr_nums)
             pr_nums, by_block = member_pr_numbers(owner, repo_name, pr_nums, crate_config)
@@ -1128,6 +1187,12 @@ def from_dev_prs_mode(
         print("\nNext steps:")
         print(f"  git add {changelog}")
         print("  git commit -m 'docs: update CHANGELOG.md'")
+        print("\nClosing references for the release PR body:")
+        lines = [f"Fixes #{issue}" for issue in closes]
+        if unread:
+            numbers = ", ".join(f"#{num}" for num in unread)
+            lines.append(f"unread: {numbers} (GitHub returned no PR, so check by hand)")
+        print("\n".join(lines) or "none")
         return 0
     finally:
         if dry_run_original is not None:
@@ -1137,10 +1202,11 @@ def from_dev_prs_mode(
 BUMP_RANK = {"patch": 0, "minor": 1, "major": 2}
 
 
-def heading_bump(headings: list[str]) -> str:
-    """The bump the highest of HEADINGS calls for."""
+def heading_bump(headings: list[str], breaking_bump: str = "major") -> str:
+    """The bump the highest of HEADINGS calls for, BREAKING_BUMP being the one a
+    MAJOR_HEADINGS heading calls for."""
     if MAJOR_HEADINGS.intersection(headings):
-        return "major"
+        return breaking_bump
     if MINOR_HEADINGS.intersection(headings):
         return "minor"
     return "patch"
@@ -1231,7 +1297,8 @@ def bump_mode(
         )
         return 1
 
-    by_headings = heading_bump(headings)
+    breaking_bump = crate_config["breaking_bump"] if crate_config else "major"
+    by_headings = heading_bump(headings, breaking_bump)
     manifest = crate_config["manifest"] if crate_config else "Cargo.toml"
     msrv_then = rust_version_at(prev, manifest) if prev else None
     msrv_now = rust_version_at(f"origin/{args.dev_branch}", manifest)
@@ -1243,6 +1310,8 @@ def bump_mode(
     print(next_version(previous, bump))
     print(f"  {bump} bump over {prev or 'no earlier release (from 0.0.0)'}")
     print(f"  headings {window}: {', '.join(headings)} -> {by_headings}")
+    if breaking_bump == "minor" and MAJOR_HEADINGS.intersection(headings):
+        print(f'  breaking_bump = "minor" in {manifest}: Breaking changes counts as a minor')
     outside = [cat for cat in headings if cat not in CATEGORIES]
     if outside:
         print(f"  outside the six headings: {', '.join(outside)}; each counts as a patch")
@@ -1280,7 +1349,8 @@ def main() -> int:
         action="store_true",
         help=(
             "Build the version section from PRs merged into --dev-branch since the "
-            "previous release (overlay-built release branches); no git-cliff run."
+            "previous release (overlay-built release branches); no git-cliff run. Ends "
+            "by printing the issues those PRs close, for the release PR body."
         ),
     )
     parser.add_argument("--dev-branch", default="dev")
@@ -1299,7 +1369,9 @@ def main() -> int:
         help=(
             "Print the next version the unreleased PRs' sections call for on the first "
             "line, then why: the highest heading, a rust-version raise since the "
-            "previous tag, and the pre-1.0 shift. Writes nothing."
+            "previous tag, and the pre-1.0 shift. With --crate, a member whose "
+            '[package.metadata.changelog] table sets breaking_bump = "minor" reads '
+            "### Breaking changes as a minor. Writes nothing."
         ),
     )
     parser.add_argument("--tag")

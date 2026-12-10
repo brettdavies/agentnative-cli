@@ -13,36 +13,42 @@ use std::path::{Path, PathBuf};
 use super::archive::PackageFile;
 
 /// A write beside the destination that failed: the path it was creating or
-/// moving, and a sentence saying what failed and where the install is.
-#[derive(Debug)]
+/// moving, the path that has to change before a rerun can succeed, and a
+/// sentence saying what failed and where the install is.
+#[derive(Debug, Clone)]
 pub struct WriteError {
     pub path: PathBuf,
+    pub fix: PathBuf,
     pub message: String,
 }
 
 impl WriteError {
-    fn new(path: &Path, message: String) -> Self {
+    fn new(path: &Path, fix: &Path, message: String) -> Self {
         WriteError {
             path: path.to_path_buf(),
+            fix: fix.to_path_buf(),
             message,
         }
     }
 }
 
+/// The sentence for a write to `path`, beside the destination in `dir`,
+/// that failed with `cause`. It names `dir` because what was being written
+/// is removed before anyone reads it, and `dir` is the directory that has
+/// to be writable and have space.
+pub fn could_not_write(path: &Path, dir: &Path, cause: impl fmt::Display) -> String {
+    format!(
+        "could not write {} in {}, so the destination was left unchanged: {cause}; once {} is writable and has space, run the command again",
+        path.display(),
+        dir.display(),
+        dir.display()
+    )
+}
+
 /// Maps an I/O error from a write to `path`, beside the destination in
-/// `dir`, into a [`WriteError`]. The message names `dir` because what was
-/// being written is removed before anyone reads it, and `dir` is the
-/// directory that has to be writable and have space.
+/// `dir`, into a [`WriteError`] whose path to change is `dir`.
 fn at<'a>(path: &'a Path, dir: &'a Path) -> impl FnOnce(io::Error) -> WriteError + 'a {
-    move |e| {
-        let message = format!(
-            "could not write {} in {}, so the destination was left unchanged: {e}; once {} is writable and has space, run the command again",
-            path.display(),
-            dir.display(),
-            dir.display()
-        );
-        WriteError::new(path, message)
-    }
+    move |e| WriteError::new(path, dir, could_not_write(path, dir, e))
 }
 
 impl fmt::Display for WriteError {
@@ -85,28 +91,112 @@ pub fn create_exclusive(path: &Path) -> Result<(), WriteError> {
 }
 
 /// Creates the directory `dest` goes in, where every write beside it lands.
-/// An error names the nearest path above it that exists, because that is
-/// what has to change.
+/// An error names the nearest path that exists, the directory itself when a
+/// dangling link stands there, because that is what has to change.
 pub fn create_parent(dest: &Path) -> Result<(), WriteError> {
     let Some(parent) = dest.parent() else {
         return Ok(());
     };
-    fs::create_dir_all(parent).map_err(|e| {
-        let within = parent
-            .ancestors()
-            .skip(1)
-            .find(|a| fs::symlink_metadata(a).is_ok())
-            .unwrap_or(parent);
-        WriteError::new(
-            parent,
-            format!(
-                "could not create {} in {}, so the destination was left unchanged: {e}; once {} is a writable directory, run the command again",
-                parent.display(),
-                within.display(),
-                within.display()
-            ),
+    fs::create_dir_all(parent).map_err(|e| cannot_create(parent, e))
+}
+
+/// The error for a `parent` that could not be created, naming the nearest
+/// path that exists, looked up after the failure so a component created
+/// before it counts. When that path is a link to nothing, the message says
+/// so, because `File exists` alone sends a reader to `mkdir`.
+fn cannot_create(parent: &Path, e: io::Error) -> WriteError {
+    let within = nearest(parent);
+    let cause = match fs::read_link(within) {
+        Ok(target) if !within.exists() => format!(
+            "{} is a link to {}, which does not exist",
+            within.display(),
+            target.display()
+        ),
+        _ => e.to_string(),
+    };
+    let place = if within == parent {
+        String::new()
+    } else {
+        format!(" in {}", within.display())
+    };
+    WriteError::new(
+        parent,
+        within,
+        format!(
+            "could not create {}{place}, so the destination was left unchanged: {cause}; once {} is a writable directory, run the command again",
+            parent.display(),
+            within.display()
+        ),
+    )
+}
+
+/// The nearest path at or above `path` that exists, a dangling link
+/// included.
+fn nearest(path: &Path) -> &Path {
+    path.ancestors()
+        .find(|a| fs::symlink_metadata(a).is_ok())
+        .unwrap_or(path)
+}
+
+/// The writes an install makes beside `dest`, and beside `target` where a
+/// link sends the swap, judged without writing. The directory `dest` goes
+/// in has to be one this process may write in, or one `create_parent` can
+/// create; the directory `target` is in has to be writable. The error is
+/// the one the live run's first failing write gives, with `path` the
+/// directory the write would be in and `fix` the directory to change. Free
+/// space and quota are not judged, and off unix only that each directory is
+/// one.
+pub fn check_writes(dest: &Path, target: &Path) -> Result<(), WriteError> {
+    let Some(parent) = dest.parent() else {
+        return Ok(());
+    };
+    if !parent.is_dir() {
+        return may_create_in(nearest(parent)).map_err(|e| cannot_create(parent, e));
+    }
+    for (beside, step) in [(dest, "download"), (target, "install")] {
+        let dir = beside.parent().unwrap_or(beside);
+        may_create_in(dir).map_err(|e| WriteError {
+            path: dir.to_path_buf(),
+            ..at(&sibling(beside, step), dir)(e)
+        })?;
+    }
+    Ok(())
+}
+
+/// Whether this process may create entries in `dir`, by the kernel's own
+/// check: mode bits, ACLs, a read-only mount. A path that is not a
+/// directory fails as `create_dir_all` fails on it.
+#[cfg(unix)]
+fn may_create_in(dir: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt as _;
+    if !dir.is_dir() {
+        return Err(io::Error::from_raw_os_error(libc::EEXIST));
+    }
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+    // SAFETY: `path` is a NUL-terminated string that outlives the call, and
+    // `faccessat` only reads it.
+    let status = unsafe {
+        libc::faccessat(
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            libc::W_OK | libc::X_OK,
+            libc::AT_EACCESS,
         )
-    })
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(unix))]
+fn may_create_in(dir: &Path) -> io::Result<()> {
+    if dir.is_dir() {
+        Ok(())
+    } else {
+        Err(io::ErrorKind::AlreadyExists.into())
+    }
 }
 
 /// Writes `files` into a new directory at `staging`. Every path was checked
@@ -160,6 +250,7 @@ pub fn move_in(staging: &Path, dest: &Path, empty_dir: bool) -> Result<(), Write
         fs::remove_dir(dest).map_err(|e| {
             WriteError::new(
                 dest,
+                dest,
                 format!(
                     "could not replace the empty directory at {}, so it was left unchanged: {e}",
                     dest.display()
@@ -169,6 +260,7 @@ pub fn move_in(staging: &Path, dest: &Path, empty_dir: bool) -> Result<(), Write
     }
     fs::rename(staging, dest).map_err(|e| {
         WriteError::new(
+            dest,
             dest,
             format!(
                 "could not move the new install into {}: {e}",
@@ -194,6 +286,7 @@ pub fn swap_in(
     rename(dest, aside).map_err(|e| {
         WriteError::new(
             dest,
+            dest,
             format!(
                 "could not move the install at {} aside to {}, so it was left unchanged: {e}",
                 dest.display(),
@@ -205,12 +298,14 @@ pub fn swap_in(
         return match rename(aside, dest) {
             Ok(()) => Err(WriteError::new(
                 dest,
+                dest,
                 format!(
                     "could not move the new install into {}, so the install was restored: {e}",
                     dest.display()
                 ),
             )),
             Err(_) => Err(WriteError::new(
+                aside,
                 aside,
                 format!(
                     "the update failed ({e}) and could not move the install back to {}. The install is at {}; move it back to {} once nothing is there.",
@@ -468,6 +563,31 @@ mod tests {
         );
         assert!(err.message.starts_with(&expected), "{err}");
         assert!(err.message.ends_with("run the command again"), "{err}");
+    }
+
+    /// A dangling link where the parent goes is what has to change, so the
+    /// message names the link, not the directory it sits in.
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_at_the_parent_is_the_directory_named() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let host = tmp.path().join(".claude");
+        fs::create_dir(&host).expect("host");
+        let parent = host.join("skills");
+        let nowhere = tmp.path().join("nowhere");
+        std::os::unix::fs::symlink(&nowhere, &parent).expect("symlink");
+
+        let err = create_parent(&parent.join("agent-native-cli")).expect_err("dangling link");
+
+        assert_eq!(err.path, parent);
+        let expected = format!("once {} is a writable directory", parent.display());
+        assert!(err.message.contains(&expected), "{err}");
+        let link = format!(
+            "{} is a link to {}, which does not exist",
+            parent.display(),
+            nowhere.display()
+        );
+        assert!(err.message.contains(&link), "{err}");
     }
 
     /// A write that fails beside the destination says what to do, as every

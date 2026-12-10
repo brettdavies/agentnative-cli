@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.11.03 (generic)
+# Canonical version: 2026.11.25 (generic)
 #
 # Build the release branch: a clean descendant of main carrying dev's tree.
 #
@@ -239,6 +239,13 @@ elif [[ -x scripts/generate-changelog.py ]]; then
 $(printf '%s\n' "$bump" | sed '1d; s/^/    /')"
     fi
   else
+    invalid=$(grep -m1 '^error: .*breaking_bump is ' <<<"$bump" || true)
+    if [[ -n "$invalid" ]]; then
+      gate_fail "breaking_bump" "${invalid#error: }
+    fix: set breaking_bump to \"major\" or \"minor\" in that manifest"
+      print_summary
+      exit 2
+    fi
     gate_skip "computed bump" "generate-changelog.py --bump: ${bump##*$'\n'}"
   fi
 fi

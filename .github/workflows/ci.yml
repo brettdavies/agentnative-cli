@@ -1,4 +1,4 @@
-# Canonical version: 2026.11.03 (rust)
+# Canonical version: 2026.11.07 (rust)
 #
 # Source repo CI wrapper: calls the centralized reusable workflows.
 # Copy to .github/workflows/ci.yml in the tool repo.
@@ -84,8 +84,8 @@ jobs:
     needs: scope
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     uses: brettdavies/.github/.github/workflows/rust-ci.yml@main
-    # Every rust-ci input, one line each. The reusable's
-    # on.workflow_call.inputs holds each one's full description and default.
+    # The rust-ci inputs a caller sets, one line each. The reusable's
+    # on.workflow_call.inputs lists every input with its description and default.
     #   advisories_blocking         an advisory fails the run (set below)
     #   audit_ref                   the ref the Security audit job checks out; default the run's commit
     #   docs_only                   skip every job (set below, from the scope job)

@@ -193,7 +193,8 @@ Cumulative history:
 - `0.5`: `badge` block surfacing agent-native badge eligibility, embed snippet, and badge/scorecard URLs derived from
   the live run.
 - `0.6`: 7-status taxonomy (`opt_out` and `n_a` added to `status`), matching counters in `summary`, `tier` on each
-  result, one result per requirement row instead of per-`audit_id`, antecedent propagation for conditional rows.
+  result, one result per requirement row instead of per-`audit_id` (an audit that covers no requirement keeps one row
+  under its own id), antecedent propagation for conditional rows.
 - `0.7`: reserved bump for the role-based JSON-error-envelope validator reframe (PR #79). Shape unchanged from `0.6`.
 - `0.8`: optional `using_domain_verbs: bool` and `domain_match_count: usize` on each result row, populated when
   `p6-standard-names` Passes via per-CLI `.anc.toml [p6] domain_verbs` recognition; Pass evidence string is populated
@@ -391,17 +392,22 @@ and accepted. `exit_code` is `curl`'s exit status on `record-unreadable` and `do
 `curl-not-found`, `record-unreadable`, `record-invalid`, `download-failed`, `digest-mismatch`, `package-invalid`, and
 `write-failed`: a write beside the destination that failed (`stage::WriteError`), whether creating the directory the
 destination goes in, creating the download file, writing the staging directory, or the swap. Its envelope names the
-`path` the write was creating or moving. `place` creates that directory for each host before it reads the package
-`--all` shares, and a download file that could not be created is not kept, so each host reports its own write. Every
-error envelope carries a `message` and a `next_step` (`json_error::NextStep`) whose `command` is
-`anc skill <verb> <host>` for the host that failed, with `--dry-run` on a dry run and without `--output` or `--all`.
-Its `action` is `retry` on `record-unreadable` and `download-failed` when
-`curl`'s exit is one a later run can clear (`CURL_TRANSIENT`), `report-issue` on `record-invalid`, `digest-mismatch`,
-`package-invalid`, and a refused redirect (exit 47), and `fix-environment` on every other reason and `curl` exit. A
-success carries neither. An I/O failure that is not such a write, such as reading the destination or the download, is
-an `AppError`: exit 2, with an `app-error` envelope on stderr under `--output json`. The dry-run `command` is
-`anc skill <verb> <host>`, and `would_succeed` covers both the record and the destination. `--all` makes one record
-request and one archive request for every host.
+`path` the write was creating or moving, or on a dry run the directory the write would be in. `place` creates the
+directory the destination goes in for each host before it reads the package `--all` shares, and a download file that
+could not be created, or that `curl` could not write (exit 23), is not kept, so each host reports its own write. Every
+error envelope carries a `message` and a `next_step` (`json_error::NextStep`)
+whose `command` is `anc skill <verb> <host>` for the host that failed, with `--dry-run` on a dry run and without
+`--output` or `--all`. Its `action` is `retry` on `record-unreadable` and `download-failed` when `curl`'s exit is one a
+later run can clear (`CURL_TRANSIENT`), `report-issue` on `record-invalid`, `digest-mismatch`, `package-invalid`, and a
+refused redirect (exit 47), and `fix-environment` on every other reason and `curl` exit. A success carries neither. An
+I/O failure that is not such a write, such as reading the destination or the download, is an `AppError`: exit 2, with an
+`app-error` envelope on stderr under `--output json` whose `next_step` is `fix-environment` with that same `command`,
+for one host and under `--all` alike. The dry-run `command` is `anc skill <verb> <host>`, and `would_succeed` covers
+the record, what the destination holds, and whether the directories the install writes in can be written:
+`stage::check_writes` asks `faccessat(AT_EACCESS)` on unix and checks only that each is a directory on Windows, and
+writes nothing. A directory it cannot write in is `write-failed`, with the live run's message. Free space and quota are
+not covered. `--all` makes one record request and one archive request for every host, and
+another archive request only after a host whose directory could not take the download.
 
 **Rules for changes touching skill install:**
 

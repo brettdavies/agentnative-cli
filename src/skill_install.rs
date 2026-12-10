@@ -21,8 +21,8 @@
 //!           (cached for the whole run)     -- curl fails -> reason=record-unreadable
 //!         |                                -- bad shape --> reason=record-invalid
 //!         v
-//!      dry_run? --yes--> envelope(would_succeed) -> exit 0
-//!         |
+//!      dry_run? --yes--> check_writes(), writing nothing -- a write would fail --> reason=write-failed
+//!         |              else envelope(would_succeed) -> exit 0
 //!         no
 //!         v
 //!   archive: curl the archive into a file beside the destination
@@ -41,7 +41,9 @@
 //! `--dry-run` on a dry run and without `--output` or `--all`.
 //!
 //! The record and the archive are fetched and verified once per invocation,
-//! so `--all` makes one request for each and extracts once per host.
+//! so `--all` makes one request for each and extracts once per host. A host
+//! whose directory could not take the download does not end that: the next
+//! host downloads beside its own destination.
 //!
 //! The `curl` command line, its environment, and the archive rules are in
 //! the `fetch`, `record`, and `archive` modules. `ANC_SKILL_RECORD_URL` replaces
@@ -134,7 +136,8 @@ pub fn expand_tilde_with(template: &str, home: Option<&str>) -> Result<PathBuf, 
 
 /// Destination conflict check. Canonicalizes the path so a symlinked
 /// skills directory resolves to its real target before the check runs.
-/// Returns `Absent`/`EmptyDir` on success; `DestIsFile` for a regular file,
+/// Returns `Absent`/`EmptyDir` on success; `DestIsFile` for a regular file
+/// or a link to nothing, which the swap cannot rename over,
 /// `DestNotEmpty` for a populated directory, `DestReadFailed` for any I/O
 /// error along the way.
 ///
@@ -143,6 +146,11 @@ pub fn expand_tilde_with(template: &str, home: Option<&str>) -> Result<PathBuf, 
 /// the worst outcome is an error and no install.
 pub fn check_destination(path: &Path) -> Result<DestinationStatus, AppError> {
     match path.try_exists() {
+        Ok(false) if fs::symlink_metadata(path).is_ok() => {
+            return Err(AppError::DestIsFile {
+                path: path.to_path_buf(),
+            });
+        }
         Ok(false) => return Ok(DestinationStatus::Absent),
         Ok(true) => {}
         Err(e) => {
@@ -202,7 +210,7 @@ pub fn check_destination(path: &Path) -> Result<DestinationStatus, AppError> {
 ///   moving: the directory the destination goes in, the download file or a
 ///   file or directory in the staging directory beside the destination, the
 ///   destination, or, when an update could not move the old install back,
-///   where it is.
+///   where it is. On a dry run, the directory the write would be in.
 /// - `message` and `next_step` — present on error only. `message` says what
 ///   failed; `next_step.command` is `anc skill <verb> <host>` for this
 ///   host, with `--dry-run` on a dry run and without `--output` or `--all`,
@@ -241,6 +249,10 @@ pub struct InstallEnvelope {
     pub digest: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// On `write-failed`, the path that has to change before a rerun can
+    /// succeed. The text-mode line names it; JSON carries it in `message`.
+    #[serde(skip)]
+    pub fix: Option<String>,
 }
 
 /// The skill's name: the record's `name`, the `SKILL.md` frontmatter name, and
@@ -265,6 +277,10 @@ const CURL_TRANSIENT: &[i32] = &[5, 6, 7, 18, 22, 28, 52, 55, 56, 92];
 /// `curl`'s exit status for a redirect `--max-redirs 0` refused: the site
 /// serves the record or archive from somewhere it should not.
 const CURL_REDIRECT_REFUSED: i32 = 47;
+
+/// `curl`'s exit status when it could not write the download file: a fault
+/// of the directory beside one host's destination, not of the package.
+const CURL_WRITE_ERROR: i32 = 23;
 
 /// Which verb the envelope answers.
 #[derive(Clone, Copy)]
@@ -317,8 +333,7 @@ enum Failure {
     DownloadFailed(i32, String),
     DigestMismatch(String),
     PackageInvalid(String),
-    /// The path the write was creating or moving, and the message.
-    WriteFailed(PathBuf, String),
+    WriteFailed(stage::WriteError),
 }
 
 impl Failure {
@@ -342,9 +357,16 @@ impl Failure {
         })
     }
 
-    fn destination_is_file(dest: &str) -> Self {
+    fn destination_is_file(dest: &Path) -> Self {
+        let what = match fs::read_link(dest) {
+            Ok(target) if !dest.exists() => {
+                format!("a link to {}, which does not exist", target.display())
+            }
+            _ => "not a directory".to_string(),
+        };
         Failure::DestinationIsFile(format!(
-            "{dest} is not a directory, so nothing was written; move it away and run the command again"
+            "{} is {what}, so nothing was written; move it away and run the command again",
+            dest.display()
         ))
     }
 
@@ -375,7 +397,15 @@ impl Failure {
 
     fn path(&self) -> Option<&Path> {
         match self {
-            Failure::WriteFailed(path, _) => Some(path),
+            Failure::WriteFailed(e) => Some(&e.path),
+            _ => None,
+        }
+    }
+
+    /// The path that has to change before a rerun can succeed.
+    fn fix(&self) -> Option<&Path> {
+        match self {
+            Failure::WriteFailed(e) => Some(&e.fix),
             _ => None,
         }
     }
@@ -385,16 +415,15 @@ impl Failure {
             Failure::CurlNotFound => {
                 "curl is not on PATH; install it and run the command again".to_string()
             }
-            Failure::RecordUnreadable(code, url) | Failure::DownloadFailed(code, url) => {
-                format!("curl exit {code} reading {url}")
-            }
+            Failure::RecordUnreadable(code, url) => format!("curl exit {code} reading {url}"),
+            Failure::DownloadFailed(_, m) => m.clone(),
             Failure::HomeNotSet(m)
             | Failure::DestinationNotEmpty(m)
             | Failure::DestinationIsFile(m)
             | Failure::RecordInvalid(m)
             | Failure::DigestMismatch(m)
             | Failure::PackageInvalid(m)
-            | Failure::WriteFailed(_, m) => m.clone(),
+            | Failure::WriteFailed(stage::WriteError { message: m, .. }) => m.clone(),
         }
     }
 
@@ -429,7 +458,7 @@ impl Failure {
 
 impl From<stage::WriteError> for Failure {
     fn from(e: stage::WriteError) -> Self {
-        Failure::WriteFailed(e.path, e.message)
+        Failure::WriteFailed(e)
     }
 }
 
@@ -462,13 +491,16 @@ impl PackageSource {
     }
 
     /// The package for `record`, downloaded into a file beside `dest`. A
-    /// download file that could not be created is not kept: the next host
-    /// downloads beside its own destination.
+    /// download file that could not be created, or that `curl` could not
+    /// write, is not kept: the next host downloads beside its own destination.
     fn package(&self, record: &Record, dest: &Path) -> Result<Result<&Package, Failure>, AppError> {
         let loaded = match self.package.get() {
             Some(loaded) => loaded,
             None => match load_package(record, dest)? {
-                Err(failure @ Failure::WriteFailed(..)) => return Ok(Err(failure)),
+                Err(
+                    failure @ (Failure::WriteFailed(..)
+                    | Failure::DownloadFailed(CURL_WRITE_ERROR, _)),
+                ) => return Ok(Err(failure)),
                 loaded => self.package.get_or_init(|| loaded),
             },
         };
@@ -525,7 +557,14 @@ fn load_package(record: &Record, dest: &Path) -> Result<Result<Package, Failure>
             )));
         }
         Err(FetchError::Failed(code)) => {
-            return fail(Failure::DownloadFailed(code, record.url.clone()));
+            let read = format!("curl exit {code} reading {}", record.url);
+            let message = if code == CURL_WRITE_ERROR {
+                let dir = download.parent().unwrap_or(&download);
+                stage::could_not_write(&download, dir, read)
+            } else {
+                read
+            };
+            return fail(Failure::DownloadFailed(code, message));
         }
         Err(FetchError::Io(e)) => return Err(AppError::Io(e)),
     }
@@ -600,24 +639,20 @@ impl Frame {
             url: record.map(|r| r.url.clone()),
             digest: record.map(|r| r.digest.clone()),
             version: record.map(|r| r.version.clone()),
+            fix: failure
+                .and_then(Failure::fix)
+                .map(|p| p.display().to_string()),
         }
     }
 }
 
 type DestCheck = fn(&Path) -> Result<DestinationStatus, AppError>;
 
-/// Compute the install envelope: dry run (reads the record, writes nothing)
-/// or the install itself. Internal I/O failures that don't fit the typed
-/// reason taxonomy (e.g., `DestReadFailed` from a permission-denied
-/// `read_dir`) propagate as `AppError` — the top-level handler renders them
-/// on stderr and exits 2 (internal-error reserved per P4).
-pub fn compute_install_envelope(
-    host: SkillHost,
-    dry_run: bool,
-) -> Result<InstallEnvelope, AppError> {
-    install_one(host, dry_run, &PackageSource::new())
-}
-
+/// The install envelope: dry run (reads the record, writes nothing) or the
+/// install itself. Internal I/O failures that don't fit the typed reason
+/// taxonomy (e.g., `DestReadFailed` from a permission-denied `read_dir`)
+/// propagate as `AppError`; `run_hosts` renders them on stderr and exits 2
+/// (internal-error reserved per P4).
 fn install_one(
     host: SkillHost,
     dry_run: bool,
@@ -676,7 +711,7 @@ fn envelope(
     let dest_status = match check(&dest) {
         Ok(s) => s,
         Err(AppError::DestIsFile { .. }) => {
-            let failure = Failure::destination_is_file(&dest_str);
+            let failure = Failure::destination_is_file(&dest);
             failure.report();
             let frame = frame(dest_str, DestinationStatus::File);
             return Ok(frame.envelope(Some(&failure), None));
@@ -690,15 +725,21 @@ fn envelope(
         Err(e) => return Err(e),
     };
 
-    // Step 3: the record. A dry run stops here.
+    // Step 3: the record.
     let record = match source.record()? {
         Ok(record) => record,
         Err(failure) => {
             return Ok(frame(dest_str, dest_status).envelope(Some(failure), None));
         }
     };
+    // A dry run judges the writes the install would make, and writes nothing.
     if dry_run {
-        return Ok(frame(dest_str, dest_status).envelope(None, Some(record)));
+        let target = swap_target(&dest, dest_status)?;
+        let failure = stage::check_writes(&dest, &target).err().map(Failure::from);
+        if let Some(failure) = &failure {
+            failure.report();
+        }
+        return Ok(frame(dest_str, dest_status).envelope(failure.as_ref(), Some(record)));
     }
 
     // Step 4: download, verify, stage, and swap in.
@@ -729,16 +770,21 @@ fn place(
         Ok(package) => package,
         Err(failure) => return Ok(Err(failure)),
     };
-    // An empty destination reached through a link is replaced where the link
-    // points, so the link stays what the user made it.
-    let target = if status == DestinationStatus::EmptyDir {
-        fs::canonicalize(dest)?
-    } else {
-        dest.to_path_buf()
-    };
+    let target = swap_target(dest, status)?;
     match stage_and_swap(&package.files, &target, status, replace) {
         Ok(()) => Ok(Ok(())),
         Err(e) => fail(e.into()),
+    }
+}
+
+/// Where the package is swapped in. An empty destination reached through a
+/// link is replaced where the link points, so the link stays what the user
+/// made it.
+fn swap_target(dest: &Path, status: DestinationStatus) -> std::io::Result<PathBuf> {
+    if status == DestinationStatus::EmptyDir {
+        fs::canonicalize(dest)
+    } else {
+        Ok(dest.to_path_buf())
     }
 }
 
@@ -761,7 +807,8 @@ fn stage_and_swap(
 
 /// Render the envelope as a single-line text command (`anc skill install …`)
 /// on a dry run, a confirmation line on success, or a human error line on
-/// failure. Single-line dry-run output is the contract that
+/// failure, naming the path to change on `write-failed` and the destination
+/// otherwise. Single-line dry-run output is the contract that
 /// `eval $(anc skill install --dry-run <host>)` depends on.
 pub fn emit_result_text(env: &InstallEnvelope) -> String {
     if env.status == STATUS_SUCCESS {
@@ -773,7 +820,8 @@ pub fn emit_result_text(env: &InstallEnvelope) -> String {
         }
     } else {
         let reason = env.reason.unwrap_or("unknown");
-        format!("error: {reason}: {}", env.destination)
+        let named = env.fix.as_deref().unwrap_or(&env.destination);
+        format!("error: {reason}: {named}")
     }
 }
 
@@ -787,25 +835,13 @@ pub fn emit_result_json(env: &InstallEnvelope) -> String {
         .expect("InstallEnvelope serialization is infallible by construction")
 }
 
-/// Orchestrate the install pipeline. Always emits an envelope (text or
-/// json) on stdout. Exit code is `0` for success, `1` for envelope errors
-/// (typed reason set), and `AppError` for internal I/O failures handled by
-/// `main` (exit 2 — internal-error reserved per P4).
-pub fn run_install(host: SkillHost, dry_run: bool, output: OutputFormat) -> Result<i32, AppError> {
-    let envelope = compute_install_envelope(host, dry_run)?;
-    emit_envelope(&envelope, output);
-    Ok(if envelope.status == STATUS_SUCCESS {
-        0
-    } else {
-        EXIT_ENVELOPE_ERROR
-    })
-}
-
 /// Multi-host wrapper exposed via the top-level `Install` verb (and the
 /// hidden `skill install` back-compat path). When `all` is set, iterates
-/// every entry in `KNOWN_HOSTS`; otherwise dispatches to `run_install` for
-/// the single host. Per-host failures are reported in the result stream
-/// but do not abort the run — the exit code is the worst observed.
+/// every entry in `KNOWN_HOSTS`; otherwise runs the single host. Exit code
+/// is `0` for success, `1` for envelope errors (typed reason set), and `2`
+/// for an internal I/O failure, reported on stderr (internal-error reserved
+/// per P4). Per-host failures are reported in the result stream but do not
+/// abort the run — the exit code is the worst observed.
 pub fn run_install_multi(
     host: Option<SkillHost>,
     all: bool,
@@ -818,16 +854,27 @@ pub fn run_install_multi(
                 "missing target host; pass <host> or --all"
             )));
         };
-        return run_install(host, dry_run, output);
+        return Ok(run_hosts(
+            &[host],
+            Verb::Install,
+            dry_run,
+            output,
+            install_one,
+        ));
     }
-    run_for_all_hosts(dry_run, output, install_one)
+    Ok(run_for_all_hosts(
+        Verb::Install,
+        dry_run,
+        output,
+        install_one,
+    ))
 }
 
 /// Refresh an existing install by swapping the downloaded package in for
 /// the destination directory. Only a directory holding the bundle's
 /// `SKILL.md` is swapped; a missing destination gets a fresh install, and a
-/// regular file or other populated directory surfaces `destination-is-file`
-/// or `destination-not-empty`.
+/// regular file, a link to nothing, or other populated directory surfaces
+/// `destination-is-file` or `destination-not-empty`.
 pub fn run_update_multi(
     host: Option<SkillHost>,
     all: bool,
@@ -840,31 +887,39 @@ pub fn run_update_multi(
                 "missing target host; pass <host> or --all"
             )));
         };
-        let envelope = compute_update_envelope(host, dry_run)?;
-        emit_envelope(&envelope, output);
-        return Ok(if envelope.status == STATUS_SUCCESS {
-            0
-        } else {
-            EXIT_ENVELOPE_ERROR
-        });
+        return Ok(run_hosts(
+            &[host],
+            Verb::Update,
+            dry_run,
+            output,
+            update_one,
+        ));
     }
-    run_for_all_hosts(dry_run, output, update_one)
+    Ok(run_for_all_hosts(Verb::Update, dry_run, output, update_one))
 }
 
-/// Shared dispatch for `--all`. Walks `KNOWN_HOSTS` in registration order,
-/// emits each envelope as it completes, and folds the per-host exit codes
-/// into a single worst-case value. One [`PackageSource`] serves every host.
-fn run_for_all_hosts(
+type HostOp = fn(SkillHost, bool, &PackageSource) -> Result<InstallEnvelope, AppError>;
+
+/// Shared dispatch for `--all`: every host in `KNOWN_HOSTS` order.
+fn run_for_all_hosts(verb: Verb, dry_run: bool, output: OutputFormat, op: HostOp) -> i32 {
+    use clap::ValueEnum as _;
+    run_hosts(SkillHost::value_variants(), verb, dry_run, output, op)
+}
+
+/// Runs `op` for each host in order, emits each envelope as it completes,
+/// and folds the per-host exit codes into a single worst-case value. One
+/// [`PackageSource`] serves every host.
+fn run_hosts(
+    hosts: &[SkillHost],
+    verb: Verb,
     dry_run: bool,
     output: OutputFormat,
-    op: fn(SkillHost, bool, &PackageSource) -> Result<InstallEnvelope, AppError>,
-) -> Result<i32, AppError> {
-    use clap::ValueEnum as _;
-
+    op: HostOp,
+) -> i32 {
     let source = PackageSource::new();
     let mut worst = 0;
-    for host in SkillHost::value_variants() {
-        match op(*host, dry_run, &source) {
+    for &host in hosts {
+        match op(host, dry_run, &source) {
             Ok(envelope) => {
                 emit_envelope(&envelope, output.clone());
                 if envelope.status != STATUS_SUCCESS {
@@ -872,17 +927,19 @@ fn run_for_all_hosts(
                 }
             }
             Err(e) => {
-                report_host_error(&e, output.clone());
+                let invocation = verb.invocation(host_envelope_str(host), dry_run);
+                report_host_error(&e, output.clone(), invocation);
                 worst = worst.max(2);
             }
         }
     }
-    Ok(worst)
+    worst
 }
 
-/// An I/O failure at one host, rendered as `main` renders any `AppError`, so
-/// the hosts after it still run.
-fn report_host_error(e: &AppError, output: OutputFormat) {
+/// An I/O failure at one host, on stderr: an `error:` line, or an
+/// `app-error` envelope whose step repeats `invocation`, the host's own
+/// command, once what `message` names is fixed. The hosts after it still run.
+fn report_host_error(e: &AppError, output: OutputFormat, invocation: String) {
     match output {
         OutputFormat::Text => eprintln!("error: {e}"),
         OutputFormat::Json => eprintln!(
@@ -892,21 +949,28 @@ fn report_host_error(e: &AppError, output: OutputFormat) {
                 "app-error",
                 &e.to_string(),
                 2,
-                &crate::json_error::NextStep::show_help("anc skill --help".to_string()),
+                &NextStep::fix_environment(invocation),
             )
         ),
     }
 }
 
+/// Prints the envelope on stdout, except a text-mode dry run that failed:
+/// its error line goes to stderr, so `eval $(anc skill install --dry-run
+/// <host>)` runs nothing.
 fn emit_envelope(envelope: &InstallEnvelope, output: OutputFormat) {
-    let rendered = match output {
-        OutputFormat::Text => emit_result_text(envelope),
-        OutputFormat::Json => emit_result_json(envelope),
-    };
-    crate::output::emit_line(&rendered);
+    match output {
+        OutputFormat::Text
+            if envelope.mode == MODE_DRY_RUN && envelope.status != STATUS_SUCCESS =>
+        {
+            eprintln!("{}", emit_result_text(envelope));
+        }
+        OutputFormat::Text => crate::output::emit_line(&emit_result_text(envelope)),
+        OutputFormat::Json => crate::output::emit_line(&emit_result_json(envelope)),
+    }
 }
 
-/// Compute the update envelope: same shape as install, but the action
+/// The update envelope: same shape as install, but the action
 /// label switches to `skill-update` and an installed bundle at the resolved
 /// destination is replaced.
 ///
@@ -918,13 +982,6 @@ fn emit_envelope(envelope: &InstallEnvelope, output: OutputFormat) {
 /// destination holds when the command runs, so an update that replaces an
 /// install reads `non-empty-dir` and one that creates it reads `absent`; a
 /// dry run over an installed bundle reports that status and would succeed.
-pub fn compute_update_envelope(
-    host: SkillHost,
-    dry_run: bool,
-) -> Result<InstallEnvelope, AppError> {
-    update_one(host, dry_run, &PackageSource::new())
-}
-
 fn update_one(
     host: SkillHost,
     dry_run: bool,
@@ -1158,7 +1215,10 @@ mod tests {
                 Failure::destination_not_empty(true, "codex", "/x"),
                 "fix-environment",
             ),
-            (Failure::destination_is_file("/x"), "fix-environment"),
+            (
+                Failure::destination_is_file(Path::new("/x")),
+                "fix-environment",
+            ),
             (Failure::CurlNotFound, "fix-environment"),
             (Failure::RecordUnreadable(7, String::new()), "retry"),
             (Failure::DownloadFailed(22, String::new()), "retry"),
@@ -1171,7 +1231,11 @@ mod tests {
             (Failure::DigestMismatch("x".into()), "report-issue"),
             (Failure::PackageInvalid("x".into()), "report-issue"),
             (
-                Failure::WriteFailed(PathBuf::from("/x"), "x".into()),
+                Failure::WriteFailed(stage::WriteError {
+                    path: PathBuf::from("/x"),
+                    fix: PathBuf::from("/"),
+                    message: "x".into(),
+                }),
                 "fix-environment",
             ),
         ];

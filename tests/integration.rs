@@ -2217,7 +2217,7 @@ fn test_exit_code_table_holds_across_both_verbs() {
     let code = audit.get_output().status.code().expect("an exit code");
     assert!(
         (0..=2).contains(&code),
-        "`anc audit .` returned {code}, which is outside the table"
+        "`anc audit .` returned {code}; a self-audit reaches a verdict, 0, 1 or 2"
     );
 
     // The table is published in one place and every run names its code.

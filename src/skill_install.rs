@@ -33,7 +33,12 @@
 //!         v
 //!   write_package() into .<name>.anc-install-<pid>, then rename into place
 //!   (an update moves the old install aside first and restores it on failure)
+//!         |                                -- a write fails -> reason=write-failed
 //! ```
+//!
+//! Every error envelope carries a `message` and a `next_step` whose
+//! `command` is `anc skill <verb> <host>` for the host that failed, with
+//! `--dry-run` on a dry run and without `--output` or `--all`.
 //!
 //! The record and the archive are fetched and verified once per invocation,
 //! so `--all` makes one request for each and extracts once per host.
@@ -47,13 +52,13 @@
 
 use std::cell::OnceCell;
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
 use crate::cli::OutputFormat;
 use crate::error::AppError;
+use crate::json_error::NextStep;
 
 mod archive;
 mod fetch;
@@ -185,9 +190,28 @@ pub fn check_destination(path: &Path) -> Result<DestinationStatus, AppError> {
 /// Field-presence rules:
 /// - `would_succeed` — present in dry-run mode only.
 /// - `exit_code` — `curl`'s exit status on `record-unreadable` and
-///   `download-failed`, and `0` on a live success. Absent on every other
+///   `download-failed`, `1` (the status `anc` exits with) on
+///   `write-failed`, and `0` on a live success. Absent on every other
 ///   reason: no process ran, or it succeeded.
-/// - `reason` — present on error only, from a closed set.
+/// - `reason` — present on error only, from a closed set:
+///   `home-not-set`, `destination-not-empty`, `destination-is-file`,
+///   `curl-not-found`, `record-unreadable`, `record-invalid`,
+///   `download-failed`, `digest-mismatch`, `package-invalid`,
+///   `write-failed`.
+/// - `path` — on `write-failed`, the path the failed write was creating or
+///   moving: the directory the destination goes in, the download file or a
+///   file or directory in the staging directory beside the destination, the
+///   destination, or, when an update could not move the old install back,
+///   where it is.
+/// - `message` and `next_step` — present on error only. `message` says what
+///   failed; `next_step.command` is `anc skill <verb> <host>` for this
+///   host, with `--dry-run` on a dry run and without `--output` or `--all`,
+///   and `next_step.action` says when to run it:
+///   `retry` (`record-unreadable` and `download-failed` on a `curl` exit a
+///   later run can clear: 5, 6, 7, 18, 22, 28, 52, 55, 56, 92),
+///   `report-issue` (`record-invalid`, `digest-mismatch`, `package-invalid`,
+///   and a refused redirect, `curl` exit 47), or `fix-environment` (every
+///   other reason and `curl` exit).
 /// - `url`, `digest`, `version` — the archive URL, its SHA-256, and the
 ///   package version, present once the record was read and accepted.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -205,6 +229,12 @@ pub struct InstallEnvelope {
     pub exit_code: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_step: Option<NextStep>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -224,9 +254,17 @@ const MODE_INSTALL: &str = "install";
 const STATUS_SUCCESS: &str = "success";
 const STATUS_ERROR: &str = "error";
 
-const REASON_DEST_NOT_EMPTY: &str = "destination-not-empty";
-const REASON_DEST_IS_FILE: &str = "destination-is-file";
-const REASON_HOME_NOT_SET: &str = "home-not-set";
+/// The status `anc skill` exits with on an envelope error.
+const EXIT_ENVELOPE_ERROR: i32 = 1;
+
+/// `curl` exit statuses a later run can clear: no proxy or host name
+/// resolved, no connection, a timeout, a transfer cut short, and 22, an HTTP
+/// error status, which includes a 429 or a 5xx.
+const CURL_TRANSIENT: &[i32] = &[5, 6, 7, 18, 22, 28, 52, 55, 56, 92];
+
+/// `curl`'s exit status for a redirect `--max-redirs 0` refused: the site
+/// serves the record or archive from somewhere it should not.
+const CURL_REDIRECT_REFUSED: i32 = 47;
 
 /// Which verb the envelope answers.
 #[derive(Clone, Copy)]
@@ -243,63 +281,155 @@ impl Verb {
         }
     }
 
+    fn word(self) -> &'static str {
+        match self {
+            Verb::Install => "install",
+            Verb::Update => "update",
+        }
+    }
+
     /// The command that repeats this verb, so `eval $(anc skill install
     /// --dry-run <host>)` runs the install.
     fn command(self, host: &str) -> String {
-        let word = match self {
-            Verb::Install => "install",
-            Verb::Update => "update",
-        };
-        format!("anc skill {word} {host}")
+        format!("anc skill {} {host}", self.word())
+    }
+
+    /// The invocation as it ran, for a step to repeat: a dry run repeats as
+    /// a dry run.
+    fn invocation(self, host: &str, dry_run: bool) -> String {
+        if dry_run {
+            format!("anc skill {} --dry-run {host}", self.word())
+        } else {
+            self.command(host)
+        }
     }
 }
 
 /// A step of the install that ended in an envelope error.
 #[derive(Debug, Clone)]
 enum Failure {
+    HomeNotSet(String),
+    DestinationNotEmpty(String),
+    DestinationIsFile(String),
     CurlNotFound,
     RecordUnreadable(i32, String),
     RecordInvalid(String),
     DownloadFailed(i32, String),
     DigestMismatch(String),
     PackageInvalid(String),
+    /// The path the write was creating or moving, and the message.
+    WriteFailed(PathBuf, String),
 }
 
 impl Failure {
+    fn home_not_set(template: &str) -> Self {
+        Failure::HomeNotSet(format!(
+            "HOME is not set, so {template} cannot be resolved; set HOME and run the command again"
+        ))
+    }
+
+    /// `installed` is set when `dest` holds a skill install that `anc skill
+    /// update` would replace.
+    fn destination_not_empty(installed: bool, host: &str, dest: &str) -> Self {
+        Failure::DestinationNotEmpty(if installed {
+            format!(
+                "{dest} holds a skill install, so nothing was written; `anc skill update {host}` replaces it, and local edits there are lost"
+            )
+        } else {
+            format!(
+                "{dest} holds files that are not a skill install anc can replace, so nothing was written; move it away and run the command again"
+            )
+        })
+    }
+
+    fn destination_is_file(dest: &str) -> Self {
+        Failure::DestinationIsFile(format!(
+            "{dest} is not a directory, so nothing was written; move it away and run the command again"
+        ))
+    }
+
     fn reason(&self) -> &'static str {
         match self {
+            Failure::HomeNotSet(_) => "home-not-set",
+            Failure::DestinationNotEmpty(_) => "destination-not-empty",
+            Failure::DestinationIsFile(_) => "destination-is-file",
             Failure::CurlNotFound => "curl-not-found",
             Failure::RecordUnreadable(..) => "record-unreadable",
             Failure::RecordInvalid(_) => "record-invalid",
             Failure::DownloadFailed(..) => "download-failed",
             Failure::DigestMismatch(_) => "digest-mismatch",
             Failure::PackageInvalid(_) => "package-invalid",
+            Failure::WriteFailed(..) => "write-failed",
         }
     }
 
-    /// `curl`'s exit status, for the two reasons where `curl` ran and failed.
+    /// `curl`'s exit status, for the two reasons where `curl` ran and
+    /// failed, and the status `anc` exits with on a failed write.
     fn exit_code(&self) -> Option<i32> {
         match self {
             Failure::RecordUnreadable(code, _) | Failure::DownloadFailed(code, _) => Some(*code),
+            Failure::WriteFailed(..) => Some(EXIT_ENVELOPE_ERROR),
             _ => None,
+        }
+    }
+
+    fn path(&self) -> Option<&Path> {
+        match self {
+            Failure::WriteFailed(path, _) => Some(path),
+            _ => None,
+        }
+    }
+
+    fn message(&self) -> String {
+        match self {
+            Failure::CurlNotFound => {
+                "curl is not on PATH; install it and run the command again".to_string()
+            }
+            Failure::RecordUnreadable(code, url) | Failure::DownloadFailed(code, url) => {
+                format!("curl exit {code} reading {url}")
+            }
+            Failure::HomeNotSet(m)
+            | Failure::DestinationNotEmpty(m)
+            | Failure::DestinationIsFile(m)
+            | Failure::RecordInvalid(m)
+            | Failure::DigestMismatch(m)
+            | Failure::PackageInvalid(m)
+            | Failure::WriteFailed(_, m) => m.clone(),
+        }
+    }
+
+    /// What to do next: `command` is `invocation`, the one that failed, and
+    /// the action says when to run it. A `curl` failure is `retry` only when
+    /// a later run can clear it; any other, such as a TLS trust failure or a
+    /// local write error, needs this machine changed first.
+    fn next_step(&self, invocation: String) -> NextStep {
+        match self {
+            Failure::RecordUnreadable(code, _) | Failure::DownloadFailed(code, _) => match *code {
+                c if CURL_TRANSIENT.contains(&c) => NextStep::skill_retry(invocation),
+                CURL_REDIRECT_REFUSED => NextStep::report_issue(invocation),
+                _ => NextStep::fix_environment(invocation),
+            },
+            Failure::RecordInvalid(_) | Failure::DigestMismatch(_) | Failure::PackageInvalid(_) => {
+                NextStep::report_issue(invocation)
+            }
+            Failure::HomeNotSet(_)
+            | Failure::DestinationNotEmpty(_)
+            | Failure::DestinationIsFile(_)
+            | Failure::CurlNotFound
+            | Failure::WriteFailed(..) => NextStep::fix_environment(invocation),
         }
     }
 
     /// One line on stderr naming what failed; the envelope on stdout carries
     /// the typed reason.
     fn report(&self) {
-        let detail = match self {
-            Failure::CurlNotFound => {
-                "curl is not on PATH; install it and run the command again".to_string()
-            }
-            Failure::RecordInvalid(d) | Failure::DigestMismatch(d) | Failure::PackageInvalid(d) => {
-                d.clone()
-            }
-            Failure::RecordUnreadable(code, url) | Failure::DownloadFailed(code, url) => {
-                format!("curl exit {code} reading {url}")
-            }
-        };
-        eprintln!("anc: {}: {detail}", self.reason());
+        eprintln!("anc: {}: {}", self.reason(), self.message());
+    }
+}
+
+impl From<stage::WriteError> for Failure {
+    fn from(e: stage::WriteError) -> Self {
+        Failure::WriteFailed(e.path, e.message)
     }
 }
 
@@ -331,13 +461,18 @@ impl PackageSource {
         Ok(self.record.get_or_init(|| loaded))
     }
 
-    /// The package for `record`, downloaded into a file beside `dest`.
-    fn package(&self, record: &Record, dest: &Path) -> Result<&Result<Package, Failure>, AppError> {
-        if let Some(loaded) = self.package.get() {
-            return Ok(loaded);
-        }
-        let loaded = load_package(record, dest)?;
-        Ok(self.package.get_or_init(|| loaded))
+    /// The package for `record`, downloaded into a file beside `dest`. A
+    /// download file that could not be created is not kept: the next host
+    /// downloads beside its own destination.
+    fn package(&self, record: &Record, dest: &Path) -> Result<Result<&Package, Failure>, AppError> {
+        let loaded = match self.package.get() {
+            Some(loaded) => loaded,
+            None => match load_package(record, dest)? {
+                Err(failure @ Failure::WriteFailed(..)) => return Ok(Err(failure)),
+                loaded => self.package.get_or_init(|| loaded),
+            },
+        };
+        Ok(loaded.as_ref().map_err(Clone::clone))
     }
 }
 
@@ -370,16 +505,16 @@ fn load_record() -> Result<Result<Record, Failure>, AppError> {
     }
 }
 
-/// Downloads the archive `record` names into a file beside `dest`, checks
-/// its length and SHA-256 against the record, and reads it under the
-/// archive rules. The file is removed on every path out.
+/// Downloads the archive `record` names into a file beside `dest`, whose
+/// parent `place` created, checks its length and SHA-256 against the record,
+/// and reads it under the archive rules. The file is removed on every path
+/// out.
 fn load_package(record: &Record, dest: &Path) -> Result<Result<Package, Failure>, AppError> {
     let download = stage::sibling(dest, "download");
     let _cleanup = stage::Cleanup(download.clone());
-    if let Some(parent) = download.parent() {
-        fs::create_dir_all(parent).map_err(|e| unchanged(e, dest))?;
+    if let Err(e) = stage::create_exclusive(&download) {
+        return fail(e.into());
     }
-    stage::create_exclusive(&download).map_err(|e| unchanged(e, dest))?;
     match fetch::download(&record.url, record.size, &download) {
         Ok(()) => {}
         Err(FetchError::CurlNotFound) => return fail(Failure::CurlNotFound),
@@ -423,36 +558,22 @@ fn sha256_digest(bytes: &[u8]) -> String {
     format!("sha256:{hex}")
 }
 
-/// An I/O failure that left the destination as it was, with the step named.
-fn unchanged(e: io::Error, dest: &Path) -> io::Error {
-    io::Error::new(
-        e.kind(),
-        format!(
-            "could not stage the package beside {}, so the destination was left unchanged: {e}",
-            dest.display()
-        ),
-    )
-}
-
 /// What an envelope shows before its verdict is known.
 struct Frame {
     action: &'static str,
     host: &'static str,
     mode: &'static str,
     command: String,
+    /// The invocation that ran, which an error's `next_step` repeats.
+    invocation: String,
     destination: String,
     destination_status: &'static str,
 }
 
 impl Frame {
-    fn envelope(
-        self,
-        failure: Option<&Failure>,
-        reason: Option<&'static str>,
-        record: Option<&Record>,
-    ) -> InstallEnvelope {
+    fn envelope(self, failure: Option<&Failure>, record: Option<&Record>) -> InstallEnvelope {
         let dry_run = self.mode == MODE_DRY_RUN;
-        let success = failure.is_none() && reason.is_none();
+        let success = failure.is_none();
         InstallEnvelope {
             action: self.action,
             host: self.host,
@@ -470,7 +591,12 @@ impl Frame {
                 Some(f) => f.exit_code(),
                 None => (success && !dry_run).then_some(0),
             },
-            reason: failure.map(Failure::reason).or(reason),
+            reason: failure.map(Failure::reason),
+            path: failure
+                .and_then(Failure::path)
+                .map(|p| p.display().to_string()),
+            message: failure.map(Failure::message),
+            next_step: failure.map(|f| f.next_step(self.invocation)),
             url: record.map(|r| r.url.clone()),
             digest: record.map(|r| r.digest.clone()),
             version: record.map(|r| r.version.clone()),
@@ -524,6 +650,7 @@ fn envelope(
         host: host_str,
         mode: if dry_run { MODE_DRY_RUN } else { MODE_INSTALL },
         command: verb.command(host_str),
+        invocation: verb.invocation(host_str, dry_run),
         destination,
         destination_status: status.as_envelope_str(),
     };
@@ -535,8 +662,10 @@ fn envelope(
             // Without $HOME the resolved destination is unknown. Surface the
             // template (with its literal `~`); destination_status is
             // `absent` because the filesystem was never reached.
+            let failure = Failure::home_not_set(template);
+            failure.report();
             let frame = frame(template.to_string(), DestinationStatus::Absent);
-            return Ok(frame.envelope(None, Some(REASON_HOME_NOT_SET), None));
+            return Ok(frame.envelope(Some(&failure), None));
         }
         Err(e) => return Err(e),
     };
@@ -547,12 +676,16 @@ fn envelope(
     let dest_status = match check(&dest) {
         Ok(s) => s,
         Err(AppError::DestIsFile { .. }) => {
+            let failure = Failure::destination_is_file(&dest_str);
+            failure.report();
             let frame = frame(dest_str, DestinationStatus::File);
-            return Ok(frame.envelope(None, Some(REASON_DEST_IS_FILE), None));
+            return Ok(frame.envelope(Some(&failure), None));
         }
         Err(AppError::DestNotEmpty { .. }) => {
+            let failure = Failure::destination_not_empty(holds_bundle(&dest), host_str, &dest_str);
+            failure.report();
             let frame = frame(dest_str, DestinationStatus::NonEmptyDir);
-            return Ok(frame.envelope(None, Some(REASON_DEST_NOT_EMPTY), None));
+            return Ok(frame.envelope(Some(&failure), None));
         }
         Err(e) => return Err(e),
     };
@@ -561,26 +694,25 @@ fn envelope(
     let record = match source.record()? {
         Ok(record) => record,
         Err(failure) => {
-            return Ok(frame(dest_str, dest_status).envelope(Some(failure), None, None));
+            return Ok(frame(dest_str, dest_status).envelope(Some(failure), None));
         }
     };
     if dry_run {
-        return Ok(frame(dest_str, dest_status).envelope(None, None, Some(record)));
+        return Ok(frame(dest_str, dest_status).envelope(None, Some(record)));
     }
 
     // Step 4: download, verify, stage, and swap in.
     match place(source, record, &dest, dest_status, replace)? {
-        Ok(()) => Ok(frame(dest_str, dest_status).envelope(None, None, Some(record))),
-        Err(failure) => {
-            Ok(frame(dest_str, dest_status).envelope(Some(&failure), None, Some(record)))
-        }
+        Ok(()) => Ok(frame(dest_str, dest_status).envelope(None, Some(record))),
+        Err(failure) => Ok(frame(dest_str, dest_status).envelope(Some(&failure), Some(record))),
     }
 }
 
 /// Writes the verified package beside `dest` and renames it into place.
 /// Nothing reaches `dest` before the package is whole: the download, its
 /// checks, and the staging write all come first, and the staging directory
-/// is removed on every path out.
+/// is removed on every path out. A write that fails while staging or
+/// swapping is `write-failed`.
 fn place(
     source: &PackageSource,
     record: &Record,
@@ -588,9 +720,14 @@ fn place(
     status: DestinationStatus,
     replace: bool,
 ) -> Result<Result<(), Failure>, AppError> {
+    // Every host creates its own parent here, before the package that `--all`
+    // shares is read, so an unwritable parent is the same error for each.
+    if let Err(e) = stage::create_parent(dest) {
+        return fail(e.into());
+    }
     let package = match source.package(record, dest)? {
         Ok(package) => package,
-        Err(failure) => return Ok(Err(failure.clone())),
+        Err(failure) => return Ok(Err(failure)),
     };
     // An empty destination reached through a link is replaced where the link
     // points, so the link stays what the user made it.
@@ -599,22 +736,27 @@ fn place(
     } else {
         dest.to_path_buf()
     };
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| unchanged(e, dest))?;
+    match stage_and_swap(&package.files, &target, status, replace) {
+        Ok(()) => Ok(Ok(())),
+        Err(e) => fail(e.into()),
     }
-    let staging = stage::sibling(&target, "install");
+}
+
+fn stage_and_swap(
+    files: &[PackageFile],
+    target: &Path,
+    status: DestinationStatus,
+    replace: bool,
+) -> Result<(), stage::WriteError> {
+    let staging = stage::sibling(target, "install");
     let _cleanup = stage::Cleanup(staging.clone());
-    stage::write_package(&package.files, &staging).map_err(|e| unchanged(e, dest))?;
+    stage::write_package(files, &staging)?;
     if replace {
-        let aside = stage::sibling(&target, "update");
-        stage::swap_in(&staging, &target, &aside, |from, to| fs::rename(from, to))?;
+        let aside = stage::sibling(target, "update");
+        stage::swap_in(&staging, target, &aside, |from, to| fs::rename(from, to))
     } else {
-        if status == DestinationStatus::EmptyDir {
-            fs::remove_dir(&target)?;
-        }
-        fs::rename(&staging, &target)?;
+        stage::move_in(&staging, target, status == DestinationStatus::EmptyDir)
     }
-    Ok(Ok(()))
 }
 
 /// Render the envelope as a single-line text command (`anc skill install …`)
@@ -655,7 +797,7 @@ pub fn run_install(host: SkillHost, dry_run: bool, output: OutputFormat) -> Resu
     Ok(if envelope.status == STATUS_SUCCESS {
         0
     } else {
-        1
+        EXIT_ENVELOPE_ERROR
     })
 }
 
@@ -703,7 +845,7 @@ pub fn run_update_multi(
         return Ok(if envelope.status == STATUS_SUCCESS {
             0
         } else {
-            1
+            EXIT_ENVELOPE_ERROR
         });
     }
     run_for_all_hosts(dry_run, output, update_one)
@@ -726,7 +868,7 @@ fn run_for_all_hosts(
             Ok(envelope) => {
                 emit_envelope(&envelope, output.clone());
                 if envelope.status != STATUS_SUCCESS {
-                    worst = worst.max(1);
+                    worst = worst.max(EXIT_ENVELOPE_ERROR);
                 }
             }
             Err(e) => {
@@ -1003,6 +1145,41 @@ mod tests {
         for (failure, reason, exit_code) in cases {
             assert_eq!(failure.reason(), reason);
             assert_eq!(failure.exit_code(), exit_code, "{reason}");
+        }
+    }
+
+    /// Each reason names the action its `next_step` takes, and the step's
+    /// command is the invocation that failed.
+    #[test]
+    fn each_failure_names_the_action_of_its_next_step() {
+        let cases = [
+            (Failure::home_not_set("~/x"), "fix-environment"),
+            (
+                Failure::destination_not_empty(true, "codex", "/x"),
+                "fix-environment",
+            ),
+            (Failure::destination_is_file("/x"), "fix-environment"),
+            (Failure::CurlNotFound, "fix-environment"),
+            (Failure::RecordUnreadable(7, String::new()), "retry"),
+            (Failure::DownloadFailed(22, String::new()), "retry"),
+            (Failure::RecordUnreadable(47, String::new()), "report-issue"),
+            (
+                Failure::DownloadFailed(60, String::new()),
+                "fix-environment",
+            ),
+            (Failure::RecordInvalid("x".into()), "report-issue"),
+            (Failure::DigestMismatch("x".into()), "report-issue"),
+            (Failure::PackageInvalid("x".into()), "report-issue"),
+            (
+                Failure::WriteFailed(PathBuf::from("/x"), "x".into()),
+                "fix-environment",
+            ),
+        ];
+        for (failure, action) in cases {
+            let step = serde_json::to_value(failure.next_step("anc skill install codex".into()))
+                .expect("a step serializes");
+            assert_eq!(step["action"], action, "{}", failure.reason());
+            assert_eq!(step["command"], "anc skill install codex");
         }
     }
 

@@ -151,6 +151,9 @@ fn covers(&self) -> &'static [&'static str] {
 The drift detector (`dangling_cover_ids` in `src/principles/matrix.rs`) fails the build if any ID returned by `covers()`
 is missing from the registry, so typos surface at test time, not at render time.
 
+An audit whose covered rows can disagree gives a differing row its own status in `AuditResult.row_statuses`, keyed by
+one of its `covers()` ids; a debug assertion in `fan_out_per_row` (`src/scorecard/mod.rs`) fails on any other key.
+
 ## Coverage Matrix Artifact Lifecycle
 
 `anc emit coverage-matrix` emits two committed artifacts:
@@ -383,11 +386,22 @@ the same URL rules as the record's archive URL: `https://`, or loopback `http://
 `tests/skill_install.rs::hosted` runs against a loopback server in the debug profile only.
 
 **Envelope.** `skill-install` and `skill-update` envelopes carry `url`, `digest`, and `version` once the record was read
-and accepted. `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`. The reasons are
-`destination-not-empty`, `destination-is-file`, `home-not-set`, `curl-not-found`, `record-unreadable`, `record-invalid`,
-`download-failed`, `digest-mismatch`, and `package-invalid`. The dry-run `command` is `anc skill <verb> <host>`, and
-`would_succeed` covers both the record and the destination. `--all` makes one record request and one archive request for
-every host.
+and accepted. `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`, and `1`, the status
+`anc` exits with, on `write-failed`. The reasons are `destination-not-empty`, `destination-is-file`, `home-not-set`,
+`curl-not-found`, `record-unreadable`, `record-invalid`, `download-failed`, `digest-mismatch`, `package-invalid`, and
+`write-failed`: a write beside the destination that failed (`stage::WriteError`), whether creating the directory the
+destination goes in, creating the download file, writing the staging directory, or the swap. Its envelope names the
+`path` the write was creating or moving. `place` creates that directory for each host before it reads the package
+`--all` shares, and a download file that could not be created is not kept, so each host reports its own write. Every
+error envelope carries a `message` and a `next_step` (`json_error::NextStep`) whose `command` is
+`anc skill <verb> <host>` for the host that failed, with `--dry-run` on a dry run and without `--output` or `--all`.
+Its `action` is `retry` on `record-unreadable` and `download-failed` when
+`curl`'s exit is one a later run can clear (`CURL_TRANSIENT`), `report-issue` on `record-invalid`, `digest-mismatch`,
+`package-invalid`, and a refused redirect (exit 47), and `fix-environment` on every other reason and `curl` exit. A
+success carries neither. An I/O failure that is not such a write, such as reading the destination or the download, is
+an `AppError`: exit 2, with an `app-error` envelope on stderr under `--output json`. The dry-run `command` is
+`anc skill <verb> <host>`, and `would_succeed` covers both the record and the destination. `--all` makes one record
+request and one archive request for every host.
 
 **Rules for changes touching skill install:**
 

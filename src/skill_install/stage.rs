@@ -5,11 +5,51 @@
 //! The package is written to a hidden sibling of the destination, so the
 //! swap is a rename within one directory.
 
+use std::fmt;
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use super::archive::PackageFile;
+
+/// A write beside the destination that failed: the path it was creating or
+/// moving, and a sentence saying what failed and where the install is.
+#[derive(Debug)]
+pub struct WriteError {
+    pub path: PathBuf,
+    pub message: String,
+}
+
+impl WriteError {
+    fn new(path: &Path, message: String) -> Self {
+        WriteError {
+            path: path.to_path_buf(),
+            message,
+        }
+    }
+}
+
+/// Maps an I/O error from a write to `path`, beside the destination in
+/// `dir`, into a [`WriteError`]. The message names `dir` because what was
+/// being written is removed before anyone reads it, and `dir` is the
+/// directory that has to be writable and have space.
+fn at<'a>(path: &'a Path, dir: &'a Path) -> impl FnOnce(io::Error) -> WriteError + 'a {
+    move |e| {
+        let message = format!(
+            "could not write {} in {}, so the destination was left unchanged: {e}; once {} is writable and has space, run the command again",
+            path.display(),
+            dir.display(),
+            dir.display()
+        );
+        WriteError::new(path, message)
+    }
+}
+
+impl fmt::Display for WriteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
 
 /// A hidden sibling of `dest` for one step of an install, named for this
 /// process so two runs side by side do not share it.
@@ -35,31 +75,59 @@ impl Drop for Cleanup {
 
 /// Creates an empty file at `path` for a download to write, failing when
 /// anything is already there.
-pub fn create_exclusive(path: &Path) -> io::Result<()> {
+pub fn create_exclusive(path: &Path) -> Result<(), WriteError> {
     fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
         .map(drop)
+        .map_err(at(path, path.parent().unwrap_or(path)))
+}
+
+/// Creates the directory `dest` goes in, where every write beside it lands.
+/// An error names the nearest path above it that exists, because that is
+/// what has to change.
+pub fn create_parent(dest: &Path) -> Result<(), WriteError> {
+    let Some(parent) = dest.parent() else {
+        return Ok(());
+    };
+    fs::create_dir_all(parent).map_err(|e| {
+        let within = parent
+            .ancestors()
+            .skip(1)
+            .find(|a| fs::symlink_metadata(a).is_ok())
+            .unwrap_or(parent);
+        WriteError::new(
+            parent,
+            format!(
+                "could not create {} in {}, so the destination was left unchanged: {e}; once {} is a writable directory, run the command again",
+                parent.display(),
+                within.display(),
+                within.display()
+            ),
+        )
+    })
 }
 
 /// Writes `files` into a new directory at `staging`. Every path was checked
 /// by the archive reader, so each stays inside `staging`. A file that exists
 /// already is an error.
-pub fn write_package(files: &[PackageFile], staging: &Path) -> io::Result<()> {
-    clear(staging)?;
-    fs::create_dir(staging)?;
+pub fn write_package(files: &[PackageFile], staging: &Path) -> Result<(), WriteError> {
+    let dir = staging.parent().unwrap_or(staging);
+    clear(staging).map_err(at(staging, dir))?;
+    fs::create_dir(staging).map_err(at(staging, dir))?;
     for file in files {
         let target = staging.join(&file.path);
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent).map_err(at(parent, dir))?;
         }
         let mut out = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&target)?;
-        out.write_all(&file.data)?;
-        set_mode(&out, file.executable)?;
+            .open(&target)
+            .map_err(at(&target, dir))?;
+        out.write_all(&file.data).map_err(at(&target, dir))?;
+        set_mode(&out, file.executable).map_err(at(&target, dir))?;
     }
     Ok(())
 }
@@ -85,23 +153,47 @@ fn set_mode(_file: &fs::File, _executable: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn context(kind: io::ErrorKind, message: String) -> io::Error {
-    io::Error::new(kind, message)
+/// Puts `staging` at `dest`, where nothing is installed: `dest` is absent,
+/// or an empty directory, which is removed first.
+pub fn move_in(staging: &Path, dest: &Path, empty_dir: bool) -> Result<(), WriteError> {
+    if empty_dir {
+        fs::remove_dir(dest).map_err(|e| {
+            WriteError::new(
+                dest,
+                format!(
+                    "could not replace the empty directory at {}, so it was left unchanged: {e}",
+                    dest.display()
+                ),
+            )
+        })?;
+    }
+    fs::rename(staging, dest).map_err(|e| {
+        WriteError::new(
+            dest,
+            format!(
+                "could not move the new install into {}: {e}",
+                dest.display()
+            ),
+        )
+    })
 }
 
 /// Puts `staging` in place of the install at `dest`. The install moves to
 /// `aside` first, and is deleted only once `staging` is in place. When the
 /// swap fails the install is moved back, and the error says where it is if
 /// even that fails. `rename` is a parameter so a test can fail one of the moves.
+///
+/// The error's path is `dest` when the install is there, and `aside` when it
+/// could not be moved back.
 pub fn swap_in(
     staging: &Path,
     dest: &Path,
     aside: &Path,
     rename: impl Fn(&Path, &Path) -> io::Result<()>,
-) -> io::Result<()> {
+) -> Result<(), WriteError> {
     rename(dest, aside).map_err(|e| {
-        context(
-            e.kind(),
+        WriteError::new(
+            dest,
             format!(
                 "could not move the install at {} aside to {}, so it was left unchanged: {e}",
                 dest.display(),
@@ -111,15 +203,15 @@ pub fn swap_in(
     })?;
     if let Err(e) = rename(staging, dest) {
         return match rename(aside, dest) {
-            Ok(()) => Err(context(
-                e.kind(),
+            Ok(()) => Err(WriteError::new(
+                dest,
                 format!(
                     "could not move the new install into {}, so the install was restored: {e}",
                     dest.display()
                 ),
             )),
-            Err(restore) => Err(context(
-                restore.kind(),
+            Err(_) => Err(WriteError::new(
+                aside,
                 format!(
                     "the update failed ({e}) and could not move the install back to {}. The install is at {}; move it back to {} once nothing is there.",
                     dest.display(),
@@ -303,6 +395,100 @@ mod tests {
             "{err}"
         );
         assert_eq!(names(&dest), ["old"]);
+    }
+
+    /// A failed swap names the install's path while the install is there,
+    /// and the path it was moved aside to when it could not be moved back.
+    #[test]
+    fn a_failed_swap_names_where_the_install_is() {
+        for (case, at_aside) in [("aside", false), ("move in", false), ("restore", true)] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let (dest, staging, aside) = install_and_staging(tmp.path());
+            let blocked = match case {
+                "aside" => vec![dest.clone()],
+                "move in" => vec![staging.clone()],
+                _ => vec![staging.clone(), aside.clone()],
+            };
+            let rename = move |from: &Path, to: &Path| {
+                if blocked.iter().any(|b| b == from) {
+                    Err(io::Error::from(io::ErrorKind::PermissionDenied))
+                } else {
+                    fs::rename(from, to)
+                }
+            };
+
+            let err = swap_in(&staging, &dest, &aside, rename).expect_err(case);
+
+            let install = if at_aside { &aside } else { &dest };
+            assert_eq!(&err.path, install, "{case}");
+            assert_eq!(names(&err.path), ["old"], "{case}");
+        }
+    }
+
+    /// A move into an empty destination that cannot remove it leaves it as
+    /// it was, and one whose rename fails names the destination.
+    #[test]
+    fn a_failed_move_in_names_the_destination() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (dest, staging, _) = install_and_staging(tmp.path());
+
+        let err = move_in(&staging, &dest, true).expect_err("dest is not empty");
+
+        assert_eq!(err.path, dest);
+        assert!(err.message.contains("left unchanged"), "{err}");
+        assert_eq!(names(&dest), ["old"]);
+
+        let absent = tmp.path().join("absent");
+        let err = move_in(&tmp.path().join("missing"), &absent, false).expect_err("no staging");
+
+        assert_eq!(err.path, absent);
+    }
+
+    /// The directory a missing parent cannot be created in is the one to
+    /// make writable, so the message names it; the parent itself does not
+    /// exist.
+    #[cfg(unix)]
+    #[test]
+    fn a_parent_that_cannot_be_created_names_the_directory_it_goes_in() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let host = tmp.path().join(".claude");
+        fs::create_dir(&host).expect("host");
+        fs::set_permissions(&host, fs::Permissions::from_mode(0o555)).expect("chmod");
+        let parent = host.join("skills");
+
+        let err = create_parent(&parent.join("agent-native-cli")).expect_err("read-only");
+        fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        assert_eq!(err.path, parent);
+        let expected = format!(
+            "could not create {} in {}",
+            parent.display(),
+            host.display()
+        );
+        assert!(err.message.starts_with(&expected), "{err}");
+        assert!(err.message.ends_with("run the command again"), "{err}");
+    }
+
+    /// A write that fails beside the destination says what to do, as every
+    /// other `fix-environment` message does.
+    #[cfg(unix)]
+    #[test]
+    fn a_download_file_that_cannot_be_created_says_what_to_do() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path().join("skills");
+        fs::create_dir(&dir).expect("dir");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).expect("chmod");
+
+        let err = create_exclusive(&dir.join("download")).expect_err("read-only");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        assert!(
+            err.message.contains(&format!("in {}", dir.display())),
+            "{err}"
+        );
+        assert!(err.message.ends_with("run the command again"), "{err}");
     }
 
     #[test]

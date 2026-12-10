@@ -1,0 +1,5 @@
+# CI's `Tests` job runs `cargo nextest run --profile ci`.
+
+[profile.ci]
+# nextest stops at the first failing test by default; CI reports every one.
+fail-fast = false

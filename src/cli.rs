@@ -37,7 +37,7 @@ When the first argument is not a subcommand, one is inserted automatically —
   anc localhost:8787     ≡  anc web localhost:8787
 A path that exists always wins, so `anc ./anc.dev` audits the directory.
 
-Exit codes:
+Exit codes of `anc audit` and `anc web`:
   0  clean   1  warnings only   2  failures or usage error   3  could not check
 
 Bare `anc` (no arguments) prints this help and exits 2 — a deliberate guard
@@ -57,7 +57,7 @@ When the first argument is not a subcommand, `audit` is inserted automatically:
   anc .                  ≡  anc audit .
   anc --command rg       ≡  anc audit --command rg
 
-Exit codes:
+Exit codes of `anc audit`:
   0  clean   1  warnings only   2  failures or usage error   3  could not check
 
 Bare `anc` (no arguments) prints this help and exits 2 — a deliberate guard
@@ -175,7 +175,9 @@ Defaults: path = `.`, output = text, no principle filter.
 
 Config: anc applies every `.anc.toml` from the target's repository root down to the target, over `~/.anc.toml`. A binary is located by its real file, symlinks resolved. AGENTNATIVE_HOME_CONFIG relocates `~/.anc.toml`. Where anc looks, merging, and the hint: https://github.com/brettdavies/agentnative-cli#configuration-anctoml
 
-", crate::exit_table!()))]
+", crate::exit_table!(), "
+
+A missing path, a command not on PATH, or a non-executable file also exits 2."))]
     Audit {
         /// Path to project directory or binary
         #[arg(default_value = ".")]
@@ -303,7 +305,11 @@ automatically:
   anc localhost:8787 ≡  anc web localhost:8787
 A path that exists wins, so `anc ./anc.dev` still audits the directory.
 
-", crate::exit_table!()))]
+", crate::exit_table!(), "
+
+A check fails on a MUST miss and warns on a SHOULD or MAY miss.
+A target that is invalid, not https, unreachable, or serving an untrusted
+certificate also exits 3, and so does a check the deadline cut short."))]
     Web {
         /// Target URL or host. A scheme-less target defaults to https,
         /// localhost included: every run sends HTTPS only, and an http://

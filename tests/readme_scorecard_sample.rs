@@ -5,11 +5,15 @@
 //! moves. This fails when the section's `schema_version` or `spec_version`
 //! trails the build, or when an object in the sample names a property the
 //! schema does not declare or leaves out one the schema requires. The text
-//! sample under `## Example Output` is held to the registry the same way.
+//! sample under `## Example Output` is held to the registry the same way, and
+//! its count and exit lines to what the build prints for those counts.
+
+use std::collections::BTreeMap;
 
 use agentnative::audits::all_audits_catalog;
 use agentnative::principles::registry::{SPEC_VERSION, find};
-use agentnative::scorecard::SCHEMA_VERSION;
+use agentnative::scorecard::{SCHEMA_VERSION, TextOptions, format_text};
+use agentnative::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence};
 use serde_json::Value;
 
 fn readme_section(heading: &str) -> String {
@@ -163,4 +167,98 @@ fn readme_text_sample_names_rows_the_way_the_build_prints_them() {
             );
         }
     }
+}
+
+fn count_line(text: &str) -> &str {
+    text.lines()
+        .find(|line| line.contains(" audits: "))
+        .unwrap_or_else(|| panic!("no count line in:\n{text}"))
+}
+
+fn exit_line(text: &str) -> &str {
+    text.lines()
+        .find(|line| line.starts_with("exit "))
+        .unwrap_or_else(|| panic!("no exit line in:\n{text}"))
+}
+
+/// One result for each audit a count line's per-status counts name.
+fn results_counted_by(line: &str) -> Vec<AuditResult> {
+    let (_, tallies) = line
+        .split_once(" audits: ")
+        .expect("a count line reads `<total> audits: <counts>`");
+    tallies
+        .split(", ")
+        .flat_map(|tally| {
+            let (count, name) = tally
+                .split_once(' ')
+                .unwrap_or_else(|| panic!("`{tally}` is not `<count> <status>`"));
+            let count: usize = count
+                .parse()
+                .unwrap_or_else(|_| panic!("`{tally}` has no count"));
+            let status = match name {
+                "pass" => AuditStatus::Pass,
+                "warn" => AuditStatus::Warn(String::new()),
+                "fail" => AuditStatus::Fail(String::new()),
+                "opt_out" => AuditStatus::OptOut(String::new()),
+                "n_a" => AuditStatus::NotApplicable(String::new()),
+                "skip" => AuditStatus::Skip(String::new()),
+                "error" => AuditStatus::Error(String::new()),
+                _ => panic!("`{name}` is no status"),
+            };
+            let result = AuditResult {
+                id: "sample".into(),
+                label: "Sample".into(),
+                group: AuditGroup::P1,
+                layer: AuditLayer::Behavioral,
+                status,
+                confidence: Confidence::High,
+                mitigation: None,
+                config_hint: None,
+                row_statuses: Vec::new(),
+                pass_evidence: None,
+            };
+            std::iter::repeat_n(result, count)
+        })
+        .collect()
+}
+
+/// How many `  [STATUS] ...` rows `text` shows for each status.
+fn rows_per_status(text: &str) -> BTreeMap<&str, usize> {
+    let mut rows = BTreeMap::new();
+    for line in text.lines() {
+        if let Some((status, _)) = line.strip_prefix("  [").and_then(|row| row.split_once(']')) {
+            *rows.entry(status).or_default() += 1;
+        }
+    }
+    rows
+}
+
+#[test]
+fn readme_text_sample_closes_the_way_the_build_closes_its_counts() {
+    let section = readme_section("Example Output");
+    let results = results_counted_by(count_line(&section));
+    let printed = format_text(&results, false, None, TextOptions::default());
+
+    assert_eq!(
+        count_line(&section),
+        count_line(&printed),
+        "the sample's count line is not what the build prints for its counts"
+    );
+
+    // The sample shows only some of the rows it counts, so each count bounds
+    // its status's rows rather than equalling them.
+    let counted = rows_per_status(&printed);
+    for (status, shown) in rows_per_status(&section) {
+        let total = counted.get(status).copied().unwrap_or(0);
+        assert!(
+            shown <= total,
+            "the sample shows {shown} [{status}] rows and its count line counts {total}"
+        );
+    }
+
+    assert_eq!(
+        exit_line(&section),
+        exit_line(&printed),
+        "the sample's exit line is not what the build prints for its counts"
+    );
 }

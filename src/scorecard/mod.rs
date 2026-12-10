@@ -813,6 +813,13 @@ pub fn fan_out_per_row(
     let mut out: Vec<(AuditResult, String)> = Vec::with_capacity(raw.len());
     for r in raw {
         let covers = covers_by_id.get(r.id.as_str()).copied().unwrap_or(&[]);
+        for (key, _) in &r.row_statuses {
+            debug_assert!(
+                covers.contains(key),
+                "audit `{}` has a `row_statuses` key `{key}` outside its covers() {covers:?}",
+                r.id,
+            );
+        }
         if covers.is_empty() {
             out.push((r.clone(), r.id.clone()));
             continue;
@@ -2047,6 +2054,21 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0.id, "orphan-audit");
         assert_eq!(rows[0].1, "orphan-audit");
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "outside its covers()")]
+    fn fan_out_trips_on_a_row_status_outside_covers() {
+        let raw = vec![AuditResult {
+            row_statuses: vec![("p3-should-version-short", AuditStatus::Pass)],
+            ..make_raw("p3-version", AuditStatus::Pass)
+        }];
+        let catalog: Vec<Box<dyn crate::audit::Audit>> = vec![Box::new(FakeAudit {
+            id: "p3-version",
+            covers: &["p3-must-version"],
+        })];
+        fan_out_per_row(&raw, &catalog);
     }
 
     #[test]

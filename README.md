@@ -862,15 +862,15 @@ mapping lives in `coverage/matrix.json` under `audit_profiles[]`. Agents should 
 
 ### Exit Codes
 
-One table for every verb: `anc audit` and `anc web` return the same four codes, and every text report closes by naming
-the code it returns and what earned it.
+`anc audit` and `anc web` return the same four codes, and every text report closes by naming the code it returns and
+what earned it.
 
-| Code | Meaning                                                                                                           |
-| ---- | ----------------------------------------------------------------------------------------------------------------- |
-| 0    | Clean: every applicable check passed                                                                              |
-| 1    | Warnings only: a SHOULD or MAY check missed                                                                       |
-| 2    | Failures present: a MUST check missed, or a usage error                                                           |
-| 3    | Could not check: the target was unreachable, an audit or probe errored or was cut short, or every check was `n_a` |
+| Code | Meaning                                                 |
+| ---- | ------------------------------------------------------- |
+| 0    | Clean: no check warned or failed                        |
+| 1    | Warnings only: a check warned, and none failed          |
+| 2    | Failures present: a check failed, or a usage error      |
+| 3    | Could not check: a check errored, or none applied       |
 
 On the web path, a status becomes a warning or a failure through the tier the check carries: a MUST miss fails, a
 SHOULD or MAY miss warns. On `anc audit`, each audit reports `fail` or `warn` itself; an audit that errored returns 3
@@ -880,9 +880,14 @@ Exit 2 also covers usage errors (bare `anc`, an unknown flag, mutually exclusive
 distinguishing a usage error from a check failure should parse `stderr`, where a usage error prints `Usage:` in text
 mode and a typed envelope in `--output json` mode, or call `anc --help` first to confirm the invocation shape.
 
-Exit 3 is what separates "nobody reached the site" from "the site has failures", which is the distinction a CI gate
-needs. `anc web <target> --check <id>` returns the same table for one row, so `3` there means the check does not apply
-to that site.
+On `anc audit`, a missing path, a command not on PATH, and a non-executable file also exit 2. Each prints an `error:`
+line, or an `app-error` envelope under `--output json`.
+
+On `anc web`, a target that is invalid, not https, unreachable, or serving an untrusted certificate also exits 3, and so
+does a check the deadline cut short. That separates "nothing could be audited" from "the site has failures", which is
+the distinction a CI gate needs.
+`anc web <target> --check <id>` returns the same table for one row, so `3` there means the check could not run or does
+not apply to that site.
 
 ### Errors under `--output json`
 

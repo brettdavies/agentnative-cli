@@ -151,6 +151,9 @@ fn covers(&self) -> &'static [&'static str] {
 The drift detector (`dangling_cover_ids` in `src/principles/matrix.rs`) fails the build if any ID returned by `covers()`
 is missing from the registry, so typos surface at test time, not at render time.
 
+An audit whose covered rows can disagree gives a differing row its own status in `AuditResult.row_statuses`, keyed by
+one of its `covers()` ids; a debug assertion in `fan_out_per_row` (`src/scorecard/mod.rs`) fails on any other key.
+
 ## Coverage Matrix Artifact Lifecycle
 
 `anc emit coverage-matrix` emits two committed artifacts:

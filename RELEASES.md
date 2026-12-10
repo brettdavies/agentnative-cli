@@ -419,10 +419,12 @@ push bypasses `dev`'s required checks.
 
 **A release that withholds `anc web` takes a hand backport instead.** Until the web audit ships, the release branch
 strips the web code and the release changelog leaves out the `(web)`-scoped PRs. Stripping `ci.yml`'s web jobs (`web`,
-`web-windows`, and `size`) takes them out of `prune-caches`' `needs` too. The script would read every stripped web file
-as release-prep and delete it from `dev`, so it does not run after such a release. Backport the three bookkeeping files
-from `origin/main` by hand (the `Cargo.toml` version, `Cargo.lock`, and `CHANGELOG.md`) in a PR titled
-`chore(release): sync dev after v<version>`, the subject the postflight backport gate looks for.
+`web-windows`, and `size`) takes them out of `prune-caches`' `needs` too. When the previous release tag has the web
+code, a plain run of the script reads each web file `dev` has not changed since that tag as release-prep and deletes it
+from `dev`. When that tag lacks the web code, the script lists every stripped web file as contested and suggests
+`--include-contested`, which deletes them from `dev`. So the script does not run after such a release. Backport the
+three bookkeeping files from `origin/main` by hand (the `Cargo.toml` version, `Cargo.lock`, and `CHANGELOG.md`) in a PR
+titled `chore(release): sync dev after v<version>`, the subject the postflight backport gate looks for.
 
 The backport is idempotent: re-running on a `dev` already in sync exits 0 and leaves no branch or PR behind.
 

@@ -219,9 +219,10 @@ row; "leave" means no change. Scored means the behavioral layer, the only layer 
   depends on the machine (R6); `probe_help`'s callers are unchanged. A depth-1 command is expanded only when its help
   ran `Ok`, differs from the top-level help and from its parent's (the echo guard), and its usage block names a command
   placeholder (`<command>`, `COMMAND`, `[command]`, `<subcommand>`, case-insensitive). The usage block is every line
-  from a `usage` heading, in any case and with or without a colon, to the next blank line: gh prints a bare `USAGE`
-  heading over `gh auth <command> [flags]`, and cobra prints `rclone config [flags]` and `rclone config [command]` on
-  two lines. The usage block, not the whole help, because a description can name `<command>`. The guard keeps
+  from a `usage` heading, in any case and with or without a colon, to the first blank line after its first usage
+  line: gh prints a bare `USAGE` heading over `gh auth <command> [flags]`, cobra prints `rclone config [flags]` and
+  `rclone config [command]` on two lines, and `go help` and `npm help` put a blank line between the heading and the
+  usage. The usage block, not the whole help, because a description can name `<command>`. The guard keeps
   `bun run [flags] <file or script>` from receiving `<script> --help`. `should_skip` applies at every level. The walk is
   lazy: each audit pulls helps in breadth-first order through the runner cache and stops at its answer, so a row settled
   by the top-level help reads no deeper, and the budget and did-not-answer counts cover what that audit read. Every
@@ -585,7 +586,8 @@ Waits on: PR A1 merged to spec `dev`.
   - A depth-1 command whose usage line is `run [flags] <script>` and whose description says
     `Run a <command> from package.json` is not expanded: the guard reads the usage block only.
   - Built from real helps: gh 2.106.1 `auth --help` (a bare `USAGE` heading over `gh auth <command> [flags]`) expands,
-    and rclone 1.76.1 `config --help` (`rclone config [flags]` then `rclone config [command]`) expands.
+    rclone 1.76.1 `config --help` (`rclone config [flags]` then `rclone config [command]`) expands, and a `Usage:`
+    heading followed by a blank line and then `go <command> [arguments]`, as `go help` prints, expands.
   - P2 run through the tree reads the same top-level and depth-1 helps as today's loop on every fixture under
     `tests/fixtures/help/` (the regression contract for the loop it replaces).
 - **Verification:** the walker drained over anc's own tree yields the 4 depth-2 paths, and `anc audit .` from the repo

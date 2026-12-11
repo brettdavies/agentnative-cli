@@ -683,3 +683,4 @@ Waits on: PR A2 merged.
 ## Review log
 
 - 2026-12-10: plan written (`status: proposed`).
+- 2026-12-10: `/plan-devex-review` started (Opus 5.5).

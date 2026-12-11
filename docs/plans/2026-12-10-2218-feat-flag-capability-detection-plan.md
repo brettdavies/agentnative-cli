@@ -331,6 +331,27 @@ because a value flag documents its off value after its purpose: `no pager`, `dis
 A rule ships only with its counter-table pinned as unit tests, real lines first, and observed failing against the
 previous rule, as `read-flag-definitions-from-help-text-by-line-shape.md` requires.
 
+### Row evidence
+
+What each new status says, so a maintainer reading text output and an agent reading `evidence` both learn what anc read
+and what would change the row. The tool lines are real (gh 2.106.1, gitleaks 8.30.1, docker 29.8.2); U4's tests hold
+each wording.
+
+| Row and status                                                        | Evidence                                                                                                                                                                                                                                                                                                                                              |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| MUST `skip`, a definition anc cannot check                            | `` `gh auth status --help` declares `--json fields`, whose definition says it outputs JSON ("Output JSON with the specified fields"), but no safe probe printed JSON (--help and --version override output flags in most CLIs); declare a read-only call that prints JSON in .anc.toml [p2] json_probe for anc to run and check it ``                 |
+| MUST `skip`, a canonical flag (today's wording plus the same pointer) | `` `--format` is declared in `ps --help`, but no safe probe printed JSON (--help and --version override output flags in most CLIs); declare a read-only call that prints JSON in .anc.toml [p2] json_probe for anc to run and check it ``                                                                                                             |
+| MUST `opt_out`, a gh-sized tree with no JSON definition               | `` no option definition in --help, in the --help of the 35 subcommands read, or in the --help of the 185 commands below them outputs JSON: --output, a --format or --output-format whose definition names json, --json or --jsonl, or an option whose definition opens by saying it outputs JSON; a flag named only in a usage line does not count `` |
+| MUST `opt_out`, limit reached                                         | the same, reading `in the --help of the first 256 of the 300 commands below them (anc reads at most 256)`                                                                                                                                                                                                                                             |
+| Any row, helps that did not answer                                    | the evidence above, ending `; 2 helps did not answer within 5 s and were not read`                                                                                                                                                                                                                                                                    |
+| Spelling `pass`                                                       | `` `gh project close --help` declares `--format string  Output format: {json}`, a conventional spelling ``                                                                                                                                                                                                                                            |
+| Spelling `warn`                                                       | `` `gitleaks --help` declares `-f, --report-format`, which outputs JSON under another name; the conventional spellings are `--output json`, a `--format` or `--output-format` whose definition names json, and a boolean `--json` or `--jsonl` ``                                                                                                     |
+| Spelling `n_a`                                                        | `no option definition anc read outputs JSON, so there is no spelling to grade`                                                                                                                                                                                                                                                                        |
+
+The `json_probe` pointer names the remedy README § The settings already documents for a `skip`: a declared read-only
+call that anc runs instead of guessing. It stays prose in `evidence`; the `config_hint` carrier is for warnings (`0.9`),
+and a `skip` is not one.
+
 ### Registry and spec
 
 Ids below use D1's recommendation and change if Brett picks otherwise.
@@ -444,13 +465,15 @@ flowchart TB
 
 ### Risks
 
-| Risk                                                                                                        | Mitigation                                                                                                                     |
-| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| A depth-2 child is a script name, not a subcommand, and `--help` reaches it as an argument                  | KTD2's placeholder guard; a fixture whose `run` lists scripts under `Commands:` with usage `<script>` asserts no depth-2 probe |
-| An opening phrase credits a definition that means something else                                            | each rule's counter-table, real lines first; a corpus render of credited definitions read before merge                         |
-| gh's tree grows past 256 depth-2 helps                                                                      | evidence names the budget; U2's test pins gh-sized trees; the budget is one constant                                           |
-| A newly found capability validates with a safe probe, so `p2-must-schema-print` becomes graded and can fail | the sample shows none; the rescore lists any row that moves from `n_a`                                                         |
-| Audit time on gh grows from 2.7 s to about 7 s, and a tool with no JSON and a gh-sized tree pays about 16 s | measured in U4 and reported in its PR; the 256-help budget caps the worst case                                                 |
+| Risk                                                                                                                                                                                                                                                                              | Mitigation                                                                                                                                           |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A depth-2 child is a script name, not a subcommand, and `--help` reaches it as an argument                                                                                                                                                                                        | KTD2's placeholder guard; a fixture whose `run` lists scripts under `Commands:` with usage `<script>` asserts no depth-2 probe                       |
+| An opening phrase credits a definition that means something else                                                                                                                                                                                                                  | each rule's counter-table, real lines first; a corpus render of credited definitions read before merge                                               |
+| gh's tree grows past 256 depth-2 helps                                                                                                                                                                                                                                            | evidence names the budget; U2's test pins gh-sized trees; the budget is one constant                                                                 |
+| A newly found capability validates with a safe probe, so `p2-must-schema-print` becomes graded and can fail                                                                                                                                                                       | the sample shows none; the rescore lists any row that moves from `n_a`                                                                               |
+| A spelling `warn` turns `anc audit`'s exit 0 into exit 1 for a tool with no other warning, which flips a CI gate on exit 0                                                                                                                                                        | the anc PR's changelog says so; in the sample every tool with a spelling `warn` already exits 1 on other warnings, and anc's own spelling row passes |
+| A help that times out on one machine and not on another changes the read set, so two runs differ                                                                                                                                                                                  | the 5-second timeout is today's; evidence counts the helps that did not answer (U2), so the two scorecards show why                                  |
+| Audit time on gh grows from 2.7 s to about 7 s, and a tool with no JSON and a gh-sized tree pays about 16 s; the worst case is 256 helps at the tool's own per-help cost, about 135 s for a Python CLI at sqlite-utils' 0.53 s per help (no sampled slow tool has a depth-2 tree) | measured in U4 and reported in its PR; the 256-help budget caps the worst case                                                                       |
 
 ---
 
@@ -504,8 +527,9 @@ Waits on: PR A1 merged to spec `dev`.
   under `tests/fixtures/`.
 - **Approach:** extend `subcommand_help` with a breadth-first reader that walks top-level subcommands (as
   `probe_subcommands` does), then each depth-1 command's listed children, through `BinaryRunner::run` so the cache
-  shares every spawn. Expansion rules, budget, and order are KTD2's. Return each help with its command path and whether
-  the budget cut the walk.
+  shares every spawn. Expansion rules, budget, and order are KTD2's. Return each help with its command path, whether the
+  budget cut the walk, and how many helps did not answer (any `RunStatus` but `Ok`, which `probe_subcommands` already
+  leaves out of its count), so a row's evidence can say why two machines read different sets.
 - **Execution note:** write the runner-style fixture test first and observe it failing against a reader without the
   placeholder guard.
 - **Test scenarios:**
@@ -518,6 +542,7 @@ Waits on: PR A1 merged to spec `dev`.
   - `help`, `completion`, `completions`, `complete` are skipped at depth 2.
   - Two walks of one fixture return identical paths in identical order.
   - Every spawn's last argument is `--help` (assert on the runner's cache keys).
+  - A depth-2 help that times out is neither read nor expanded, and the walk reports it as not answering.
 - **Verification:** `anc audit .` from the repo root reads 4 depth-2 helps, and its wall time stays within 0.2 s of
   `dev`'s on the same machine.
 
@@ -547,24 +572,31 @@ Waits on: PR A1 merged to spec `dev`.
 - **Requirements:** R1 to R6, R8; KTD2 to KTD7.
 - **Files:** `src/audits/behavioral/json_output.rs`, `src/principles/spec/` (re-vendored), `src/principles/registry.rs`
   (counter tests), `docs/coverage-matrix.md`, `coverage/matrix.json`, `README.md` and `CLAUDE.md` where they quote the
-  accepted set or § Dogfooding Safety's probe rule (`rg -n 'output-format|Safe probing' README.md CLAUDE.md docs/`).
+  accepted set or § Dogfooding Safety's probe rule (`rg -n 'output-format|Safe probing' README.md CLAUDE.md docs/`). In
+  `README.md` that includes § The settings' `json_probe` paragraph, which states the contract this unit changes ("A
+  `--json` that takes a value, such as a field list, is not the alias"; "the row stays `opt_out`" when no listed flag is
+  declared), and the self-audit sample's summary line (`70 audits: 60 pass, …`), which gains the spelling row.
 - **Approach:** `p2-json-output` reads U2's tree with U3's constant and stops at the first credited definition for the
   MUST, validating it with today's safe probes (`[path] --help <selector>`, then `--version`); a definition with no
   selector, such as `--json fields`, is unverified, so the row is `skip` and a `[p2] json_probe` declaration still takes
   over. The spelling row continues reading until a canonical crediting definition or the end of the tree, and is
-  reported through `row_statuses` keyed `p2-should-output-flag-spelling`. Evidence names the command path and the
-  definition: "`gh auth status --help` declares `--json fields`, whose definition says it outputs JSON".
+  reported through `row_statuses` keyed `p2-should-output-flag-spelling`. Each status's evidence follows Row evidence in
+  the Planning Contract.
 - **Test scenarios:**
   - A fixture whose JSON flag is two levels down: MUST `skip`, evidence names the path.
   - The same fixture with the flag renamed to `--output json` at the top: MUST as today, spelling `pass`.
   - A fixture with only `--report-format <F>  output format (json, csv)`: spelling `warn`, evidence names the canonical
     spellings.
   - A fixture with no JSON definition: MUST `opt_out` with today's wording plus the depth read, spelling `n_a`.
+  - A fixture with 300 depth-2 children and no JSON: the `opt_out` evidence names the 256-help limit.
+  - Each Row evidence example appears verbatim in a test against its fixture, the `json_probe` pointer included.
   - `p2-must-schema-print` is `skip` when the MUST is `skip`.
   - The coverage-matrix drift test passes on the regenerated artifacts.
 - **Verification:** gh 2.106.1 scores 72 with `p2-must-output-flag` `skip` and the spelling row `pass`; the 31-tool
   sample matches the Score impact table, each tool counted only when both runs produced a scorecard; `anc audit .` stays
-  at 100.
+  at 100; `gtime -f '%e s %M KB'` on gh and on the slowest-help tools in the sample (sqlite-utils, qmd, deno) before and
+  after, reported in the PR body. The PR's `## Changelog` says that a spelling `warn` makes `anc audit` exit 1 for a
+  tool with no other warning (`src/scorecard/exit.rs`: exit 1 on any Warn).
 
 ### PR B1: spec, P7 quiet
 
@@ -680,7 +712,209 @@ Waits on: PR A2 merged.
 - No probe in any new test or fixture runs a subcommand without `--help` as its last argument.
 - Abandoned experiments and scratch measurement scripts are not in any diff.
 
+## DX Review
+
+`/plan-devex-review`, one round, mode DX POLISH: the brief fixes the scope (a plan, no new flag or verb), so the review
+makes each touchpoint of the existing contract land and adds no surface. Run unattended; each choice below is the
+reviewer's, from the evidence cited, and the questions only Brett can answer are D1 to D4.
+
+### Developer persona
+
+```text
+TARGET DEVELOPER PERSONA
+Who:       a CLI maintainer running `anc audit` mid-refactor, and an AI agent reading `anc audit --output json`
+           (co-primary, PRODUCT.md § Audience); CI integrators second
+Context:   their tool scores under the 70 floor, or one row reads wrong, and they know their tool has the capability
+Tolerance: one run and one read of the row; a row that names no next step loses them
+Expects:   the row says where anc looked, what it found, and what would change the verdict
+```
+
+### Developer perspective
+
+I maintain gh. I run `anc audit --command gh` and get 69, one point short of the badge. The row that costs the point
+says no option definition "in the --help of the 35 subcommands read" declares `--output`, `--format`, or `--json`.
+`gh pr list --json number` is how agents get JSON out of gh. The README's `json_probe` paragraph tells me a `--json`
+that takes a field list "is not the alias" and that a probe never stands in for the flag, so the only fix the docs leave
+me is renaming a flag scripts already call. With this plan, the same run takes about 7 s, scores 72, and the MUST row
+says `gh auth status --help` declares `--json fields` and that anc could not check it with `--help`, and points me at
+`json_probe`. The spelling row passes on `gh project close --format`. My agent reads the same two rows, with stable ids,
+and has nothing to change.
+
+(Today's half is observed: dev anc `b0d8b80` on gh 2.106.1 and README § The settings. The planned half is the plan's Row
+evidence and Score impact, not yet run.)
+
+### Competitive DX benchmark
+
+The clock: anc installed, the maintainer runs one audit of their own tool and reads the rows for one capability, until
+they know whether anc found it, where, and what would change the verdict.
+
+| Tool                   | Start → result                                                            | Time, evidence type                                                       | DX choice                                                                                                        | Source                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenSSF Scorecard      | `scorecard --repo=…` → per-check score, reason, and a remediation link    | not measured; reported                                                    | each row carries REASON and a DOCUMENTATION/REMEDIATION link; JSON carries remediation per probe, none on a pass | [ossf/scorecard README](https://github.com/ossf/scorecard), [docs/checks.md](https://github.com/ossf/scorecard/blob/main/docs/checks.md) |
+| Lighthouse             | run → per-audit score, description with a "Learn more" link, `details`    | not measured; reported                                                    | the link lives in the description markdown; `details` holds the items found                                      | [understanding-results.md](https://github.com/GoogleChrome/lighthouse/blob/main/docs/understanding-results.md)                           |
+| anc today, gh          | `anc audit --command gh` → `p2-must-output-flag` `opt_out`                | 2.7 s run, observed; never resolves without renaming the flag             | evidence names what was read, not what anc missed                                                                | dev anc `b0d8b80`                                                                                                                        |
+| anc with this plan, gh | same → MUST `skip` naming `gh auth status --json fields`, spelling `pass` | about 7 s run (estimated from 64 to 104 ms per help); under 2 min to read | evidence names the path, the definition, and the `json_probe` remedy                                             | Row evidence                                                                                                                             |
+
+Target: Champion, under 2 minutes from the run to knowing what to change (reviewer's choice; the run is seconds and the
+answer sits in one row). A per-row docs link like Scorecard's is a shape change and stays out (NOT in scope).
+
+### Magical moment
+
+The maintainer sees anc name their own flag three levels down, under its own name:
+`` `gh auth status --help` declares `--json fields`, whose definition says it outputs JSON ``. Vehicle: the MUST row's
+evidence and the existing text-mode badge hint when the score crosses 70; both exist, and U4 writes the evidence. Chosen
+over a new "found at" JSON field, which changes the scorecard's shape.
+
+### Developer journey
+
+| Stage       | Developer does                                                            | Friction found                                                                             | Status                                                        |
+| ----------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| Discover    | reads their score on anc.dev or the README                                | none from this plan                                                                        | ok                                                            |
+| Install     | `brew install brettdavies/tap/agentnative` or `cargo install agentnative` | none from this plan                                                                        | ok                                                            |
+| Hello world | `anc audit --command <tool>`                                              | gh takes about 4 s longer; a Python CLI with a big tree and no JSON could take about 135 s | risk recorded, measured in U4                                 |
+| Real usage  | reads the P2 rows, fixes a spelling `warn`                                | the `warn` must say what to add                                                            | fixed: Row evidence                                           |
+| Debug       | a `skip` it cannot clear                                                  | no evidence names `json_probe`; README says a field-list `--json` never counts             | fixed: Row evidence pointer, U4 rewrites the README paragraph |
+| Upgrade     | reruns after anc's release; CI gates on exit 0                            | a new `warn` row exits 1                                                                   | fixed: U4 changelog line, Risks row                           |
+
+### First-time developer report
+
+```text
+Persona: gh maintainer, anc installed, first audit of gh
+T+0:00  anc audit --command gh                 → 69%, p2-must-output-flag opt_out ("35 subcommands read")
+T+0:30  opens README § The settings            → "A --json that takes a value ... is not the alias"
+T+1:30  stuck: the only fix the docs name is a rename of --json
+With the plan:
+T+0:00  anc audit --command gh                 → 72%, badge hint
+T+0:10  MUST skip: names gh auth status --json fields and .anc.toml [p2] json_probe
+T+1:00  declares a read-only json_probe call and reruns, or stops satisfied: the row is not scored
+```
+
+Addressed: the README contradiction (U4 Files), the missing remedy (Row evidence). The probe call a gh maintainer would
+declare is theirs to choose; the plan does not name one, because no gh call was run to show it is read-only and offline.
+
+### Decisions this review made
+
+| #   | Finding, evidence                                                                                                           | Choice                                                                                            | Where                  |
+| --- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------- |
+| X1  | A MUST `skip` on a definition anc cannot check names no remedy; README § The settings documents `json_probe` as that remedy | evidence ends with the `json_probe` pointer, on today's canonical `skip` too                      | Row evidence, U4       |
+| X2  | README's `json_probe` paragraph states the contract U4 changes; the self-audit sample's count changes                       | U4 rewrites both                                                                                  | U4 Files               |
+| X3  | the spelling `warn` and the limit-reached `opt_out` had no wording                                                          | example evidence per status, pinned by tests                                                      | Row evidence, U4 tests |
+| X4  | `src/scorecard/exit.rs` exits 1 on any Warn                                                                                 | changelog line; Risks row                                                                         | U4 Verification, Risks |
+| X5  | per-help cost runs from 5 ms (anc) to 528 ms (sqlite-utils); a count-bounded walk has no time bound                         | keep 256 (it covers every sampled tree; 128 cuts gh's), state the worst case, time the slow tools | Risks, U4 Verification |
+| X6  | a help that does not answer drops out of the read set silently today (`probe_subcommands`)                                  | U2 counts them; evidence names the count                                                          | U2, Row evidence       |
+
+### NOT in scope
+
+- A per-row docs URL or structured "found at" field: both change the scorecard's shape, which D4's recommendation keeps.
+- A progress line during long audits: a new output surface the brief does not name.
+- A time bound on the walk: it would make verdicts depend on the machine (R6).
+
+### What already exists
+
+- `[p2] json_probe` (README § The settings): the remedy every P2 `skip` points to.
+- `noting_near_miss` and `near_miss_note` (`json_output.rs`): the opt_out evidence's per-subcommand notes, kept.
+- `row_statuses` (`version.rs`): one audit, two rows.
+- `config_hint` (`0.9`): the carrier for a warning a setting clears; not used here, because the spelling `warn` has no
+  setting that clears it.
+
+## DX Review Scorecard
+
+```text
++====================================================================+
+|              DX PLAN REVIEW — SCORECARD                            |
++====================================================================+
+| Dimension            | Score  | Prior  | Trend                     |
+|----------------------|--------|--------|---------------------------|
+| Getting Started      | 8/10   | 9/10   | not comparable: other plan|
+| API/CLI/SDK          | 8/10   | 9/10   | not comparable: other plan|
+| Error Messages       | 8/10   | 9/10   | not comparable: other plan|
+| Documentation        | 8/10   | 9/10   | not comparable: other plan|
+| Upgrade Path         | 8/10   | 9/10   | not comparable: other plan|
+| Dev Environment      | 8/10   | 8/10   | not comparable: other plan|
+| Community            | 8/10   | 8/10   | not comparable: other plan|
+| DX Measurement       | 8/10   | 8/10   | not comparable: other plan|
++--------------------------------------------------------------------+
+| TTHW                 | never → under 2 min (gh: run plus one row) |
+| Competitive Rank     | Champion (estimated)                        |
+| Magical Moment       | designed via the MUST row's evidence        |
+| Product Type         | CLI Tool                                    |
+| Mode                 | POLISH                                      |
+| Overall DX           | 6/10 → 8/10                                 |
++====================================================================+
+| DX PRINCIPLE COVERAGE                                              |
+| Zero Friction      | covered (no new setup)                        |
+| Learn by Doing     | covered (Row evidence examples are real)      |
+| Fight Uncertainty  | covered (X1, X3, X6)                          |
+| Opinionated + Escape Hatches | covered (json_probe)                |
+| Code in Context    | covered (gh, gitleaks, docker lines)          |
+| Magical Moments    | covered                                       |
+| Agents Are Users   | covered (ids stable, shape unchanged)         |
++====================================================================+
+```
+
+Pass scores before → after: Getting Started 8 → 8; API/CLI 8 → 8; Error Messages 5 → 8 (X1, X3, X6); Documentation 6 → 8
+(X2); Upgrade Path 6 → 8 (X4); Dev Environment 7 → 8 (X5, X6); Community 8 → 8; DX Measurement 6 → 8 (U4 timing, the gh
+stop condition). Prior scores are the 2026-11-04 review of another plan. What keeps each from 10: no docs link per row,
+and the worst-case audit time is bounded only by the count.
+
+Error path matrix (agent-ready-v1); a row's evidence is its error surface, and the channel is the row status plus
+`anc audit`'s exit code:
+
+| Path                              | Class      | what      | fix                     | recovery         | code          | context      | trace             | redaction | channel   |
+| --------------------------------- | ---------- | --------- | ----------------------- | ---------------- | ------------- | ------------ | ----------------- | --------- | --------- |
+| MUST `skip`, unchecked definition | finding    | pass      | pass (X1)               | N/A: nothing ran | pass (row id) | pass         | N/A               | pass      | pass      |
+| spelling `warn`                   | finding    | pass      | pass (X3)               | N/A              | pass          | pass         | N/A               | pass      | pass (X4) |
+| MUST `opt_out`, limit reached     | finding    | pass      | pass: add a JSON option | N/A              | pass          | pass (X3)    | N/A               | pass      | pass      |
+| a help that does not answer       | unexpected | pass (X6) | N/A: the tool's help    | N/A              | pass          | pass (count) | N/A: no anc fault | pass      | pass      |
+
+No CAP4 or CAP6 finding remains. Outside voice: disabled by `codex_reviews`, recorded as skipped.
+
+**UNRESOLVED DECISIONS:** none from this review; D1 to D4 are Brett's and sit with agentnative-cli-prime.
+
+## Implementation Tasks
+
+Synthesized from this review's findings; each lands inside the unit named.
+
+- [ ] **T1 (P1, human: ~1h / CC: ~10min)** — U4 — Write each Row evidence wording and pin it with a fixture test
+  - Surfaced by: X1, X3
+  - Files: `src/audits/behavioral/json_output.rs`
+  - Verify: the U4 test that holds each example verbatim
+- [ ] **T2 (P1, human: ~30min / CC: ~5min)** — U4 — Rewrite README § The settings' `json_probe` paragraph and the
+  self-audit sample count
+  - Surfaced by: X2
+  - Files: `README.md`
+  - Verify: `rg -n 'is not the alias' README.md` prints nothing
+- [ ] **T3 (P2, human: ~1h / CC: ~10min)** — U2 — Count helps that did not answer and name the count in evidence
+  - Surfaced by: X6
+  - Files: `src/audits/behavioral/subcommand_help.rs`, `src/audits/behavioral/json_output.rs`
+  - Verify: U2's timeout fixture test
+- [ ] **T4 (P2, human: ~30min / CC: ~5min)** — U4 — Time gh and the slow-help tools; changelog line on exit 1
+  - Surfaced by: X4, X5
+  - Files: the anc PR body
+  - Verify: `gtime -f '%e s %M KB' anc audit --command sqlite-utils` before and after
+
 ## Review log
 
 - 2026-12-10: plan written (`status: proposed`).
 - 2026-12-10: `/plan-devex-review` started (Opus 5.5).
+- 2026-12-10: `/plan-devex-review` ended (Opus 5.5, DX POLISH): overall 6 → 8. Added Row evidence (each new status's
+  wording, with a `json_probe` pointer on every P2 `skip`), U4's README rewrite of the `json_probe` paragraph, the
+  exit-1 changelog line, U2's count of helps that do not answer, and the worst-case audit time. Outside voice disabled.
+
+## GSTACK REVIEW REPORT
+
+| Review         | Trigger                        | Why                             | Runs | Status   | Findings                                      |
+| -------------- | ------------------------------ | ------------------------------- | ---- | -------- | --------------------------------------------- |
+| CEO Review     | `/plan-ceo-review`             | Scope & strategy                | 0    | —        | —                                             |
+| Outside Review | codex via `/plan-devex-review` | Independent 2nd opinion         | 1    | disabled | skipped: `codex_reviews` is disabled          |
+| Eng Review     | `/plan-eng-review`             | Architecture & tests (required) | 0    | —        | —                                             |
+| Design Review  | `/plan-design-review`          | UI/UX gaps                      | 0    | —        | —                                             |
+| DX Review      | `/plan-devex-review`           | Developer experience gaps       | 1    | clean    | score: 6/10 → 8/10, TTHW: never → under 2 min |
+
+- **OUTSIDE COVERAGE:** codex, plan-review phase, disabled by configuration; no outside reviewer ran.
+- **VERDICT:** DX CLEARED; eng review required.
+
+**UNRESOLVED DECISIONS:** none raised by this review; the plan's own open questions wait on Brett through
+agentnative-cli-prime:
+
+- D1 spelling-row ids and tier, D2 which MUSTs split now, D3 quiet's read depth, D4 versions (Open Questions)

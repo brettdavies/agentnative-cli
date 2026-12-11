@@ -1156,6 +1156,7 @@ From the eng review:
   reader moves to a new `capability.rs` and references the `output_flags` statics; groups B and C ship as one spec PR
   and one anc PR (5 PRs); five test gaps filled; the Verification Contract's `cargo test` call fixed. Outside voice
   disabled.
+- 2026-12-10: `/compound-engineering:ce-doc-review` started (Opus 5.5, non-interactive).
 
 ## GSTACK REVIEW REPORT
 

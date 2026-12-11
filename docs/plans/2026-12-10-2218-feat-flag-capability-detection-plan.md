@@ -19,8 +19,8 @@ paths are in this repo; `spec:` paths are in the spec repo; `site:` paths are in
   scorecard whenever its `--help` says so, at any command depth anc may safely read and under any option name. A tool
   that also uses the conventional spelling gets credit for that separately, and two runs of the same tool still produce
   the same scorecard.
-- **Means:** capability MUST rows read option definitions over a bounded two-level help tree, and a conditional SHOULD
-  row grades the conventional spelling (KTD1 to KTD6).
+- **Means:** P2's capability MUST reads option definitions over a bounded two-level help tree, quiet's and no-pager's
+  read the depth D3 sets, and a conditional SHOULD row grades each conventional spelling (KTD1 to KTD6).
 - **Authority:** Brett's direction of 2026-12-10 (Key Decisions K1 to K3) and his answers to D1 to D4 outrank this plan.
   The spec repo's `CONTRIBUTING.md` and `RELEASES.md` govern spec PRs. This repo's `CLAUDE.md` § Dogfooding Safety and §
   Principle Registry govern anc work. This plan governs scope and sequencing.
@@ -87,7 +87,7 @@ because they read `--help` before they call it.
 - R7. Every probe stays inside `CLAUDE.md` § Dogfooding Safety: a help-tree probe is `<a> [<b>] --help` with `--help`
   last; a validation probe keeps today's forms, `[path] --help <selector>` and `[path] --version <selector>`
   (`json_output.rs` `validate_json_output`); no probe runs a bare subcommand, and no probe reaches a child of a command
-  whose usage line names no command placeholder.
+  whose usage block names no command placeholder.
 
 **Spec agreement**
 
@@ -133,13 +133,21 @@ These go to Brett in one message; each lists what it blocks.
   `p7-should-quiet-spelling`, `p6-should-no-pager-spelling`. Alternatives: the same rows at MAY; or one aggregate
   `p6-may-standard-flag-names` carved out of `p6-may-standard-names`, whose summary already says flag spellings MAY
   follow `--force`, `--yes`, `--limit`, `--quiet`, `--verbose`. Under flat tier weights the tier does not change a
-  score. Blocks U1, U4, U5 to U8.
+  score, but the row count does. A spelling `warn` is half a row, so it lowers any tool scoring above 50. It is a net
+  gain only when the MUST also moves up from `opt_out`; where the MUST already counted a canonical name, it is a net
+  loss: git-cliff 79 → 78 and sqlite-utils 69 → 68, and a tool at 70 can lose its badge on that `warn` alone. P2's row
+  overlaps `p2-should-json-aliases`, which already warns on every sampled tool without a boolean `--json`, so such a
+  tool takes two spelling warns in P2. Per-MUST rows can put three spelling warns on one tool; the aggregate alternative
+  puts at most one. Blocks U1, U4, U5 to U8.
 - D2. **Which MUSTs split now.** Recommended: P2, P7 quiet, and P6 no-pager, as groups A to C; each of B and C moves one
   sampled tool (curl, bat). Alternative: P2 only. Blocks U5 to U8.
-- D3. **Quiet's read depth.** Recommended: top level only. Reading subcommands credits docker's
-  `history -q, --quiet  Only show image IDs` and `container ls -q, --quiet  Only display container IDs`, a subcommand's
-  own `--quiet` that selects IDs rather than suppressing noise, while `p6-must-global-flags` asks for a `--quiet` that
-  propagates from the top level. The alternative follows K2 literally and moves docker 70 to 73. Blocks U6.
+- D3. **Quiet's and no-pager's read depth.** Recommended: top level only for both, which narrows K2 for these two rows.
+  Reading subcommands for quiet credits docker's `history -q, --quiet  Only show image IDs` and
+  `container ls -q, --quiet  Only display container IDs`, a subcommand's own `--quiet` that selects IDs rather than
+  suppressing noise, while `p6-must-global-flags` asks for a `--quiet` that propagates from the top level. No-pager's
+  gate (#341) reads only the top-level help, and reading the tree for its credit would make every tool whose gate fires
+  without a top-level `--no-pager` pay its whole tree. The alternative follows K2 literally and moves docker 70 to 73.
+  Blocks U5 to U8.
 - D4. **Versions.** Recommended: spec 0.9.0, because a MUST's text changes (spec `CONTRIBUTING.md` § Versioning policy:
   "MINOR: MUST changes"); anc's next minor; scorecard `schema_version` stays `0.10`, because no field changes shape. The
   alternative bumps to `0.11` to flag the regrade, as `0.7` did for PR #79 with an unchanged shape, at the cost of a
@@ -209,11 +217,15 @@ row; "leave" means no change. Scored means the behavioral layer, the only layer 
   expanded. This is P2's rule today (`json_output.rs`, the subcommand loop), and the tree replaces that loop. It differs
   on purpose from `subcommand_help::probe_help`, which keeps a timed-out help's partial output, because partial output
   depends on the machine (R6); `probe_help`'s callers are unchanged. A depth-1 command is expanded only when its help
-  ran `Ok`, differs from the top-level help and from its parent's (the echo guard), and its usage line names a command
-  placeholder (`<command>`, `COMMAND`, `[command]`, `<subcommand>`, case-insensitive), read with the usage-line reader
-  beside `help_probe::usage_tool_name`. The usage line, not the whole help, because a description can name `<command>`.
-  The guard keeps `bun run [flags] <file or script>` from receiving `<script> --help`. `should_skip` applies at every
-  level. Every probe is `<a> <b> --help`, sequential, with the existing 5-second timeout, because `adopt_orphans`
+  ran `Ok`, differs from the top-level help and from its parent's (the echo guard), and its usage block names a command
+  placeholder (`<command>`, `COMMAND`, `[command]`, `<subcommand>`, case-insensitive). The usage block is every line
+  from a `usage` heading, in any case and with or without a colon, to the next blank line: gh prints a bare `USAGE`
+  heading over `gh auth <command> [flags]`, and cobra prints `rclone config [flags]` and `rclone config [command]` on
+  two lines. The usage block, not the whole help, because a description can name `<command>`. The guard keeps
+  `bun run [flags] <file or script>` from receiving `<script> --help`. `should_skip` applies at every level. The walk is
+  lazy: each audit pulls helps in breadth-first order through the runner cache and stops at its answer, so a row settled
+  by the top-level help reads no deeper, and the budget and did-not-answer counts cover what that audit read. Every
+  probe is `<a> <b> --help`, sequential, with the existing 5-second timeout, because `adopt_orphans`
   (`src/runner/mod.rs`) kills every other child of anc after each probe, so parallel probes would kill each other. A row
   that runs out of budget before finding the capability is graded on what it read and says so in its evidence. Evidence
   and measured cost are under Depth bound below. Governs R3, R6, R7.
@@ -224,7 +236,9 @@ row; "leave" means no change. Scored means the behavioral layer, the only layer 
   Recognition rules below. Opening phrases, not phrases anywhere: anywhere-matching credited gh's
   `--jq expression  Filter JSON output using a jq expression`, rclone's
   `--no-output  If set, don't output the JSON result`, and ripgrep's
-  `-c, --count  This flag suppresses normal output and shows the number of lines …`. Governs R1.
+  `-c, --count  This flag suppresses normal output and shows the number of lines …`. One exception: no-pager's credit
+  phrases match anywhere in the description, because a value flag documents its off value after its purpose (bat's
+  `--paging`); the spec states the exception beside the rule (U7). Governs R1.
 - KTD4. **The capability row's credit is a superset of today's.** Canonical names count by name exactly as they do now,
   `--output` included even where it names a file, so no row moves down (R2). Chosen over requiring every canonical value
   flag to name json, which would move curl, docker, and git-cliff from `skip` to `opt_out`. Governs R2.
@@ -270,17 +284,20 @@ them. The crawl used a script that approximates anc's subcommand parser; the gh 
 | anc (this repo)     |             3 |                  4 |                         4 | `emit coverage-matrix`, `emit schema`, `skill install`, `skill update` |
 
 - **gh's cost.** 221 helps read sequentially take 14.1 s of gh spawn time (64 ms each); dev anc audits gh in 2.72 s (43
-  MB peak) today, reading 36 helps for P2. In breadth-first help order the MUST stops at help 41, `gh auth status`
-  (`--json fields  Output JSON with the specified fields`), the fifth child of the first group. The spelling row reads
-  on to help 104, `gh project close` (`--format string  Output format: {json}`): 68 helps more than today, about 4.4 s
-  of spawn time. A tool with no JSON pays its whole tree, at most 256 depth-2 helps (about 16 s at gh's rate).
-- **The self-audit.** dev anc audits this repository in 3.04 s (27 MB) at 100. Its tree adds 4 helps; a crawl reads all
-  8 of its helps in 44 ms; the self-audit's cost stays the source layer (`tests/common/self_audit.rs`).
+  MB peak) today, reading 36 helps for P2. In breadth-first help order the first definition under another name is help
+  41, `gh auth status` (`--json fields  Output JSON with the specified fields`), and the first canonical one is help
+  104, `gh project close` (`--format string  Output format: {json}`). Both rows stop at help 104, because the MUST looks
+  for a canonical name first (U4): 68 helps more than today, about 4.4 s of spawn time. A tool with no JSON pays its
+  whole tree, at most 256 depth-2 helps (about 16 s at gh's rate).
+- **The self-audit.** dev anc audits this repository in 3.04 s (27 MB) at 100. anc's top-level help declares a boolean
+  `--json`, so both P2 rows settle on the top-level help and the walk reads no depth-2 help. The full tree has 4 depth-2
+  helps; a crawl reads all 8 of its helps in 44 ms; the self-audit's cost stays the source layer
+  (`tests/common/self_audit.rs`).
 - **The budget.** 256 covers every sampled tool with 71 helps to spare over gh. The 5-second probe timeout bounds a hung
   help; a timed-out help is not expanded.
 - **The command-placeholder guard.** 87 of the 88 sampled command groups with children name a placeholder anywhere in
   their help; deno's `deploy` is the one it skips. The crawl matched the whole help; U2 re-measures the count with the
-  usage-line rule KTD2 sets, and its number replaces this one.
+  usage-block rule KTD2 sets, and its number replaces this one.
 
 ### Recognition rules
 
@@ -348,11 +365,12 @@ previous rule, as `read-flag-definitions-from-help-text-by-line-shape.md` requir
 
 What each new status says, so a maintainer reading text output and an agent reading `evidence` both learn what anc read
 and what would change the row. The tool lines are real (gh 2.106.1, gitleaks 8.30.1, docker 29.8.2); U4's tests hold
-each wording.
+each wording. gh's MUST `skip` names its canonical `--format` on `project close`, in today's canonical wording, because
+the MUST looks for a canonical name first (U4).
 
 | Row and status                                                        | Evidence                                                                                                                                                                                                                                                                                                                                              |
 | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| MUST `skip`, a definition anc cannot check                            | `` `gh auth status --help` declares `--json fields`, whose definition says it outputs JSON ("Output JSON with the specified fields"), but no safe probe printed JSON (--help and --version override output flags in most CLIs); declare a read-only call that prints JSON in .anc.toml [p2] json_probe for anc to run and check it ``                 |
+| MUST `skip`, a definition under another name                          | `` `--help` declares `-f, --report-format`, whose definition says it outputs JSON ("output format (json, csv, junit, sarif, template)"), and anc runs its safe probes only on the conventional spellings; declare a read-only call that prints JSON in .anc.toml [p2] json_probe for anc to run and check it ``                                       |
 | MUST `skip`, a canonical flag (today's wording plus the same pointer) | `` `--format` is declared in `ps --help`, but no safe probe printed JSON (--help and --version override output flags in most CLIs); declare a read-only call that prints JSON in .anc.toml [p2] json_probe for anc to run and check it ``                                                                                                             |
 | MUST `opt_out`, a gh-sized tree with no JSON definition               | `` no option definition in --help, in the --help of the 35 subcommands read, or in the --help of the 185 commands below them outputs JSON: --output, a --format or --output-format whose definition names json, --json or --jsonl, or an option whose definition opens by saying it outputs JSON; a flag named only in a usage line does not count `` |
 | MUST `opt_out`, limit reached                                         | the same, reading `in the --help of the first 256 of the 300 commands below them (anc reads at most 256)`                                                                                                                                                                                                                                             |
@@ -369,11 +387,11 @@ and a `skip` is not one.
 
 Ids below use D1's recommendation and change if Brett picks otherwise.
 
-| Group | Spec change (`spec:principles/…`)                                                                                                                                                        | New requirement id               | Counter tests (`src/principles/registry.rs`)         |
-| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------------- |
-| A     | `p2-structured-parseable-output.md`: `p2-must-output-flag` summary and MUST bullet reworded (U1); new SHOULD; `flag-names.md` new section; `last-revised` bumped on both                 | `p2-should-output-flag-spelling` | `registry_size_matches_spec` 60 → 61; Should 22 → 23 |
-| B     | `p7-bounded-high-signal-responses.md`: `p7-must-quiet` reworded; new SHOULD; `p6-composable-predictable-command-structure.md`: drop `--quiet` from `p6-may-standard-names`' example list | `p7-should-quiet-spelling`       | 61 → 62; Should 23 → 24                              |
-| C     | `p6-composable-predictable-command-structure.md`: `p6-must-no-pager` reworded; new SHOULD                                                                                                | `p6-should-no-pager-spelling`    | 62 → 63; Should 24 → 25                              |
+| Group | Spec change (`spec:principles/…`)                                                                                                                                        | New requirement id               | Counter tests (`src/principles/registry.rs`)         |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------- | ---------------------------------------------------- |
+| A     | `p2-structured-parseable-output.md`: `p2-must-output-flag` summary and MUST bullet reworded (U1); new SHOULD; `flag-names.md` new section; `last-revised` bumped on both | `p2-should-output-flag-spelling` | `registry_size_matches_spec` 60 → 61; Should 22 → 23 |
+| B     | `p7-bounded-high-signal-responses.md`: `p7-must-quiet` reworded; new SHOULD                                                                                              | `p7-should-quiet-spelling`       | 61 → 62; Should 23 → 24                              |
+| C     | `p6-composable-predictable-command-structure.md`: `p6-must-no-pager` reworded; new SHOULD; `flag-names.md`: the no-pager exception                                       | `p6-should-no-pager-spelling`    | 62 → 63; Should 24 → 25                              |
 
 Each anc PR re-vendors the spec (`scripts/sync-spec.sh`), bumps both counter tests and the summary prose in
 `docs/coverage-matrix.md`, adds the new id to the covering audit's `covers()`, and regenerates `docs/coverage-matrix.md`
@@ -391,8 +409,9 @@ rows.
 `score_pct` is the flat-weighted behavioral ratio in `spec:principles/scoring.md`; the before column is measured with
 dev anc, and the after column applies this plan's rules to each tool's crawled help and recomputes the formula, which
 reproduces every before score exactly. A spelling row in the denominator is a bonus only relative to its capability row:
-it is `n_a` without the capability, so a tool without JSON is unchanged, a conventionally spelled tool gains a `pass`
-row, and a tool that spells it otherwise gains a `warn` row while its MUST moves up.
+it is `n_a` without the capability, so a tool without JSON is unchanged and a conventionally spelled tool gains a `pass`
+row. A tool that spells it otherwise gains a `warn` row: a net gain where its MUST moves up from `opt_out` (dust, gh's
+depth, gitleaks), a net loss where its MUST already counted a canonical name (git-cliff, sqlite-utils).
 
 **Group A, P2 only** (31 installed registry tools; ast-grep is excluded because `sg` on this machine is shadow-utils'
 `newgrp`):
@@ -496,15 +515,15 @@ flowchart TB
 
 | U-ID | Title                         | Repo, files                                                                                                                                                     | Depends on          |
 | ---- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| U1   | P2 spec text and spelling row | spec: `principles/p2-structured-parseable-output.md`, `principles/flag-names.md`, `CHANGELOG.md`                                                                | D1                  |
+| U1   | P2 spec text and spelling row | spec: `principles/p2-structured-parseable-output.md`, `principles/flag-names.md`                                                                                | D1                  |
 | U2   | Bounded help tree             | `src/audits/behavioral/subcommand_help.rs`, `src/runner/help_probe/`                                                                                            | none                |
 | U3   | Capability reader             | `src/audits/behavioral/capability.rs` (new), `output_flags.rs`                                                                                                  | none                |
 | U4   | P2 split                      | `json_output.rs`, `output_flag_spelling.rs`, `src/principles/spec/`, `registry.rs`, `docs/coverage-matrix.md`, `coverage/matrix.json`, `README.md`, `CLAUDE.md` | U1 merged, U2, U3   |
-| U5   | P7 spec text                  | spec: `principles/p7-bounded-high-signal-responses.md`, `principles/p6-…md`                                                                                     | D2, U1 merged       |
+| U5   | P7 spec text                  | spec: `principles/p7-bounded-high-signal-responses.md`                                                                                                          | D2, D3, U1 merged   |
 | U6   | P7 split                      | `quiet.rs`, `quiet_spelling.rs`, spec re-vendor, registry, matrix                                                                                               | U4, U5 merged, D3   |
-| U7   | P6 spec text                  | spec: `principles/p6-composable-predictable-command-structure.md`                                                                                               | D2, U1 merged       |
-| U8   | P6 split                      | `no_pager_behavioral.rs`, `no_pager_spelling.rs`, spec re-vendor, registry, matrix                                                                              | U4, U7 merged       |
-| U9   | U20 guard, reshaped           | `src/principles/matrix.rs`, a test beside it, `.github/pull_request_template.md`                                                                                | U4                  |
+| U7   | P6 spec text                  | spec: `principles/p6-composable-predictable-command-structure.md`, `principles/flag-names.md`                                                                   | D2, D3, U1 merged   |
+| U8   | P6 split                      | `no_pager_behavioral.rs`, `no_pager_spelling.rs`, spec re-vendor, registry, matrix                                                                              | U4, U7 merged, D3   |
+| U9   | U20 guard, reshaped           | `src/principles/matrix.rs`, the behavioral audits that credit long names, a test, `.github/pull_request_template.md`                                            | U4                  |
 | U10  | Site sync and rescore         | site (handed to agentnative-site-prime)                                                                                                                         | anc release with U4 |
 
 ### PR A1: spec, P2
@@ -515,16 +534,17 @@ Waits on: nothing.
 
 - **Goal:** the spec states P2's capability MUST, its spelling SHOULD, and the reading rule.
 - **Requirements:** R1, R4, R8; KTD3, KTD5, KTD7.
-- **Files:** `spec:principles/p2-structured-parseable-output.md`, `spec:principles/flag-names.md`, `spec:CHANGELOG.md`.
+- **Files:** `spec:principles/p2-structured-parseable-output.md`, `spec:principles/flag-names.md`. The changelog entry
+  goes in the spec PR body's `## Changelog`; the spec release builds `CHANGELOG.md` from it.
 - **Approach:** reword `p2-must-output-flag`: "The CLI offers at least one machine-readable output format, `json` or
   `jsonl`, selected by an option whose `--help` definition says it outputs JSON, on the top-level command or a
   subcommand up to two levels below it. `--output` with `json` and `jsonl` values is the canonical spelling; `text` is
   the default human-facing form." Add `p2-should-output-flag-spelling` (SHOULD,
-  `applicability: {kind: conditional, if: "the CLI offers a JSON output mode"}`): "The option that selects JSON is
-  spelled `--output` with `json` and `jsonl` values, a `--format` or `--output-format` whose definition names `json`, or
-  a boolean `--json` or `--jsonl`." In `flag-names.md`, add "Definitions under other names": a capability requirement is
-  met by a definition whose description's first sentence says it provides the capability, with a verdict table drawn
-  from the P2 counter-table above. Bump `last-revised` (UTC) on both files.
+  `applicability: {if: "the CLI offers a JSON output mode"}`, the prose form `p7-should-limit` uses): "The option that
+  selects JSON is spelled `--output` with `json` and `jsonl` values, a `--format` or `--output-format` whose definition
+  names `json`, or a boolean `--json` or `--jsonl`." In `flag-names.md`, add "Definitions under other names": a
+  capability requirement is met by a definition whose description's first sentence says it provides the capability, with
+  a verdict table drawn from the P2 counter-table above. Bump `last-revised` (UTC) on both files.
 - **Test expectation:** none here; the spec repo's own gates apply (`RELEASES.md` pre-cut checklist).
 - **Verification:** the spec PR names its anc PR in Linked audit review, and every Example tool in the new table gets
   the stated verdict in a dev anc run attached to the anc PR.
@@ -546,8 +566,9 @@ Waits on: PR A1 merged to spec `dev`.
   path, whether the budget cut the walk, and how many helps did not answer (any `RunStatus` but `Ok`), so a row's
   evidence can say why two machines read different sets. The tree replaces P2's own subcommand loop in `json_output.rs`
   and keeps its `Ok`-only rule; `probe_subcommands` and `probe_help` keep theirs for their callers. The placeholder
-  check reads the usage line only, through a reader beside `help_probe::usage_tool_name`; U2 reports the 31-tool count
-  of expanded groups under that rule in its PR.
+  check reads the usage block only (KTD2), with a reader beside `help_probe::usage_tool_name`; U2 reports the 31-tool
+  count of expanded groups under that rule in its PR. The walk is lazy (KTD2): an audit stops pulling helps at its
+  answer.
 - **Execution note:** write the runner-style fixture test first and observe it failing against a reader without the
   placeholder guard.
 - **Test scenarios:**
@@ -562,10 +583,13 @@ Waits on: PR A1 merged to spec `dev`.
   - Every spawn's last argument is `--help` (assert on the runner's cache keys).
   - A depth-2 help that times out is neither read nor expanded, and the walk reports it as not answering.
   - A depth-1 command whose usage line is `run [flags] <script>` and whose description says
-    `Run a <command> from package.json` is not expanded: the guard reads the usage line only.
+    `Run a <command> from package.json` is not expanded: the guard reads the usage block only.
+  - Built from real helps: gh 2.106.1 `auth --help` (a bare `USAGE` heading over `gh auth <command> [flags]`) expands,
+    and rclone 1.76.1 `config --help` (`rclone config [flags]` then `rclone config [command]`) expands.
   - P2 run through the tree reads the same top-level and depth-1 helps as today's loop on every fixture under
     `tests/fixtures/help/` (the regression contract for the loop it replaces).
-- **Verification:** `anc audit .` from the repo root reads 4 depth-2 helps, and its wall time stays within 0.2 s of
+- **Verification:** the walker drained over anc's own tree yields the 4 depth-2 paths, and `anc audit .` from the repo
+  root reads no depth-2 help, because the top-level `--json` settles both P2 rows; its wall time stays within 0.2 s of
   `dev`'s on the same machine.
 
 ### U3. Capability reader
@@ -600,15 +624,19 @@ Waits on: PR A1 merged to spec `dev`.
   `README.md` that includes § The settings' `json_probe` paragraph, which states the contract this unit changes ("A
   `--json` that takes a value, such as a field list, is not the alias"; "the row stays `opt_out`" when no listed flag is
   declared), and the self-audit sample's summary line (`70 audits: 60 pass, …`), which gains the spelling row.
-- **Approach:** `p2-json-output` reads U2's tree with U3's constant and stops at the first credited definition for the
-  MUST, validating it with today's safe probes (`[path] --help <selector>`, then `--version`); a definition with no
-  selector, such as `--json fields`, is unverified, so the row is `skip` and a `[p2] json_probe` declaration still takes
-  over. The spelling audit (KTD5), registered beside `p2-json-output` in the behavioral catalog with
-  `covers() == ["p2-should-output-flag-spelling"]`, reads the same tree through the runner cache until a canonical
-  crediting definition or the end of the tree, and never reads `[p2] json_probe`. It stays out of `SUPPRESSION_TABLE`,
-  as `p2-json-output` does. Each status's evidence follows Row evidence in the Planning Contract.
+- **Approach:** `p2-json-output` walks U2's tree for today's canonical names first and validates every selector in the
+  first help that declares one, as `validate_json_output` does today (`[path] --help <selector>`, then `--version`), so
+  every definition today's row credits keeps its result (R2). Only when no help in the tree declares a canonical name
+  does it credit the first definition under another name, such as `--json fields` or `-f, --report-format`; anc runs no
+  probe on it, so the row is `skip`, and a `[p2] json_probe` declaration still takes over. The spelling audit (KTD5),
+  registered beside `p2-json-output` in the behavioral catalog with `covers() == ["p2-should-output-flag-spelling"]`,
+  reads the same tree through the runner cache until a canonical crediting definition or the end of the tree, and never
+  reads `[p2] json_probe`. It stays out of `SUPPRESSION_TABLE`, as `p2-json-output` does. Each status's evidence follows
+  Row evidence in the Planning Contract.
 - **Test scenarios:**
   - A fixture whose JSON flag is two levels down: MUST `skip`, evidence names the path.
+  - A top-level option credited under another name listed before a canonical `--output` that validates: MUST `pass`, as
+    today.
   - The same fixture with the flag renamed to `--output json` at the top: MUST as today, spelling `pass`.
   - A fixture with only `--report-format <F>  output format (json, csv)`: spelling `warn`, evidence names the canonical
     spellings.
@@ -642,11 +670,9 @@ groups B and C, this PR carries that group's unit alone.
 
 - **Goal:** the spec states quiet's capability MUST and its spelling SHOULD.
 - **Requirements:** R1, R4, R8.
-- **Files:** `spec:principles/p7-bounded-high-signal-responses.md`,
-  `spec:principles/p6-composable-predictable-command-structure.md`.
+- **Files:** `spec:principles/p7-bounded-high-signal-responses.md`.
 - **Approach:** reword `p7-must-quiet` to "an option whose `--help` definition says it suppresses non-essential output,
-  at the top level; `--quiet` is the canonical spelling"; add `p7-should-quiet-spelling`; drop `--quiet` from
-  `p6-may-standard-names`' example list so one row grades it.
+  at the depth D3 sets; `--quiet` is the canonical spelling"; add `p7-should-quiet-spelling`.
 - **Test expectation:** none; spec gates apply.
 - **Verification:** curl 8.23.0 gets `pass` on the MUST and `warn` on the spelling in the anc PR's attached run.
 
@@ -654,9 +680,11 @@ groups B and C, this PR carries that group's unit alone.
 
 - **Goal:** the spec states no-pager's capability MUST and its spelling SHOULD.
 - **Requirements:** R1, R4, R8.
-- **Files:** `spec:principles/p6-composable-predictable-command-structure.md`.
-- **Approach:** reword `p6-must-no-pager` to "it offers an option whose definition says it disables the pager, or
-  respects `PAGER=\"\"`; `--no-pager` is the canonical spelling"; add `p6-should-no-pager-spelling`.
+- **Files:** `spec:principles/p6-composable-predictable-command-structure.md`, `spec:principles/flag-names.md`.
+- **Approach:** reword `p6-must-no-pager` to "it offers an option, at the depth D3 sets, whose definition says it
+  disables the pager, or respects `PAGER=\"\"`; `--no-pager` is the canonical spelling"; add
+  `p6-should-no-pager-spelling`. In `flag-names.md` § Definitions under other names, state the no-pager exception: its
+  credit phrases match anywhere in the description, because a value flag documents its off value after its purpose.
 - **Test expectation:** none; spec gates apply.
 - **Verification:** bat 0.27.0 gets `pass` on the MUST and `warn` on the spelling in the anc PR's attached run.
 
@@ -682,11 +710,11 @@ Waits on: PR A2 merged; PR BC1 merged to spec `dev`.
 - **Goal:** `p6-must-no-pager` credits `--paging <when>`, and the spelling row grades `--no-pager`.
 - **Requirements:** R1, R2, R4, R5; KTD1, KTD3, KTD5.
 - **Files:** `src/audits/behavioral/no_pager_behavioral.rs`, re-vendored spec, `registry.rs`, coverage artifacts.
-- **Approach:** keep the gate as #341 left it; add the no-pager constant and its credit phrases. The spelling row is its
-  own audit, `p6-no-pager-spelling` in `no_pager_spelling.rs`, built as U4 builds P2's, and is `n_a` whenever the gate
-  does not fire.
-- **Test scenarios:** every P6 counter-table row; a `--nopager  Do not pipe output into a pager` definition credits and
-  triggers the gate through its description; `MANPAGER` alone still does not trigger it.
+- **Approach:** keep the gate as #341 left it; add the no-pager constant and its credit phrases, read at the depth D3
+  sets. The spelling row is its own audit, `p6-no-pager-spelling` in `no_pager_spelling.rs`, built as U4 builds P2's,
+  and is `n_a` whenever the gate does not fire.
+- **Test scenarios:** every P6 counter-table row; a fixture `--nopager  Do not use a pager` definition credits through
+  `do not … pager` and triggers the gate through its description; `MANPAGER` alone still does not trigger it.
 - **Verification:** bat 82 → 83; the gate's existing tests pass unchanged.
 
 ### PR D: anc, U20
@@ -695,17 +723,24 @@ Waits on: PR A2 merged.
 
 ### U9. U20 guard, reshaped
 
-- **Goal:** anc's suite fails when a canonical-name list holds a long name its spelling requirement's text never names.
+- **Goal:** anc's suite fails when an audit credits a long flag name its requirement's text never names: the whole of
+  the spec-alignment plan's U20, which is blocked on this plan.
 - **Requirements:** R8; spec-alignment KTD7.
-- **Files:** `src/principles/matrix.rs`, a test beside it, `.github/pull_request_template.md`.
-- **Approach:** U20's approach with the shape under "U20 under the hybrid"; the coverage matrix renders each
-  capability's canonical names from the same constant.
+- **Files:** `src/principles/matrix.rs`, a test beside it, `.github/pull_request_template.md`, and the behavioral audits
+  the Inventory leaves alone that credit long names (`p2-json-aliases`, `p6-color-flag`, `p7-verbose`, `p7-limit`,
+  `p7-cursor-pagination`, `p7-timeout-behavioral`, `p5-force-yes`, `p1-flag-existence`, and the behavioral audits in the
+  Other names row), each declaring its accepted names through the one accessor.
+- **Approach:** U20's approach with the shape under "U20 under the hybrid": the capability constants are checked against
+  their spelling requirements, and every other audit's accepted names against its own requirement, single letters
+  exempt; the coverage matrix renders each list from the same accessor. The spec-alignment plan's U20 entry is closed by
+  that plan's owner when this unit merges.
 - **Test scenarios:**
   - A capability constant holding a long name absent from its spelling requirement's text fails, naming the constant,
     the name, the requirement, and the two ways to clear it.
   - The same name on the exception list with its pending item passes.
   - Every capability constant passes against the re-vendored spec.
-- **Verification:** the pre-push gate passes, and the coverage matrix shows each split requirement's canonical names.
+  - A left-alone audit holding a long name its requirement's text never names fails the same way.
+- **Verification:** the pre-push gate passes, and the coverage matrix shows each requirement's accepted names.
 
 ### U10. Site sync and rescore
 
@@ -740,7 +775,7 @@ Waits on: PR A2 merged.
 - gh 2.106.1 scores 72 with group A's build, and no sampled tool moves differently from the Score impact table without
   an explanation in the PR body.
 - Each anc PR body's `## Changelog` lists the rows that move; the spec PR names its anc PR.
-- No probe in any new test or fixture runs a subcommand without `--help` as its last argument.
+- No probe in any new test or fixture takes a form R7 does not allow.
 - Abandoned experiments and scratch measurement scripts are not in any diff.
 
 ## DX Review
@@ -767,9 +802,9 @@ says no option definition "in the --help of the 35 subcommands read" declares `-
 `gh pr list --json number` is how agents get JSON out of gh. The README's `json_probe` paragraph tells me a `--json`
 that takes a field list "is not the alias" and that a probe never stands in for the flag, so the only fix the docs leave
 me is renaming a flag scripts already call. With this plan, the same run takes about 7 s, scores 72, and the MUST row
-says `gh auth status --help` declares `--json fields` and that anc could not check it with `--help`, and points me at
-`json_probe`. The spelling row passes on `gh project close --format`. My agent reads the same two rows, with stable ids,
-and has nothing to change.
+says `--format` is declared in `project close --help`, two levels down, that no safe probe printed JSON, and points me
+at `json_probe`. The spelling row passes on the same definition. My agent reads the same two rows, with stable ids, and
+has nothing to change.
 
 (Today's half is observed: dev anc `b0d8b80` on gh 2.106.1 and README § The settings. The planned half is the plan's Row
 evidence and Score impact, not yet run.)
@@ -779,22 +814,23 @@ evidence and Score impact, not yet run.)
 The clock: anc installed, the maintainer runs one audit of their own tool and reads the rows for one capability, until
 they know whether anc found it, where, and what would change the verdict.
 
-| Tool                   | Start → result                                                            | Time, evidence type                                                       | DX choice                                                                                                        | Source                                                                                                                                   |
-| ---------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| OpenSSF Scorecard      | `scorecard --repo=…` → per-check score, reason, and a remediation link    | not measured; reported                                                    | each row carries REASON and a DOCUMENTATION/REMEDIATION link; JSON carries remediation per probe, none on a pass | [ossf/scorecard README](https://github.com/ossf/scorecard), [docs/checks.md](https://github.com/ossf/scorecard/blob/main/docs/checks.md) |
-| Lighthouse             | run → per-audit score, description with a "Learn more" link, `details`    | not measured; reported                                                    | the link lives in the description markdown; `details` holds the items found                                      | [understanding-results.md](https://github.com/GoogleChrome/lighthouse/blob/main/docs/understanding-results.md)                           |
-| anc today, gh          | `anc audit --command gh` → `p2-must-output-flag` `opt_out`                | 2.7 s run, observed; never resolves without renaming the flag             | evidence names what was read, not what anc missed                                                                | dev anc `b0d8b80`                                                                                                                        |
-| anc with this plan, gh | same → MUST `skip` naming `gh auth status --json fields`, spelling `pass` | about 7 s run (estimated from 64 to 104 ms per help); under 2 min to read | evidence names the path, the definition, and the `json_probe` remedy                                             | Row evidence                                                                                                                             |
+| Tool                   | Start → result                                                         | Time, evidence type                                                           | DX choice                                                                                                        | Source                                                                                                                                   |
+| ---------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenSSF Scorecard      | `scorecard --repo=…` → per-check score, reason, and a remediation link | not measured; reported                                                        | each row carries REASON and a DOCUMENTATION/REMEDIATION link; JSON carries remediation per probe, none on a pass | [ossf/scorecard README](https://github.com/ossf/scorecard), [docs/checks.md](https://github.com/ossf/scorecard/blob/main/docs/checks.md) |
+| Lighthouse             | run → per-audit score, description with a "Learn more" link, `details` | not measured; reported                                                        | the link lives in the description markdown; `details` holds the items found                                      | [understanding-results.md](https://github.com/GoogleChrome/lighthouse/blob/main/docs/understanding-results.md)                           |
+| anc today, gh          | `anc audit --command gh` → `p2-must-output-flag` `opt_out`             | 2.7 s run, observed; never resolves without renaming the flag                 | evidence names what was read, not what anc missed                                                                | dev anc `b0d8b80`                                                                                                                        |
+| anc with this plan, gh | same → MUST `skip` naming `project close --format`, spelling `pass`    | about 7 s run (estimated at the measured 64 ms per help); under 2 min to read | evidence names the path, the definition, and the `json_probe` remedy                                             | Row evidence                                                                                                                             |
 
 Target: Champion, under 2 minutes from the run to knowing what to change (reviewer's choice; the run is seconds and the
 answer sits in one row). A per-row docs link like Scorecard's is a shape change and stays out (NOT in scope).
 
 ### Magical moment
 
-The maintainer sees anc name their own flag three levels down, under its own name:
-`` `gh auth status --help` declares `--json fields`, whose definition says it outputs JSON ``. Vehicle: the MUST row's
-evidence and the existing text-mode badge hint when the score crosses 70; both exist, and U4 writes the evidence. Chosen
-over a new "found at" JSON field, which changes the scorecard's shape.
+The maintainer sees anc find their JSON option two levels down, or under a name of their own: gh's MUST names
+`project close --help`, and gitleaks' says
+`` `--help` declares `-f, --report-format`, whose definition says it outputs JSON ``. Vehicle: the MUST row's evidence
+and the existing text-mode badge hint when the score crosses 70; both exist, and U4 writes the evidence. Chosen over a
+new "found at" JSON field, which changes the scorecard's shape.
 
 ### Developer journey
 
@@ -816,7 +852,7 @@ T+0:30  opens README § The settings            → "A --json that takes a value
 T+1:30  stuck: the only fix the docs name is a rename of --json
 With the plan:
 T+0:00  anc audit --command gh                 → 72%, badge hint
-T+0:10  MUST skip: names gh auth status --json fields and .anc.toml [p2] json_probe
+T+0:10  MUST skip: names project close --format and .anc.toml [p2] json_probe
 T+1:00  declares a read-only json_probe call and reruns, or stops satisfied: the row is not scored
 ```
 
@@ -939,7 +975,7 @@ cited, and is already applied in the sections it names. D1 to D4 stay Brett's an
   in `SUPPRESSION_TABLE` (`src/principles/registry.rs:211`); audience counts `Warn` among four signal audits
   (`src/scorecard/audience.rs:30`); exit 1 on any Warn (`src/scorecard/exit.rs`); gh's tree sizes and stop positions
   (crawl, Depth bound); the before scores (dev anc runs, Sources). Unverified: the placeholder count under the
-  usage-line rule (U2 re-measures) and how anc's parser reads bun's and wrangler's lists beyond the counts quoted.
+  usage-block rule (U2 re-measures) and how anc's parser reads bun's and wrangler's lists beyond the counts quoted.
   `unverified=2`.
 - **already-done.** `git log origin/dev --since=2026-12-08` on the named files shows #341, #342, #345, #351, #353; the
   plan already accounts for each.
@@ -971,7 +1007,7 @@ REALITY: pr-count pass 5 PRs, spec-first order forced by KTD7 src/principles/spe
 | E1  | Architecture | P1, 9/10. `fan_out_per_row` (`src/scorecard/mod.rs:809`) clones a result's `pass_evidence` and `mitigation` into every covered row and replaces only the status, and `Pass` has no text: a spelling `pass` could not name its definition, and a MUST passing through `json_probe` would print the probe's prose on the spelling row | each spelling row is its own audit reading the shared tree; rejected: clearing evidence on override, widening `row_statuses` (86 sites) | KTD5, U4, U6, U8      |
 | E2  | Architecture | P2, 9/10. P2 walks subcommands with its own loop (`json_output.rs:124`, `Ok` only) beside `probe_help` (`subcommand_help.rs:61`, keeps timeout output); two walkers with two rules                                                                                                                                                  | the tree replaces P2's loop and keeps the `Ok`-only rule for R6; `probe_help`'s callers unchanged                                       | KTD2, U2              |
 | E3  | Architecture | P2, 8/10. R7 said `--help` is always last, but validation probes `[path] --help <selector>` (`json_output.rs:195`)                                                                                                                                                                                                                  | R7 names both probe forms                                                                                                               | R7                    |
-| E4  | Architecture | P2, 7/10. The placeholder guard matched the whole help, so a description naming `<command>` would expand a non-group; the 87 of 88 count used that match                                                                                                                                                                            | the guard reads the usage line only; U2 re-measures the count                                                                           | KTD2, U2, Depth bound |
+| E4  | Architecture | P2, 7/10. The placeholder guard matched the whole help, so a description naming `<command>` would expand a non-group; the 87 of 88 count used that match                                                                                                                                                                            | the guard reads the usage block only; U2 re-measures the count                                                                          | KTD2, U2, Depth bound |
 | E5  | Architecture | P3, 8/10. A site page could render a new row id before the site vendors the spec that defines it                                                                                                                                                                                                                                    | U10 orders spec vendor, matrix, then scorecards                                                                                         | U10                   |
 | C1  | Code quality | P2, 8/10. U3 restated `VALUE_FLAGS`, `NAMED_VALUE_FLAGS`, `JSON_ALIASES` as canonical names, inviting a second hand-synced list                                                                                                                                                                                                     | the constant references the `output_flags` statics                                                                                      | U3, U6                |
 | C2  | Code quality | P2, 8/10. `flag_meaning.rs` is 711 lines before its tests, past the 200-line refactor trigger                                                                                                                                                                                                                                       | the reader goes in a new `capability.rs`                                                                                                | U3, Recognition rules |
@@ -979,7 +1015,7 @@ REALITY: pr-count pass 5 PRs, spec-first order forced by KTD7 src/principles/spe
 | G2  | Tests        | `json_probe` with no JSON definition                                                                                                                                                                                                                                                                                                | U4 test: MUST `opt_out`, spelling `n_a`                                                                                                 | U4                    |
 | G3  | Tests        | the spelling audit's suppression and its own failure path                                                                                                                                                                                                                                                                           | U4 tests: suppression parity with `p2-json-output`; top-level help fails → `skip`                                                       | U4                    |
 | G4  | Tests        | no regression contract for the replaced loop and the P2 tests whose wording changes                                                                                                                                                                                                                                                 | U2 test: same helps read as today's loop; U4 names the four tests that change and holds the rest                                        | U2, U4                |
-| G5  | Tests        | the usage-line guard had no test                                                                                                                                                                                                                                                                                                    | U2 test with a description naming `<command>`                                                                                           | U2                    |
+| G5  | Tests        | the usage-block guard had no test                                                                                                                                                                                                                                                                                                   | U2 test with a description naming `<command>`                                                                                           | U2                    |
 | S1  | Reality      | `cargo test a b` is not a valid invocation                                                                                                                                                                                                                                                                                          | `cargo test -- a b`                                                                                                                     | Verification Contract |
 | A1  | Info         | audience: the new audits are not signal audits, and a MUST moving `opt_out` → `skip` is not a Warn; curl's quiet `warn` → `pass` keeps it `agent-optimized` (dev anc run: 1 signal warn today, 0 after)                                                                                                                             | no change                                                                                                                               | none                  |
 | R1  | Risk         | 5/10. A tool that lists user scripts as children of a depth-1 command whose usage names `<command>` (`npm run <command> [-- <args>]`)                                                                                                                                                                                               | Risks row; no runner-verb name list, because gh's `run` group is real                                                                   | Risks                 |
@@ -1001,7 +1037,7 @@ NEW PATH                                         TEST
 help tree (U2)
  ├─ depth-1 read, Ok only ────────────────────── same helps as today's loop [G4]
  ├─ echo guard ───────────────────────────────── echo fixture
- ├─ usage-line placeholder guard ─────────────── run <script> fixture; description names <command> [G5]
+ ├─ usage-block placeholder guard ────────────── run <script> fixture; description names <command> [G5]
  ├─ 256 budget ───────────────────────────────── 300-child fixture
  ├─ timeout → not answering ──────────────────── timeout fixture
  └─ --help last ──────────────────────────────── runner cache keys
@@ -1039,7 +1075,8 @@ No path is untested, unhandled, and silent: 0 critical gaps.
 
 ### Performance
 
-- gh: 2.7 s today to about 7 s (estimated from 64 to 104 ms per help); U4 measures it. Recorded by the DX review (X5).
+- gh: 2.7 s today to about 7 s (estimated at the measured 64 ms per help); U4 measures it. Recorded by the DX review
+  (X5).
 - Runner cache memory: at most 256 depth-2 helps plus the depth-1 set, about 2 MB at gh's help size and about 6 MB at 20
   KB per help (estimated); the cache lives for one run.
 - CI: the 300-child fixture spawns about 300 shell processes, about 1 to 3 s (estimated).
@@ -1055,7 +1092,7 @@ No path is untested, unhandled, and silent: 0 critical gaps.
 ### What already exists
 
 - `subcommand_help::probe_subcommands` and `should_skip`: the depth-1 walk and skip list the tree extends.
-- `help_probe::usage_tool_name`: the usage-line reader the placeholder guard sits beside.
+- `help_probe::usage_tool_name`: the usage-line reader the usage-block reader sits beside.
 - `flag_meaning::names_any`: the bounded-gap phrase matcher the reader calls.
 - `output_flags` statics: the canonical names, referenced, not copied (C1).
 - `BinaryRunner`'s cache: the reason a second audit over the same tree spawns nothing.
@@ -1121,7 +1158,7 @@ From the eng review:
   - Surfaced by: E1
   - Files: `src/audits/behavioral/output_flag_spelling.rs`, `src/audits/behavioral/mod.rs`
   - Verify: the U4 test with `json_probe` and `--report-format` (spelling `warn`, no probe prose)
-- [ ] **T6 (P1, human: ~3h / CC: ~15min)** — U2 — Replace P2's subcommand loop with the tree, `Ok` only, usage-line
+- [ ] **T6 (P1, human: ~3h / CC: ~15min)** — U2 — Replace P2's subcommand loop with the tree, `Ok` only, usage-block
   placeholder guard
   - Surfaced by: E2, E4
   - Files: `src/audits/behavioral/subcommand_help.rs`, `src/runner/help_probe/mod.rs`,
@@ -1157,6 +1194,16 @@ From the eng review:
   and one anc PR (5 PRs); five test gaps filled; the Verification Contract's `cargo test` call fixed. Outside voice
   disabled.
 - 2026-12-10: `/compound-engineering:ce-doc-review` started (Opus 5.5, non-interactive).
+- 2026-12-10: `/compound-engineering:ce-doc-review` ended (Opus 5.5, non-interactive, full: coherence, feasibility,
+  scope-guardian, product-lens, adversarial; cross-model pass not run because this machine's `CROSS_MODEL_PEERS` is
+  `none`). 19 findings, 17 after merging duplicates, 16 applied: the MUST looks for a canonical name first so no passing
+  row moves down; the placeholder guard reads the whole usage block, so gh's bare `USAGE` and cobra's two-line usage
+  expand; the walk is lazy and the self-audit reads no depth-2 help; D1 states that a spelling `warn` is a net loss
+  where the MUST already counted a canonical name (git-cliff, sqlite-utils); D3 covers no-pager's depth too and blocks
+  U5 and U7; U9 delivers all of U20; no-pager's anywhere-match is a stated exception in `flag-names.md`; U1's
+  applicability uses the prose `{if: …}` form and leaves `CHANGELOG.md` to the release; the `--quiet` edit to
+  `p6-may-standard-names` is dropped. Not applied: adding the eight registry tools at 69 and 70 to the pre-release
+  sample (U10 checks them at rescore).
 
 ## GSTACK REVIEW REPORT
 
@@ -1175,4 +1222,5 @@ From the eng review:
 **UNRESOLVED DECISIONS:** none raised by this review; the plan's own open questions wait on Brett through
 agentnative-cli-prime:
 
-- D1 spelling-row ids and tier, D2 which MUSTs split now, D3 quiet's read depth, D4 versions (Open Questions)
+- D1 spelling-row ids and tier, D2 which MUSTs split now, D3 quiet's and no-pager's read depth, D4 versions (Open
+  Questions)

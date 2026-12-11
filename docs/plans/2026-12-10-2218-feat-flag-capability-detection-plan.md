@@ -900,6 +900,7 @@ Synthesized from this review's findings; each lands inside the unit named.
 - 2026-12-10: `/plan-devex-review` ended (Opus 5.5, DX POLISH): overall 6 → 8. Added Row evidence (each new status's
   wording, with a `json_probe` pointer on every P2 `skip`), U4's README rewrite of the `json_probe` paragraph, the
   exit-1 changelog line, U2's count of helps that do not answer, and the worst-case audit time. Outside voice disabled.
+- 2026-12-10: `/plan-eng-review` started (Opus 5.5).
 
 ## GSTACK REVIEW REPORT
 

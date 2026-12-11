@@ -1,5 +1,5 @@
 {
-  "description": "the AI catalog names an https endpoint that redirects to http, the card names an http endpoint, and the api-catalog anchors an http API host whose description is http, each host answering as one the audit would follow: nothing is requested over http, every entry reads not-followed with reason insecure-scheme (the redirected one with its hop as the final URL), and no MCP or API row is evaluated at any of them: the API rows read absent, as nothing declared over http earns more than a missing API",
+  "description": "the ARD manifest names an https endpoint that redirects to http, the card names an http endpoint, and the api-catalog anchors an http API host whose description is http, each host answering as one the audit would follow: nothing is requested over http, every entry reads not-followed with reason insecure-scheme (the redirected one with its hop as the final URL), and no MCP or API row is evaluated at any of them: the API rows read absent, as nothing declared over http earns more than a missing API",
   "covers": [
     "mcp-initialize",
     "openapi",
@@ -33,14 +33,14 @@
     {
       "request": {
         "method": "GET",
-        "url": "https://example.com/.well-known/ai-catalog.json"
+        "url": "https://example.com/.well-known/ard.json"
       },
       "response": {
         "status": 200,
         "headers": {
           "content-type": "application/json"
         },
-        "body": "{\"specVersion\":\"1.0\",\"entries\":[{\"identifier\":\"urn:air:example.com:mcp:example\",\"type\":\"application/mcp-server-card+json\",\"data\":{\"$schema\":\"https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json\",\"name\":\"com.example/example\",\"version\":\"1.0.0\",\"description\":\"Example MCP server\",\"remotes\":[{\"type\":\"streamable-http\",\"url\":\"https://mcp.example.org/mcp\"}]}}]}"
+        "body": "{\"entries\":[{\"identifier\":\"urn:air:example.com:mcp:example\",\"displayName\":\"Example MCP server\",\"type\":\"application/mcp-server-card+json\",\"representativeQueries\":[\"search the example catalog\",\"look up an example item by name\"],\"data\":{\"$schema\":\"https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json\",\"name\":\"com.example/example\",\"version\":\"1.0.0\",\"description\":\"Example MCP server\",\"remotes\":[{\"type\":\"streamable-http\",\"url\":\"https://mcp.example.org/mcp\"}]}}]}"
       }
     },
     {

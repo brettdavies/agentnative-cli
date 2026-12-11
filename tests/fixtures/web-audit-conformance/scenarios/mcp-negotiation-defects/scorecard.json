@@ -18,8 +18,12 @@
       "endpoint": "https://example.com/mcp"
     },
     {
+      "source": "/.well-known/ard.json",
+      "document": "ard",
+      "status": 404
+    },
+    {
       "source": "/.well-known/ai-catalog.json",
-      "document": "ai-catalog",
       "status": 404
     },
     {
@@ -1189,8 +1193,8 @@
       "host": "example.com"
     },
     {
-      "id": "ai-catalog",
-      "label": "/.well-known/ai-catalog.json published (ARD)",
+      "id": "ard",
+      "label": "/.well-known/ard.json published (ARD v0.91)",
       "category": "agent-discovery-auth",
       "group": "P8",
       "layer": "web",
@@ -1199,7 +1203,7 @@
       "principle": "P8",
       "status": "n_a",
       "na_reason": "optional-absent",
-      "evidence": "https://example.com/.well-known/ai-catalog.json -> 404 (status 404 not in [200])",
+      "evidence": "https://example.com/.well-known/ard.json -> 404",
       "hosts": [
         {
           "host": "example.com"

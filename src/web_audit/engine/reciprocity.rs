@@ -6,7 +6,8 @@
 //!
 //! Three artifacts count, each read from a fixed location on the endpoint's
 //! own host: a SEP-2127 card at `<endpoint>` + card suffix, an entry in that
-//! host's AI catalog (never the audited site's), and RFC 9728
+//! host's ARD manifest (never the audited site's), read at the current
+//! location or, when that holds no manifest, the legacy one, and RFC 9728
 //! protected-resource metadata. Each must name the endpoint exactly after
 //! syntax normalization, so an artifact naming one path admits no other
 //! path, scheme, or port. A 405, an `Allow` header, or a JSON-RPC envelope
@@ -35,12 +36,12 @@ const CARD_READ: ReadOptions = ReadOptions {
     accept: Some(MCP_SERVER_CARD_TYPE),
     timeout_cap: None,
 };
-const CATALOG_READ: ReadOptions = ReadOptions {
+const MANIFEST_READ: ReadOptions = ReadOptions {
     max_body_bytes: DOCUMENT_MAX_BODY_BYTES,
     accept: None,
     timeout_cap: None,
 };
-/// A card read where it was found; an inline catalog card is the catalog
+/// A card read where it was found; an inline manifest card is the manifest
 /// URL with a JSON Pointer fragment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdmittingCard {
@@ -53,7 +54,7 @@ pub struct AdmittingCard {
 /// The artifact that admitted an endpoint.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Admission {
-    /// `card`, `ai-catalog`, or `metadata`.
+    /// `card`, `ard`, or `metadata`.
     pub by: &'static str,
     /// The metadata, when metadata is what admitted it.
     pub metadata: Option<MetadataMatch>,
@@ -109,24 +110,39 @@ fn card_naming(
     Ok(names.then_some(response))
 }
 
-/// The first card the endpoint host's own AI catalog lists, inline or by a
-/// same-host URL, that names the endpoint.
-fn host_catalog_card(
+/// The endpoint host's ARD manifest: the current location's, else the
+/// legacy location's; `None` when neither holds one.
+fn host_manifest(
     gate: &mut Gate<'_>,
     endpoint: &str,
-    catalog_path: &str,
-) -> Result<Option<AdmittingCard>, Cause> {
+    cfg: &McpDiscovery,
+) -> Result<Option<(String, ProbeResponse, JsonObject)>, Cause> {
     let origin = Url::parse(endpoint).map(|u| u.origin().ascii_serialization());
-    let catalog_url = resolve_url(&origin.unwrap_or_default(), catalog_path);
-    let response = read(gate, &catalog_url, CATALOG_READ)?;
-    let catalog = (response.status == Some(200))
-        .then(|| parse_json_object(&response))
-        .flatten();
-    for entry in catalog
-        .as_ref()
-        .map(catalog_card_entries)
-        .unwrap_or_default()
-    {
+    let origin = origin.unwrap_or_default();
+    for path in [cfg.ard, cfg.ard_legacy] {
+        let url = resolve_url(&origin, path);
+        let response = read(gate, &url, MANIFEST_READ)?;
+        let manifest = (response.status == Some(200))
+            .then(|| parse_json_object(&response))
+            .flatten();
+        if let Some(manifest) = manifest {
+            return Ok(Some((url, response, manifest)));
+        }
+    }
+    Ok(None)
+}
+
+/// The first card the endpoint host's own ARD manifest lists, inline or by
+/// a same-host URL, that names the endpoint.
+fn host_manifest_card(
+    gate: &mut Gate<'_>,
+    endpoint: &str,
+    cfg: &McpDiscovery,
+) -> Result<Option<AdmittingCard>, Cause> {
+    let Some((catalog_url, response, manifest)) = host_manifest(gate, endpoint, cfg)? else {
+        return Ok(None);
+    };
+    for entry in catalog_card_entries(&manifest) {
         match entry {
             CatalogCardEntry::Data { index, data } => {
                 if card_names_endpoint(Some(&data), &catalog_url, endpoint) {
@@ -134,7 +150,7 @@ fn host_catalog_card(
                         url: format!("{catalog_url}#/entries/{index}/data"),
                         response: ProbeResponse {
                             body: serde_json::to_string(&data).unwrap_or_default(),
-                            ..response
+                            ..response.clone()
                         },
                     }));
                 }
@@ -176,9 +192,9 @@ pub fn admitting_artifact(
             }),
         }));
     }
-    if let Some(card) = host_catalog_card(gate, endpoint, cfg.ai_catalog)? {
+    if let Some(card) = host_manifest_card(gate, endpoint, cfg)? {
         return Ok(Some(Admission {
-            by: "ai-catalog",
+            by: "ard",
             metadata: None,
             card: Some(card),
         }));
@@ -273,6 +289,35 @@ mod tests {
         )
         .response(MockResponse::ok(503, &[], b""));
         assert_eq!(admitted(vec![published, unanswered]), None);
+    }
+
+    fn manifest_naming(endpoint: &str) -> MockResponse {
+        let body = format!(
+            r#"{{"entries":[{{"type":"application/mcp-server-card+json","data":{{"name":"com.example/x","version":"1.0.0","remotes":[{{"type":"streamable-http","url":"{endpoint}"}}]}}}}]}}"#
+        );
+        MockResponse::ok(
+            200,
+            &[("content-type", "application/json")],
+            body.as_bytes(),
+        )
+    }
+
+    #[test]
+    fn the_legacy_manifest_admits_only_where_ard_json_holds_no_json_object() {
+        let current = |response| {
+            MockRule::new("GET", "https://mcp.example.net/.well-known/ard.json").response(response)
+        };
+        let legacy = MockRule::new("GET", "https://mcp.example.net/.well-known/ai-catalog.json")
+            .response(manifest_naming(ENDPOINT));
+        assert_eq!(
+            admitted(vec![current(manifest_naming(ENDPOINT))]),
+            Some("ard")
+        );
+        assert_eq!(admitted(vec![legacy.clone()]), Some("ard"));
+        let html = MockResponse::ok(200, &[("content-type", "text/html")], b"<html></html>");
+        assert_eq!(admitted(vec![current(html), legacy.clone()]), Some("ard"));
+        let other = manifest_naming("https://mcp.example.net/other");
+        assert_eq!(admitted(vec![current(other), legacy]), None);
     }
 
     #[test]

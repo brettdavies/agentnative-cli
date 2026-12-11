@@ -6,8 +6,8 @@ use super::common::{Mapping, check_err, is_check_id, unknown_key, yaml_display};
 use super::patterns::collect_patterns;
 use super::user_agent::expand_probe_user_agent;
 use super::vocab::{
-    ANTECEDENTS, BREADCRUMB_MAX, CARD_FIELD_PARAMS, CHECK_KEYS, CORS_SURFACES, LANE_CATEGORY,
-    PROTECTED_RESOURCE_OPS, RETAINED_DOCUMENT_HANDLERS, RETAINED_DOCUMENT_KEYS, SITE_TYPES, TIERS,
+    ANTECEDENTS, BREADCRUMB_MAX, CHECK_KEYS, CORS_SURFACES, LANE_CATEGORY, PROTECTED_RESOURCE_OPS,
+    RETAINED_DOCUMENT_HANDLERS, RETAINED_DOCUMENT_KEYS, SCHEMA_HANDLERS, SITE_TYPES, TIERS,
 };
 use super::{EVAL_RULES, HANDLER_KINDS, NormalizedCheck};
 
@@ -23,7 +23,7 @@ pub(super) fn normalize_check(
     category_keys: &[String],
     lane_ids: &[&str],
     ua_tokens: &[(String, String)],
-    card_fields: &mut dyn FnMut() -> Result<Mapping, String>,
+    derived_params: &mut dyn FnMut(&str) -> Result<Mapping, String>,
 ) -> Result<NormalizedCheck, String> {
     let check = raw
         .as_object()
@@ -214,21 +214,33 @@ pub(super) fn normalize_check(
             ));
         }
     }
-    if handler == "server-card" {
-        if eval.as_deref() != Some("retained-document") || retained != Some("server-card") {
-            return Err(check_err(
-                &id,
-                "uses the server-card handler, so it needs eval retained-document and with.retained \"server-card\"",
-            ));
-        }
-        if let Some(param) = CARD_FIELD_PARAMS.iter().find(|p| with.contains_key(**p)) {
+    let schema_handler = SCHEMA_HANDLERS.iter().find(|(h, _, _)| *h == handler);
+    if let Some((_, document, params)) = schema_handler {
+        if eval.as_deref() != Some("retained-document") || retained != Some(*document) {
             return Err(check_err(
                 &id,
                 format!(
-                    "hand-authors with.{param}, which the build reads from the vendored server card schema; remove it"
+                    "uses the {handler} handler, so it needs eval retained-document and with.retained \"{document}\""
                 ),
             ));
         }
+        if let Some(param) = params.iter().find(|p| with.contains_key(**p)) {
+            return Err(check_err(
+                &id,
+                format!(
+                    "hand-authors with.{param}, which the build reads from the handler's vendored schema; remove it"
+                ),
+            ));
+        }
+    }
+    if handler == "ard-manifest" && !is_query_bounds(with.get("representative_queries")) {
+        return Err(check_err(
+            &id,
+            format!(
+                "needs with.representative_queries {{ min, max }}, non-negative integers with min <= max (got {})",
+                yaml_display(with.get("representative_queries"))
+            ),
+        ));
     }
     if handler == "protected-resource" {
         let op = with.get("op").and_then(Value::as_str);
@@ -254,9 +266,9 @@ pub(super) fn normalize_check(
             ));
         }
     }
-    let with = if handler == "server-card" {
+    let with = if schema_handler.is_some() {
         let mut spliced = with.clone();
-        spliced.extend(card_fields()?);
+        spliced.extend(derived_params(&handler)?);
         spliced
     } else {
         expand_probe_user_agent(&id, with, ua_tokens)?
@@ -285,6 +297,11 @@ pub(super) fn normalize_check(
         with_json,
         patterns,
     })
+}
+
+fn is_query_bounds(value: Option<&Value>) -> bool {
+    let bound = |key: &str| value.and_then(|v| v.get(key)).and_then(Value::as_u64);
+    matches!((bound("min"), bound("max")), (Some(min), Some(max)) if min <= max)
 }
 
 fn is_principle(p: &str) -> bool {

@@ -16,10 +16,14 @@
       "blocked": "off-origin endpoint declaration"
     },
     {
-      "source": "/.well-known/ai-catalog.json",
-      "document": "ai-catalog",
+      "source": "/.well-known/ard.json",
+      "document": "ard",
       "status": 200,
-      "shape": "ai-catalog"
+      "shape": "ard"
+    },
+    {
+      "source": "/.well-known/ai-catalog.json",
+      "status": 404
     },
     {
       "source": "/.well-known/api-catalog",
@@ -27,26 +31,26 @@
       "status": 404
     },
     {
-      "source": "/.well-known/ai-catalog.json#/entries/0/data",
+      "source": "/.well-known/ard.json#/entries/0/data",
       "document": "server-card",
       "shape": "sep-2127",
       "endpoint": "https://h1.example.net/mcp",
       "blocked": "off-origin endpoint declaration"
     },
     {
-      "source": "/.well-known/ai-catalog.json#/entries/1/data",
+      "source": "/.well-known/ard.json#/entries/1/data",
       "shape": "sep-2127",
       "endpoint": "https://h2.example.net/mcp",
       "blocked": "off-origin endpoint declaration"
     },
     {
-      "source": "/.well-known/ai-catalog.json#/entries/2/data",
+      "source": "/.well-known/ard.json#/entries/2/data",
       "shape": "sep-2127",
       "endpoint": "https://h3.example.net/mcp",
       "blocked": "off-origin endpoint declaration"
     },
     {
-      "source": "/.well-known/ai-catalog.json#/entries/3/data",
+      "source": "/.well-known/ard.json#/entries/3/data",
       "shape": "sep-2127",
       "endpoint": "https://h4.example.net/mcp",
       "blocked": "off-origin endpoint declaration"
@@ -97,7 +101,7 @@
   "follow_declarations": true,
   "declared_hosts": [
     {
-      "surface": "/.well-known/ai-catalog.json#/entries/0/data",
+      "surface": "/.well-known/ard.json#/entries/0/data",
       "kind": "mcp-endpoint",
       "url": "https://h1.example.net/mcp",
       "host": "h1.example.net",
@@ -105,7 +109,7 @@
       "outcome": "blocked"
     },
     {
-      "surface": "/.well-known/ai-catalog.json#/entries/1/data",
+      "surface": "/.well-known/ard.json#/entries/1/data",
       "kind": "mcp-endpoint",
       "url": "https://h2.example.net/mcp",
       "host": "h2.example.net",
@@ -113,7 +117,7 @@
       "outcome": "blocked"
     },
     {
-      "surface": "/.well-known/ai-catalog.json#/entries/2/data",
+      "surface": "/.well-known/ard.json#/entries/2/data",
       "kind": "mcp-endpoint",
       "url": "https://h3.example.net/mcp",
       "host": "h3.example.net",
@@ -121,7 +125,7 @@
       "outcome": "blocked"
     },
     {
-      "surface": "/.well-known/ai-catalog.json#/entries/3/data",
+      "surface": "/.well-known/ard.json#/entries/3/data",
       "kind": "mcp-endpoint",
       "url": "https://h4.example.net/mcp",
       "host": "h4.example.net",
@@ -1309,8 +1313,8 @@
       "host": "example.com"
     },
     {
-      "id": "ai-catalog",
-      "label": "/.well-known/ai-catalog.json published (ARD)",
+      "id": "ard",
+      "label": "/.well-known/ard.json published (ARD v0.91)",
       "category": "agent-discovery-auth",
       "group": "P8",
       "layer": "web",
@@ -1318,7 +1322,7 @@
       "tier": "optional",
       "principle": "P8",
       "status": "pass",
-      "evidence": "https://example.com/.well-known/ai-catalog.json -> 200",
+      "evidence": "https://example.com/.well-known/ard.json -> 200",
       "hosts": [
         {
           "host": "example.com"

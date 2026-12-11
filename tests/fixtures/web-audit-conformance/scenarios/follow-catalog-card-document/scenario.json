@@ -1,5 +1,5 @@
 {
-  "description": "the AI catalog names, by URL, the SEP-2127 card at `<endpoint>/server-card` on another host, and no well-known card exists: the follow slice reads that card, its remote is the endpoint of record, and the card passes the card check there",
+  "description": "the ARD manifest names, by URL, the SEP-2127 card at `<endpoint>/server-card` on another host, and no well-known card exists: the follow slice reads that card, its remote is the endpoint of record, and the card passes the card check there",
   "covers": [
     "mcp-server-card",
     "mcp-initialize"
@@ -32,14 +32,14 @@
     {
       "request": {
         "method": "GET",
-        "url": "https://example.com/.well-known/ai-catalog.json"
+        "url": "https://example.com/.well-known/ard.json"
       },
       "response": {
         "status": 200,
         "headers": {
           "content-type": "application/json"
         },
-        "body": "{\"specVersion\":\"1.0\",\"entries\":[{\"identifier\":\"urn:air:example.com:mcp:example\",\"type\":\"application/mcp-server-card+json\",\"url\":\"https://mcp.example.net/mcp/server-card\"}]}"
+        "body": "{\"entries\":[{\"identifier\":\"urn:air:example.com:mcp:example\",\"displayName\":\"Example MCP server\",\"type\":\"application/mcp-server-card+json\",\"representativeQueries\":[\"search the example catalog\",\"look up an example item by name\"],\"url\":\"https://mcp.example.net/mcp/server-card\"}]}"
       }
     },
     {

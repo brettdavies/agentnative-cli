@@ -66,14 +66,14 @@ fn golden_text(name: &str) -> String {
 #[test]
 fn every_corpus_scenario_reproduces_the_site_scorecard_or_is_ledgered() {
     let cases = load_cases();
-    assert_eq!(cases.len(), 138, "corpus scenarios (bump deliberately)");
+    assert_eq!(cases.len(), 149, "corpus scenarios (bump deliberately)");
     let unreachable = cases
         .iter()
         .filter(|c| matches!(c.golden, Golden::Unreachable(_)))
         .count();
     assert_eq!(
-        unreachable, 3,
-        "the corpus carries three unreachable goldens"
+        unreachable, 4,
+        "the corpus carries four unreachable goldens"
     );
 
     let actual = corpus_divergences(&cases);

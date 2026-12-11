@@ -5,13 +5,15 @@
 //! The translation is exact where the two engines can agree and names the
 //! divergences it cannot close:
 //!
-//! - Flags: `i` becomes `(?i)`; `im` becomes `(?imR)`. CRLF mode (`R`) makes
+//! - Flags: `i` becomes `(?i)`; `im` becomes `(?imR)`; `u` needs no inline
+//!   flag, since the `regex` crate already matches by code point, as
+//!   JavaScript does under `u`. CRLF mode (`R`) makes
 //!   `^` and `$` treat `\r`, `\n` and `\r\n` as line ends the way JavaScript
 //!   does, except that JavaScript also matches `^` between the two bytes of a
 //!   `\r\n` pair and after U+2028/U+2029; no registry pattern anchors there.
-//! - `\d`, `\w`, `\b` and their negations are ASCII in JavaScript (no `u`
-//!   flag) and Unicode in Rust, so they are rewritten to explicit ASCII
-//!   classes and `(?-u:\b)`.
+//! - `\d`, `\w`, `\b` and their negations are ASCII in JavaScript, with or
+//!   without `u` when `i` is absent, and Unicode in Rust, so they are
+//!   rewritten to explicit ASCII classes and `(?-u:\b)`.
 //! - `\s` is rewritten to JavaScript's exact WhiteSpace + LineTerminator set,
 //!   which differs from Rust's `\s` by U+0085 (Rust only) and U+FEFF (JS only).
 //! - `.` is rewritten to exclude every JavaScript line terminator, including
@@ -29,16 +31,18 @@ const JS_SPACE: &str = r"\t\n\x0B\x0C\r \u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\
 const JS_DOT: &str = r"[^\n\r\u{2028}\u{2029}]";
 
 /// Translate a JavaScript pattern evaluated under `flags` (`i` or `im`, the
-/// two combinations `assert.ts` uses) to a Rust `regex` pattern with the
-/// equivalent inline flags. Returns a message naming the construct on any
-/// input Rust cannot run under the same semantics.
+/// two combinations `assert.ts` uses, or `u`, which `ard-manifest.ts` uses)
+/// to a Rust `regex` pattern with the equivalent inline flags. Returns a
+/// message naming the construct on any input Rust cannot run under the same
+/// semantics.
 pub fn translate(pattern: &str, flags: &str) -> Result<String, String> {
     let prefix = match flags {
         "i" => "(?i)",
         "im" => "(?imR)",
+        "u" => "",
         other => {
             return Err(format!(
-                "unsupported RegExp flag set {other:?} (want \"i\" or \"im\")"
+                "unsupported RegExp flag set {other:?} (want \"i\", \"im\" or \"u\")"
             ));
         }
     };

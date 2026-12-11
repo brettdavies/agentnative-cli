@@ -13,8 +13,8 @@ use std::io::{self, Read};
 pub const STATUS_ONLY_BODY_BYTES: usize = 0;
 /// Cap for probes that inspect a short body: JSON errors, twin text, cards.
 pub const AUDIT_PROBE_MAX_BODY_BYTES: usize = 64 * 1024;
-/// Cap for a discovery document the audit keeps: a server card, the AI
-/// catalog, the API catalog.
+/// Cap for a discovery document the audit keeps: a server card, the ARD
+/// manifest, the API catalog.
 pub const DOCUMENT_MAX_BODY_BYTES: usize = 256 * 1024;
 /// Cap for an RFC 9728 protected-resource metadata document.
 pub const METADATA_MAX_BODY_BYTES: usize = 64 * 1024;

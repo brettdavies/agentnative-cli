@@ -299,7 +299,7 @@
         "headers": {
           "content-type": "application/json"
         },
-        "body": "{\"name\":\"example\",\"version\":\"1.0.0\",\"mcp_endpoint\":\"https://example.com/mcp\",\"documentation\":\"https://example.com/mcp-skill.md\",\"authentication\":{\"type\":\"oauth2\"}}"
+        "body": "{\"name\":\"example\",\"version\":\"1.0.0\",\"mcp_endpoint\":\"https://example.com/mcp\",\"documentation\":\"https://example.com/mcp-skill.md\",\"authentication\":{\"required\":true,\"schemes\":[\"oauth2\"]}}"
       }
     },
     {
@@ -688,14 +688,14 @@
     {
       "request": {
         "method": "GET",
-        "url": "https://example.com/.well-known/ai-catalog.json"
+        "url": "https://example.com/.well-known/ard.json"
       },
       "response": {
         "status": 200,
         "headers": {
           "content-type": "application/json"
         },
-        "body": "{\"specVersion\":\"1.0\",\"entries\":[]}"
+        "body": "{\"entries\":[{\"identifier\":\"urn:air:example.com:agent:example\",\"displayName\":\"Example agent\",\"type\":\"application/a2a-agent-card+json\",\"url\":\"https://example.com/.well-known/agent-card.json\",\"representativeQueries\":[\"search the example catalog\",\"look up an example item by name\"]}]}"
       }
     },
     {

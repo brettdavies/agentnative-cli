@@ -1,7 +1,7 @@
 {
-  "description": "an AI catalog entry carries its SEP-2127 card inline; the card is read in place and its remote is the endpoint",
+  "description": "an ARD manifest entry carries its SEP-2127 card inline; the card is read in place and its remote is the endpoint",
   "covers": [
-    "ai-catalog",
+    "ard",
     "mcp-initialize"
   ],
   "target": "https://example.com/",
@@ -32,14 +32,14 @@
     {
       "request": {
         "method": "GET",
-        "url": "https://example.com/.well-known/ai-catalog.json"
+        "url": "https://example.com/.well-known/ard.json"
       },
       "response": {
         "status": 200,
         "headers": {
           "content-type": "application/json"
         },
-        "body": "{\"specVersion\":\"1.0\",\"entries\":[{\"identifier\":\"urn:air:example.com:mcp:example\",\"type\":\"application/mcp-server-card+json\",\"data\":{\"$schema\":\"https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json\",\"name\":\"com.example/example\",\"version\":\"1.0.0\",\"description\":\"Example MCP server\",\"remotes\":[{\"type\":\"streamable-http\",\"url\":\"https://example.com/mcp\"}]}}]}"
+        "body": "{\"entries\":[{\"identifier\":\"urn:air:example.com:mcp:example\",\"displayName\":\"Example MCP server\",\"type\":\"application/mcp-server-card+json\",\"representativeQueries\":[\"search the example catalog\",\"look up an example item by name\"],\"data\":{\"$schema\":\"https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json\",\"name\":\"com.example/example\",\"version\":\"1.0.0\",\"description\":\"Example MCP server\",\"remotes\":[{\"type\":\"streamable-http\",\"url\":\"https://example.com/mcp\"}]}}]}"
       }
     },
     {

@@ -13,10 +13,14 @@
       "status": 404
     },
     {
-      "source": "/.well-known/ai-catalog.json",
-      "document": "ai-catalog",
+      "source": "/.well-known/ard.json",
+      "document": "ard",
       "status": 200,
-      "shape": "ai-catalog"
+      "shape": "ard"
+    },
+    {
+      "source": "/.well-known/ai-catalog.json",
+      "status": 404
     },
     {
       "source": "/.well-known/api-catalog",
@@ -24,12 +28,12 @@
       "status": 404
     },
     {
-      "source": "/.well-known/ai-catalog.json#/entries/0",
+      "source": "/.well-known/ard.json#/entries/0",
       "card_url": "https://cards.example.net/example/server-card",
       "blocked": "off-origin card declaration"
     },
     {
-      "source": "/.well-known/ai-catalog.json#/entries/1/data",
+      "source": "/.well-known/ard.json#/entries/1/data",
       "document": "server-card",
       "shape": "sep-2127",
       "endpoint": "https://{tenant}.example.com/mcp",
@@ -56,14 +60,14 @@
   "follow_declarations": true,
   "declared_hosts": [
     {
-      "surface": "/.well-known/ai-catalog.json#/entries/0",
+      "surface": "/.well-known/ard.json#/entries/0",
       "kind": "card-document",
       "url": "https://cards.example.net/example/server-card",
       "host": "cards.example.net",
       "outcome": "reciprocity-refused"
     },
     {
-      "surface": "/.well-known/ai-catalog.json#/entries/1/data",
+      "surface": "/.well-known/ard.json#/entries/1/data",
       "kind": "mcp-endpoint",
       "url": "https://{tenant}.example.com/mcp",
       "host": "{tenant}.example.com",
@@ -603,7 +607,7 @@
       "tier": "recommended",
       "principle": "P8",
       "status": "pass",
-      "evidence": "https://example.com/.well-known/ai-catalog.json#/entries/1/data -> 200",
+      "evidence": "https://example.com/.well-known/ard.json#/entries/1/data -> 200",
       "hosts": [
         {
           "host": "example.com"
@@ -1215,8 +1219,8 @@
       "host": "example.com"
     },
     {
-      "id": "ai-catalog",
-      "label": "/.well-known/ai-catalog.json published (ARD)",
+      "id": "ard",
+      "label": "/.well-known/ard.json published (ARD v0.91)",
       "category": "agent-discovery-auth",
       "group": "P8",
       "layer": "web",
@@ -1224,7 +1228,7 @@
       "tier": "optional",
       "principle": "P8",
       "status": "pass",
-      "evidence": "https://example.com/.well-known/ai-catalog.json -> 200",
+      "evidence": "https://example.com/.well-known/ard.json -> 200",
       "hosts": [
         {
           "host": "example.com"

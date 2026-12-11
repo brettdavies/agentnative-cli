@@ -6,6 +6,7 @@
 use serde_json::Value;
 
 use super::types::{ProbeOutcome, ProbeStatus};
+use crate::web_audit::handlers::ard_manifest::ard_manifest_evidence;
 use crate::web_audit::handlers::mcp::ops::{Family, McpOp};
 use crate::web_audit::handlers::server_card::server_card_evidence;
 use crate::web_audit::registry::{EvalBinding, HandlerBinding, WebCheck};
@@ -77,6 +78,10 @@ pub fn summarize_evidence(check: &WebCheck, outcome: &ProbeOutcome) -> String {
 
     if check.handler == HandlerBinding::ServerCard {
         return server_card_evidence(outcome);
+    }
+
+    if check.handler == HandlerBinding::ArdManifest {
+        return ard_manifest_evidence(outcome);
     }
 
     if check.handler == HandlerBinding::Mcp {

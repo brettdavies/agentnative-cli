@@ -195,6 +195,8 @@ fn a_kept_document_that_redirected_to_http_reads_absent() {
         url: url.to_string(),
         response,
         shape: None,
+        legacy: false,
+        alternate: None,
     };
     ctx.retained_documents = Arc::new(HashMap::from([(API_CATALOG_DOCUMENT, kept)]));
     let outcome = run_retained_document(check("api-catalog"), &ctx);

@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use super::alternatives::normalize_alternatives;
+use super::ard_schema::ard_requirements;
 use super::card_schema::card_requirements;
 use super::check::normalize_check;
 use super::common::{Mapping, unknown_key, yaml_display};
@@ -12,12 +13,14 @@ use super::{McpDiscovery, McpLane, NormalizedRegistry};
 use crate::yaml;
 
 /// Validate and normalize the registry YAML text. `ua_tokens` is the vendored
-/// `{ua:...}` map from `ts_consts`; `card_schema` is the vendored server-card
-/// JSON Schema text, parsed only when a `server-card` check needs it.
+/// `{ua:...}` map from `ts_consts`; `card_schema` and `ard_schema` are the
+/// vendored server-card and ARD entry JSON Schema texts, each parsed only
+/// when a check whose handler validates against it needs it.
 pub fn normalize_registry(
     yaml: &str,
     ua_tokens: &[(String, String)],
     card_schema: &str,
+    ard_schema: &str,
 ) -> Result<NormalizedRegistry, String> {
     let doc = yaml::from_str::<yaml::StringKeyed>(yaml)
         .map_err(|e| format!("web-audit registry: YAML parse error: {e}"))?
@@ -85,17 +88,27 @@ pub fn normalize_registry(
         })?;
     let mcp_lanes = normalize_lanes(doc.get("mcp_lanes"))?;
     let lane_ids: Vec<&str> = mcp_lanes.iter().map(|l| l.id.as_str()).collect();
-    let mut card_fields: Option<Mapping> = None;
+    let mut derived: Vec<(String, Mapping)> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     let mut normalized = Vec::with_capacity(checks.len());
     for check in checks {
-        let mut card = || -> Result<Mapping, String> {
-            if card_fields.is_none() {
-                card_fields = Some(card_requirements(card_schema)?);
+        let mut derive = |handler: &str| -> Result<Mapping, String> {
+            if let Some((_, params)) = derived.iter().find(|(h, _)| h == handler) {
+                return Ok(params.clone());
             }
-            Ok(card_fields.clone().unwrap_or_default())
+            let params = match handler {
+                "server-card" => card_requirements(card_schema)?,
+                "ard-manifest" => ard_requirements(ard_schema)?,
+                other => {
+                    return Err(format!(
+                        "web-audit registry: no vendored schema for handler \"{other}\""
+                    ));
+                }
+            };
+            derived.push((handler.to_string(), params.clone()));
+            Ok(params)
         };
-        let check = normalize_check(check, &category_keys, &lane_ids, ua_tokens, &mut card)?;
+        let check = normalize_check(check, &category_keys, &lane_ids, ua_tokens, &mut derive)?;
         if seen.contains(&check.id) {
             return Err(format!(
                 "web-audit registry: duplicate check id \"{}\"",
@@ -194,7 +207,8 @@ fn normalize_discovery(doc: &Mapping) -> Result<McpDiscovery, String> {
             .collect()
     };
     Ok(McpDiscovery {
-        ai_catalog: path("ai_catalog")?,
+        ard: path("ard")?,
+        ard_legacy: path("ard_legacy")?,
         card_suffix: path("card_suffix")?,
         well_known: strings("well_known")?,
         common_paths: strings("common_paths")?,

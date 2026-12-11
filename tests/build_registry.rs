@@ -20,7 +20,8 @@ use web_registry::{EVAL_RULES, HANDLER_KINDS, normalize_registry, normalize_reme
 
 const TOP: &str = r#"version: 1
 mcp_discovery:
-  ai_catalog: /.well-known/ai-catalog.json
+  ard: /.well-known/ard.json
+  ard_legacy: /.well-known/ai-catalog.json
   card_suffix: /server-card
   well_known: [/.well-known/mcp.json]
   common_paths: [/mcp]
@@ -73,11 +74,11 @@ fn ua_tokens() -> Vec<(String, String)> {
 }
 
 fn normalize(checks: &str) -> Result<web_registry::NormalizedRegistry, String> {
-    normalize_registry(&registry(checks), &ua_tokens(), CARD_SCHEMA)
+    normalize_registry(&registry(checks), &ua_tokens(), CARD_SCHEMA, ARD_SCHEMA)
 }
 
 fn top_err(registry_text: &str) -> String {
-    match normalize_registry(registry_text, &ua_tokens(), CARD_SCHEMA) {
+    match normalize_registry(registry_text, &ua_tokens(), CARD_SCHEMA, ARD_SCHEMA) {
         Ok(_) => panic!("expected a build error for:\n{registry_text}"),
         Err(e) => e,
     }
@@ -85,6 +86,8 @@ fn top_err(registry_text: &str) -> String {
 
 /// A minimal SEP-2127 extension schema: two required card fields, one
 /// required remote field.
+const ARD_SCHEMA: &str = include_str!("../src/web_audit/vendored/ard-entry.schema.json");
+
 const CARD_SCHEMA: &str = r##"{
   "$defs": {
     "ServerCard": {
@@ -175,6 +178,7 @@ fn vendored_registry(ua: &[(String, String)]) -> web_registry::NormalizedRegistr
         &vendored("registry.yaml"),
         ua,
         &vendored("server-card.schema.json"),
+        &vendored("ard-entry.schema.json"),
     )
     .expect("vendored registry normalizes")
 }
@@ -200,7 +204,7 @@ fn vendored_registry_counters() {
         "category count (bump deliberately)"
     );
     let handlers: BTreeSet<&str> = reg.checks.iter().map(|c| c.handler.as_str()).collect();
-    assert_eq!(handlers.len(), 13, "handler kinds (bump deliberately)");
+    assert_eq!(handlers.len(), 14, "handler kinds (bump deliberately)");
     let evals: BTreeSet<&str> = reg
         .checks
         .iter()
@@ -229,7 +233,7 @@ fn vendored_registry_counters() {
         "unported eval rules (shrink as each port lands): {unported_evals:?}"
     );
     assert_eq!(reg.mcp_lanes.len(), 4, "MCP lanes (bump deliberately)");
-    assert_eq!(reg.retired.len(), 1, "retired ids (bump deliberately)");
+    assert_eq!(reg.retired.len(), 2, "retired ids (bump deliberately)");
     assert_eq!(
         reg.alternatives.len(),
         1,
@@ -271,7 +275,13 @@ fn vendored_remediation_is_one_to_one() {
     let retired: Vec<&str> = reg.retired.iter().map(|r| r.id.as_str()).collect();
     let rem = normalize_remediation(&vendored("remediation.yaml"), &ids, &retired)
         .expect("vendored remediation normalizes");
-    assert_eq!(rem.len(), ids.len() + retired.len());
+    let has = |id: &str| rem.iter().any(|r| r.id == id);
+    assert!(ids.iter().all(|id| has(id)), "every check has an entry");
+    assert!(
+        has("well-known-mcp-card") && !has("ai-catalog"),
+        "a retired id keeps its own entry unless its fix page redirects to its successor's"
+    );
+    assert_eq!(rem.len(), ids.len() + 1);
 }
 
 #[test]
@@ -350,7 +360,7 @@ fn known_handler_and_eval_bind_supported() {
     .expect("builds");
     assert!(reg.checks[0].handler_supported);
     assert!(reg.checks[0].eval_supported);
-    assert_eq!(HANDLER_KINDS.len(), 13);
+    assert_eq!(HANDLER_KINDS.len(), 14);
     assert_eq!(EVAL_RULES.len(), 4);
 }
 
@@ -530,6 +540,7 @@ fn category_order_must_list_every_category_once() {
         &registry(CHECK_HTTP).replace("category_order: [api, mcp]", "category_order: [api]"),
         &ua_tokens(),
         CARD_SCHEMA,
+        ARD_SCHEMA,
     )
     .expect_err("mismatch fails");
     assert!(e.contains("category_order"), "{e}");
@@ -541,6 +552,7 @@ fn mcp_discovery_block_is_required() {
         &registry(CHECK_HTTP).replace("  protocol_version: \"2025-06-18\"\n", ""),
         &ua_tokens(),
         CARD_SCHEMA,
+        ARD_SCHEMA,
     )
     .expect_err("missing protocol_version fails");
     assert!(e.contains("mcp_discovery"), "{e}");
@@ -582,6 +594,7 @@ fn non_string_mapping_keys_fail() {
         &registry(CHECK_HTTP).replace("  mcp: MCP\n", "  1: MCP\n"),
         &ua_tokens(),
         CARD_SCHEMA,
+        ARD_SCHEMA,
     )
     .expect_err("integer categories key");
     let with_key = err_of(&CHECK_HTTP.replace("expect: { status: [200] }", "expect: { 200: ok }"));
@@ -900,8 +913,10 @@ fn unsupported_bindings_are_emitted_with_their_name() {
 
 #[test]
 fn the_mcp_blocks_normalize() {
-    let reg = normalize_registry(&mcp_registry(""), &ua_tokens(), CARD_SCHEMA).expect("normalizes");
-    assert_eq!(reg.mcp_discovery.ai_catalog, "/.well-known/ai-catalog.json");
+    let reg = normalize_registry(&mcp_registry(""), &ua_tokens(), CARD_SCHEMA, ARD_SCHEMA)
+        .expect("normalizes");
+    assert_eq!(reg.mcp_discovery.ard, "/.well-known/ard.json");
+    assert_eq!(reg.mcp_discovery.ard_legacy, "/.well-known/ai-catalog.json");
     assert_eq!(reg.mcp_discovery.card_suffix, "/server-card");
     let lanes: Vec<&str> = reg.mcp_lanes.iter().map(|l| l.id.as_str()).collect();
     assert_eq!(lanes, ["shared", "legacy"]);
@@ -913,7 +928,8 @@ fn the_mcp_blocks_normalize() {
 fn lanes_are_emitted_in_declaration_order_with_each_checks_lane() {
     let consts =
         ts_consts::resolve_site_constants(UA_TS, SITE_URL_TS, ROUTES_TS).expect("resolves");
-    let reg = normalize_registry(&mcp_registry(""), &ua_tokens(), CARD_SCHEMA).expect("normalizes");
+    let reg = normalize_registry(&mcp_registry(""), &ua_tokens(), CARD_SCHEMA, ARD_SCHEMA)
+        .expect("normalizes");
     let src = web_registry::emit_rust(
         &reg,
         &[],
@@ -960,10 +976,11 @@ fn unknown_check_field_fails_naming_the_check() {
 #[test]
 fn discovery_paths_are_required_and_rooted_and_unknown_keys_fail() {
     for (from, to, needle) in [
+        ("  ard: /.well-known/ard.json\n", "", "mcp_discovery.ard"),
         (
-            "  ai_catalog: /.well-known/ai-catalog.json\n",
-            "",
-            "mcp_discovery.ai_catalog",
+            "  ard_legacy: /.well-known/ai-catalog.json\n",
+            "  ard_legacy: .well-known/ai-catalog.json\n",
+            "mcp_discovery.ard_legacy",
         ),
         (
             "  card_suffix: /server-card\n",
@@ -1027,8 +1044,13 @@ const RETIRED: &str =
 
 #[test]
 fn retired_ids_normalize_and_validate() {
-    let reg =
-        normalize_registry(&mcp_registry(RETIRED), &ua_tokens(), CARD_SCHEMA).expect("normalizes");
+    let reg = normalize_registry(
+        &mcp_registry(RETIRED),
+        &ua_tokens(),
+        CARD_SCHEMA,
+        ARD_SCHEMA,
+    )
+    .expect("normalizes");
     assert_eq!(reg.retired.len(), 1);
     assert_eq!(reg.retired[0].id, "old-card");
     assert_eq!(reg.retired[0].successor, "mcp-server-card");
@@ -1056,8 +1078,13 @@ const ALTERNATIVES: &str = "alternatives:\n  - group: mcp-access\n    variants:\
 
 #[test]
 fn alternatives_normalize_and_validate() {
-    let reg = normalize_registry(&mcp_registry(ALTERNATIVES), &ua_tokens(), CARD_SCHEMA)
-        .expect("normalizes");
+    let reg = normalize_registry(
+        &mcp_registry(ALTERNATIVES),
+        &ua_tokens(),
+        CARD_SCHEMA,
+        ARD_SCHEMA,
+    )
+    .expect("normalizes");
     let group = &reg.alternatives[0];
     assert_eq!(group.group, "mcp-access");
     assert_eq!(group.variants[0].name, "open");
@@ -1105,7 +1132,8 @@ fn alternatives_normalize_and_validate() {
 
 #[test]
 fn the_server_card_check_takes_its_required_lists_from_the_schema() {
-    let reg = normalize_registry(&mcp_registry(""), &ua_tokens(), CARD_SCHEMA).expect("normalizes");
+    let reg = normalize_registry(&mcp_registry(""), &ua_tokens(), CARD_SCHEMA, ARD_SCHEMA)
+        .expect("normalizes");
     let card = reg
         .checks
         .iter()
@@ -1176,21 +1204,189 @@ fn server_card_and_retained_document_rules_fail_naming_the_check() {
 
 #[test]
 fn a_malformed_card_schema_fails_only_when_a_card_check_needs_it() {
-    normalize_registry(&registry(CHECK_HTTP), &ua_tokens(), "not json")
+    normalize_registry(&registry(CHECK_HTTP), &ua_tokens(), "not json", ARD_SCHEMA)
         .expect("no card check, no read");
-    let e = normalize_registry(&mcp_registry(""), &ua_tokens(), "not json")
+    let e = normalize_registry(&mcp_registry(""), &ua_tokens(), "not json", ARD_SCHEMA)
         .expect_err("card check reads it");
     assert!(e.contains("server card schema is not JSON"), "{e}");
-    let e = normalize_registry(&mcp_registry(""), &ua_tokens(), r#"{"$defs":{}}"#)
-        .expect_err("no ServerCard");
+    let e = normalize_registry(
+        &mcp_registry(""),
+        &ua_tokens(),
+        r#"{"$defs":{}}"#,
+        ARD_SCHEMA,
+    )
+    .expect_err("no ServerCard");
     assert!(e.contains("$defs.ServerCard"), "{e}");
     let untyped = CARD_SCHEMA.replace(r#""url": { "type": "string" }"#, r#""url": {}"#);
-    let e =
-        normalize_registry(&mcp_registry(""), &ua_tokens(), &untyped).expect_err("untyped field");
+    let e = normalize_registry(&mcp_registry(""), &ua_tokens(), &untyped, ARD_SCHEMA)
+        .expect_err("untyped field");
     assert!(
         e.contains("remotes[].url") && e.contains("no JSON type"),
         "{e}"
     );
+}
+
+fn ard_with(reg: &web_registry::NormalizedRegistry) -> serde_json::Value {
+    let ard = reg
+        .checks
+        .iter()
+        .find(|c| c.id == "ard")
+        .expect("the ard check");
+    assert!(ard.handler_supported, "ard-manifest is ported");
+    serde_json::from_str(&ard.with_json).unwrap()
+}
+
+#[test]
+fn the_ard_check_takes_its_lists_from_the_vendored_schema() {
+    let consts = ts_consts::resolve_site_constants(
+        &vendored("user-agents.ts"),
+        &vendored("site-url.ts"),
+        &vendored("audit-routes.ts"),
+    )
+    .expect("site constants resolve");
+    let with = ard_with(&vendored_registry(&consts.probe_ua_tokens));
+    let schema: serde_json::Value = serde_json::from_str(ARD_SCHEMA).unwrap();
+    let defs = &schema["$defs"];
+    let fields = |rules: &serde_json::Value| -> Vec<serde_json::Value> {
+        rules
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["field"].clone())
+            .collect()
+    };
+    assert_eq!(
+        fields(&with["manifest_required"]),
+        *defs["ArdManifest"]["required"].as_array().unwrap()
+    );
+    assert_eq!(
+        fields(&with["entry_required"]),
+        *defs["ArdEntry"]["required"].as_array().unwrap()
+    );
+    let locators: Vec<serde_json::Value> = defs["ArdEntry"]["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|branch| branch["required"].as_array().unwrap().clone())
+        .collect();
+    assert_eq!(fields(&with["locators"]), locators);
+    assert_eq!(
+        with["identifier_pattern"],
+        defs["EntryFields"]["properties"]["identifier"]["pattern"]
+    );
+    assert_eq!(
+        with["representative_queries"],
+        serde_json::json!({ "min": 2, "max": 5 })
+    );
+    assert_eq!(
+        with["locators"],
+        serde_json::json!([
+            { "field": "url", "type": ["string"], "format": "uri" },
+            { "field": "data", "type": ["object"] }
+        ])
+    );
+}
+
+#[test]
+fn ard_check_rules_fail_naming_the_check() {
+    const WITH: &str = "      retained: ard\n      representative_queries: { min: 2, max: 5 }\n";
+    let yaml = vendored("registry.yaml");
+    assert!(
+        yaml.contains(WITH),
+        "the vendored ard check's with block moved"
+    );
+    let ua: Vec<(String, String)> = ts_consts::resolve_site_constants(
+        &vendored("user-agents.ts"),
+        &vendored("site-url.ts"),
+        &vendored("audit-routes.ts"),
+    )
+    .expect("site constants resolve")
+    .probe_ua_tokens;
+    for (to, needle) in [
+        (
+            "      retained: ard\n      representative_queries: { min: 2, max: 5 }\n      entry_required: []\n",
+            "hand-authors with.entry_required",
+        ),
+        ("      retained: ard\n", "needs with.representative_queries"),
+        (
+            "      retained: ard\n      representative_queries: { min: 5, max: 2 }\n",
+            "needs with.representative_queries",
+        ),
+        (
+            "      retained: ard\n      representative_queries: { min: -1, max: 2 }\n",
+            "needs with.representative_queries",
+        ),
+    ] {
+        let e = normalize_registry(&yaml.replace(WITH, to), &ua, CARD_SCHEMA, ARD_SCHEMA)
+            .expect_err(needle);
+        assert!(e.contains("\"ard\"") && e.contains(needle), "{needle}: {e}");
+    }
+    let no_eval = yaml.replace(
+        "    eval: retained-document\n    weight: 1\n    title: /.well-known/ard.json published",
+        "    weight: 1\n    title: /.well-known/ard.json published",
+    );
+    assert_ne!(no_eval, yaml, "the vendored ard check's eval line moved");
+    let e = normalize_registry(&no_eval, &ua, CARD_SCHEMA, ARD_SCHEMA).expect_err("no eval");
+    assert!(
+        e.contains("\"ard\"") && e.contains("needs eval retained-document"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_malformed_ard_schema_fails_only_when_an_ard_check_needs_it() {
+    normalize_registry(&mcp_registry(""), &ua_tokens(), CARD_SCHEMA, "not json")
+        .expect("no ard check, no read");
+    let ua: Vec<(String, String)> = ts_consts::resolve_site_constants(
+        &vendored("user-agents.ts"),
+        &vendored("site-url.ts"),
+        &vendored("audit-routes.ts"),
+    )
+    .expect("site constants resolve")
+    .probe_ua_tokens;
+    let yaml = vendored("registry.yaml");
+    let schema: serde_json::Value = serde_json::from_str(ARD_SCHEMA).unwrap();
+    let edited = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut s = schema.clone();
+        edit(&mut s);
+        s.to_string()
+    };
+    for (bad, needle) in [
+        ("not json".to_string(), "ARD schema is not JSON"),
+        (
+            edited(&|s| {
+                s["$defs"]["ArdEntry"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("required");
+            }),
+            "no required array at $defs.ArdEntry",
+        ),
+        (
+            edited(&|s| {
+                s["$defs"]["EntryFields"]["properties"]["displayName"] =
+                    serde_json::json!({ "type": "string", "format": "email" });
+            }),
+            "declares format \"email\"",
+        ),
+        (
+            edited(&|s| {
+                s["$defs"]["ArdEntry"]["oneOf"] =
+                    serde_json::json!([{ "required": ["url", "data"] }, { "required": ["data"] }]);
+            }),
+            "oneOf is not one required field per branch",
+        ),
+        (
+            edited(&|s| {
+                s["$defs"]["EntryFields"]["properties"]["identifier"] =
+                    serde_json::json!({ "type": "string" });
+            }),
+            "identifier declares no pattern",
+        ),
+    ] {
+        let e = normalize_registry(&yaml, &ua, CARD_SCHEMA, &bad).expect_err(needle);
+        assert!(e.contains(needle), "{needle}: {e}");
+    }
 }
 
 #[test]

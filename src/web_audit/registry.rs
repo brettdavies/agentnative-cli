@@ -17,8 +17,12 @@
 /// MCP endpoint discovery configuration (the registry's `mcp_discovery` block).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct McpDiscovery {
-    /// The AI catalog path, read with the well-known cards.
-    pub ai_catalog: &'static str,
+    /// Where ARD v0.91 publishes a domain's manifest, read with the
+    /// well-known cards.
+    pub ard: &'static str,
+    /// The location ARD's predecessor specified, read beside `ard` and
+    /// scored only when `ard` answers no JSON.
+    pub ard_legacy: &'static str,
     /// The path SEP-2127 appends to an endpoint to locate its card.
     pub card_suffix: &'static str,
     /// SEP-1649 well-known card paths, read in the first document round.
@@ -35,11 +39,13 @@ pub struct McpDiscovery {
 /// for the divergences the translation cannot close).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RegexPattern {
-    /// `content_type`, `header_regex`, `body_regex` or `body_not_regex`.
+    /// `content_type`, `header_regex`, `body_regex`, `body_not_regex` or
+    /// `identifier_pattern`.
     pub field: &'static str,
-    /// The pattern as written in the registry.
+    /// The pattern as written in the registry or its vendored schema.
     pub source: &'static str,
-    /// The JavaScript flags `assert.ts` applies (`i` or `im`).
+    /// The JavaScript flags the site applies (`i` or `im` in `assert.ts`,
+    /// `u` in `ard-manifest.ts`).
     pub flags: &'static str,
     /// The equivalent `regex` crate pattern, inline flags included.
     pub rust: &'static str,
@@ -155,12 +161,20 @@ pub fn check_by_id(id: &str) -> Option<&'static WebCheck> {
     CHECKS.iter().find(|c| c.id == id)
 }
 
-/// The fix catalog entry for a check id, if any.
+/// The fix catalog entry for a check id, if any. A retired id with no entry
+/// of its own answers with its successor's, as anc.dev's `/fix/` page for it
+/// redirects to the successor's.
 pub fn remediation_for(id: &str) -> Option<&'static WebRemediation> {
-    REMEDIATION
-        .binary_search_by(|r| r.id.cmp(id))
-        .ok()
-        .map(|i| &REMEDIATION[i])
+    let own = |id: &str| {
+        REMEDIATION
+            .binary_search_by(|r| r.id.cmp(id))
+            .ok()
+            .map(|i| &REMEDIATION[i])
+    };
+    own(id).or_else(|| {
+        let (_, successor) = RETIRED_CHECKS.iter().find(|(retired, _)| *retired == id)?;
+        own(successor)
+    })
 }
 
 /// The protocol lane a check groups under, if any.
@@ -193,14 +207,20 @@ mod tests {
         );
         assert_eq!(CATEGORIES.len(), CATEGORY_ORDER.len());
         let handlers: BTreeSet<&str> = CHECKS.iter().map(|c| c.handler.as_str()).collect();
-        assert_eq!(handlers.len(), 13, "handler kinds (bump deliberately)");
+        assert_eq!(handlers.len(), 14, "handler kinds (bump deliberately)");
         let evals: BTreeSet<&str> = CHECKS
             .iter()
             .filter_map(|c| c.eval.map(|e| e.as_str()))
             .collect();
         assert_eq!(evals.len(), 4, "eval rules (bump deliberately)");
-        assert_eq!(RETIRED_CHECK_IDS, ["well-known-mcp-card"]);
-        assert_eq!(HANDLER_KINDS.len(), 13);
+        assert_eq!(
+            RETIRED_CHECKS,
+            [
+                ("well-known-mcp-card", "mcp-server-card"),
+                ("ai-catalog", "ard")
+            ]
+        );
+        assert_eq!(HANDLER_KINDS.len(), 14);
         assert_eq!(EVAL_RULES.len(), 4);
     }
 
@@ -278,8 +298,10 @@ mod tests {
 
     #[test]
     fn remediation_is_one_to_one_and_sorted() {
-        assert_eq!(REMEDIATION.len(), CHECKS.len() + RETIRED_CHECK_IDS.len());
-        for id in RETIRED_CHECK_IDS {
+        let own = |id: &str| REMEDIATION.iter().any(|r| r.id == id);
+        let paged = RETIRED_CHECKS.iter().filter(|(id, _)| own(id)).count();
+        assert_eq!(REMEDIATION.len(), CHECKS.len() + paged);
+        for (id, _) in RETIRED_CHECKS {
             assert!(remediation_for(id).is_some(), "{id}: no remediation");
         }
         for c in CHECKS {
@@ -287,6 +309,16 @@ mod tests {
             assert!(!r.goal.is_empty() && !r.fix.is_empty());
         }
         assert!(REMEDIATION.windows(2).all(|w| w[0].id < w[1].id));
+    }
+
+    #[test]
+    fn a_retired_id_without_its_own_fix_reads_its_successors() {
+        assert_eq!(remediation_for("ai-catalog").map(|r| r.id), Some("ard"));
+        assert_eq!(
+            remediation_for("well-known-mcp-card").map(|r| r.id),
+            Some("well-known-mcp-card")
+        );
+        assert_eq!(remediation_for("no-such-check"), None);
     }
 
     #[test]
@@ -331,14 +363,17 @@ mod tests {
             for p in c.patterns {
                 assert!(matches!(
                     p.field,
-                    "content_type" | "header_regex" | "body_regex" | "body_not_regex"
+                    "content_type"
+                        | "header_regex"
+                        | "body_regex"
+                        | "body_not_regex"
+                        | "identifier_pattern"
                 ));
-                assert!(
-                    p.rust.starts_with("(?i)") || p.rust.starts_with("(?imR)"),
-                    "{}/{}",
-                    c.id,
-                    p.field
-                );
+                let prefix_fits = match p.flags {
+                    "u" => !p.rust.starts_with("(?"),
+                    _ => p.rust.starts_with("(?i)") || p.rust.starts_with("(?imR)"),
+                };
+                assert!(prefix_fits, "{}/{}", c.id, p.field);
                 count += 1;
             }
         }

@@ -1,5 +1,5 @@
 {
-  "description": "the well-known SEP-1649 card names an endpoint on another host that serves no card at `<endpoint>/server-card`, but its host's own AI catalog lists, by URL, a SEP-2127 card naming it: that card admits the endpoint and, outranking the SEP-1649 card, passes the card check with no advisory",
+  "description": "the well-known SEP-1649 card names an endpoint on another host that serves no card at `<endpoint>/server-card`, but its host's own ARD manifest lists, by URL, a SEP-2127 card naming it: that card admits the endpoint and, outranking the SEP-1649 card, passes the card check with no advisory",
   "covers": [
     "mcp-server-card"
   ],
@@ -44,14 +44,14 @@
     {
       "request": {
         "method": "GET",
-        "url": "https://mcp.example.net/.well-known/ai-catalog.json"
+        "url": "https://mcp.example.net/.well-known/ard.json"
       },
       "response": {
         "status": 200,
         "headers": {
           "content-type": "application/json"
         },
-        "body": "{\"specVersion\":\"1.0\",\"entries\":[{\"identifier\":\"urn:air:example.com:mcp:example\",\"type\":\"application/mcp-server-card+json\",\"url\":\"https://mcp.example.net/cards/mcp.json\"}]}"
+        "body": "{\"entries\":[{\"identifier\":\"urn:air:example.com:mcp:example\",\"displayName\":\"Example MCP server\",\"type\":\"application/mcp-server-card+json\",\"representativeQueries\":[\"search the example catalog\",\"look up an example item by name\"],\"url\":\"https://mcp.example.net/cards/mcp.json\"}]}"
       }
     },
     {

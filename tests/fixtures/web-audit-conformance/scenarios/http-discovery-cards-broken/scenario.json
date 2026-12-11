@@ -2,7 +2,7 @@
   "description": "discovery documents that answer 200 with the wrong shape are broken",
   "covers": [
     "a2a-agent-card",
-    "ai-catalog",
+    "ard",
     "agent-skills",
     "security-txt",
     "web-bot-auth"
@@ -74,7 +74,7 @@
     {
       "request": {
         "method": "GET",
-        "url": "https://example.com/.well-known/ai-catalog.json"
+        "url": "https://example.com/.well-known/ard.json"
       },
       "response": {
         "status": 200,

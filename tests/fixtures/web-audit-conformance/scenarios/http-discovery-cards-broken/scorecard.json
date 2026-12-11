@@ -13,10 +13,14 @@
       "status": 404
     },
     {
-      "source": "/.well-known/ai-catalog.json",
-      "document": "ai-catalog",
+      "source": "/.well-known/ard.json",
+      "document": "ard",
       "status": 200,
       "shape": "unrecognized"
+    },
+    {
+      "source": "/.well-known/ai-catalog.json",
+      "status": 404
     },
     {
       "source": "/.well-known/api-catalog",
@@ -1107,8 +1111,8 @@
       "host": "example.com"
     },
     {
-      "id": "ai-catalog",
-      "label": "/.well-known/ai-catalog.json published (ARD)",
+      "id": "ard",
+      "label": "/.well-known/ard.json published (ARD v0.91)",
       "category": "agent-discovery-auth",
       "group": "P8",
       "layer": "web",
@@ -1116,7 +1120,7 @@
       "tier": "optional",
       "principle": "P8",
       "status": "broken",
-      "evidence": "https://example.com/.well-known/ai-catalog.json -> 200 (body no match /specVersion|entries/)",
+      "evidence": "https://example.com/.well-known/ard.json -> 200 (missing required field entries)",
       "hosts": [
         {
           "host": "example.com"

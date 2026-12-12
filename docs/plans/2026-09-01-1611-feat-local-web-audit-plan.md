@@ -2834,6 +2834,9 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   next pass); U19 did not list the retry #297 ships, now added to its step 3.
 - 2026-12-12: C2 #293 round 1 started (Opus) at 7309735: `/compound-engineering:ce-code-review`, `/devex-review`, and
   `/cso` on its diff against C1 (budget 1800, the token-reach invariant).
+- 2026-12-12: C4 #298 round 1 started (Opus) at 857dd5b: `/compound-engineering:ce-code-review` and `/cso` on its diff
+  (budget 1800; invariant: no connection to an address the class check did not classify, for the target, declared hosts
+  and the `www` sibling, across redirects and pooled connections).
 
 ## GSTACK REVIEW REPORT
 

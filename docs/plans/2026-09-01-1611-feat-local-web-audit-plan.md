@@ -2849,6 +2849,14 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 - 2026-12-12: C5 #295 round 1 started (Opus) at 2321847: `/compound-engineering:ce-code-review` and `/devex-review`.
   Round 6's findings, lost at the 2026-11-05 teardown, are re-applied (nine fixed, finding 2 declined) and posted as a
   PR comment.
+- 2026-12-12: C2 #293 `/devex-review` round 1 ended (Opus) at 7309735: 6/10, 0 P0/P1, 10 findings on a red bump's body
+  and refusal text (worst: a red bump whose ledger never regenerated still reads "None: the engine reproduces the whole
+  corpus"); in-scope ones fixed with the code review's, and the regenerate-mode request answered in RELEASES.md and the
+  body, since it would add a flag.
+- 2026-12-12: C2 #293 `/cso` pass 1 (Opus) at 7309735: partial (600 s cap), the token-reach invariant holds where
+  covered (the token only in publish's commit step, publish on the base SHA Decide fixed, one fixed ternary as the only
+  `${{ }}` in a `run:` step, every `uses:` SHA-pinned, a data-only artifact handoff); a completion pass covers
+  rust-cache poisoning across workflows and whether the bump PR's own CI runs site content as code.
 
 ## GSTACK REVIEW REPORT
 

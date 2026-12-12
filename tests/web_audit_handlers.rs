@@ -141,11 +141,14 @@ fn every_registry_pattern_agrees_with_the_site_over_the_probe_table() {
         .iter()
         .map(|p| (p.check_id.clone(), p.field.clone()))
         .collect();
+    // The site's probe table does not list the `u`-flag identifier pattern;
+    // tests/web_audit_ard.rs holds its parity cases.
     let ours: BTreeSet<(String, String)> = agentnative::web_audit::registry::CHECKS
         .iter()
         .flat_map(|c| {
             c.patterns
                 .iter()
+                .filter(|p| p.field != "identifier_pattern")
                 .map(|p| (c.id.to_string(), p.field.to_string()))
         })
         .collect();
@@ -153,7 +156,7 @@ fn every_registry_pattern_agrees_with_the_site_over_the_probe_table() {
         site, ours,
         "the fixture covers exactly the registry's compiled patterns"
     );
-    assert_eq!(site.len(), 31, "pattern count (bump deliberately)");
+    assert_eq!(site.len(), 29, "pattern count (bump deliberately)");
     let residuals = documented_residuals();
     let mut mismatches: Vec<String> = Vec::new();
     for pattern in &fixture.patterns {
@@ -262,6 +265,8 @@ fn retained_document_scores_the_kept_api_catalog_without_a_request() {
             refused: None,
         },
         shape: None,
+        legacy: false,
+        alternate: None,
     };
     ctx.retained_documents = Arc::new(HashMap::from([(
         API_CATALOG_DOCUMENT,
@@ -299,6 +304,8 @@ fn kept_card(url: &str, content_type: &str, body: &str) -> RetainedDocument {
     RetainedDocument {
         url: url.to_string(),
         shape: Some(card_shape(parse_json_object(&response).as_ref())),
+        legacy: false,
+        alternate: None,
         response,
     }
 }

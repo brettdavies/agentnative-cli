@@ -2,7 +2,7 @@
   "description": "the well-known discovery and auth documents answer with the expected JSON shapes",
   "covers": [
     "a2a-agent-card",
-    "ai-catalog",
+    "ard",
     "agent-skills",
     "security-txt",
     "web-bot-auth",
@@ -78,14 +78,27 @@
     {
       "request": {
         "method": "GET",
-        "url": "https://example.com/.well-known/ai-catalog.json"
+        "url": "https://example.com/.well-known/ard.json"
       },
       "response": {
         "status": 200,
         "headers": {
           "content-type": "application/json"
         },
-        "body": "{\"specVersion\":\"1.0\",\"entries\":[]}"
+        "body": "{\"entries\":[{\"identifier\":\"urn:air:example.com:agent:example\",\"displayName\":\"Example agent\",\"type\":\"application/a2a-agent-card+json\",\"url\":\"https://example.com/.well-known/agent-card.json\",\"representativeQueries\":[\"search the example catalog\",\"look up an example item by name\"]}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://example.com/.well-known/ai-catalog.json"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "text/html; charset=utf-8"
+        },
+        "body": "<html><body><h1>Not found</h1><p>No such page.</p></body></html>"
       }
     },
     {

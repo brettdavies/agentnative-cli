@@ -12,7 +12,7 @@
 //   raw input
 //     |-- longer than TARGET_MAX_LENGTH ........... rejected, before any parsing
 //     |-- empty after trim ........................ rejected
-//     |-- GitHub repo (URL or owner/repo) ......... CLI, target as entered
+//     |-- GitHub repo (URL or owner/repo) ......... CLI, target owner/repo
 //     |     '-- /tree/<branch> or owner/repo@branch  CLI branch-scoped,
 //     |           target owner/repo@branch; a branch whose last segment is
 //     |           md, json, or html is rejected
@@ -49,6 +49,16 @@ export const FIX_PREFIX = '/fix/';
 export const API_SCORE_PATH = '/api/score';
 
 /**
+ * Retired check ids whose fix page answers a 301 to the successor's fix page
+ * rather than standing as a page of its own, keyed by retired id. The
+ * registry's `retired` map names the same successor, and the fix-page build
+ * refuses a disagreement.
+ */
+export const REDIRECTED_FIX_IDS: Readonly<Record<string, string>> = {
+  'ai-catalog': 'ard',
+};
+
+/**
  * Retired paths that answer a redirect instead of a 404, and where each one
  * goes. A path earns a row here when it was linked from outside the site and
  * has an exact destination on the new funnel; everything else the funnel
@@ -63,10 +73,40 @@ export const RETIRED_REDIRECTS: Readonly<Record<string, string>> = {
   // now answers 405; these twins move to the docs page.
   '/mcp.md': '/mcp-docs.md',
   '/mcp.html': '/mcp-docs',
+  ...Object.fromEntries(
+    Object.entries(REDIRECTED_FIX_IDS).flatMap(([id, successor]) => [
+      [fixPath(id), fixPath(successor)],
+      [`${fixPath(id)}.md`, `${fixPath(successor)}.md`],
+    ]),
+  ),
 };
 
 /** The retired website result path; its host is the target the result route serves. */
 const RETIRED_WEB_RESULT_RE = /^\/web\/([^/]+?)(\.md)?$/;
+
+/** The retired fix-page path: a check id in the registry's id shape, with an optional `.md` twin suffix. */
+const RETIRED_FIX_RE = /^\/web-audit\/skill\/([a-z0-9][a-z0-9-]*)(\.md)?$/;
+
+/** True when the path has the shape of a retired fix page, whether or not its id is a check. */
+export function isRetiredFixPath(pathname: string): boolean {
+  return RETIRED_FIX_RE.test(pathname);
+}
+
+/**
+ * The `/fix/` page a retired fix path redirects to, or null when the path is
+ * off the retired shape or names an id outside `catalogIds` and
+ * `REDIRECTED_FIX_IDS`. The destination is spelled from the catalog's own id
+ * or the successor the table names, never from the request text.
+ */
+export function retiredFixRedirectFor(pathname: string, catalogIds: Iterable<string>): string | null {
+  const match = RETIRED_FIX_RE.exec(pathname);
+  if (!match) return null;
+  if (Object.hasOwn(REDIRECTED_FIX_IDS, match[1])) return `${fixPath(REDIRECTED_FIX_IDS[match[1]])}${match[2] ?? ''}`;
+  for (const id of catalogIds) {
+    if (id === match[1]) return `${fixPath(id)}${match[2] ?? ''}`;
+  }
+  return null;
+}
 
 /**
  * The destination a retired path redirects to, or null when it is a 404.
@@ -181,7 +221,10 @@ function classifyGithub(raw: string): ClassifiedTarget | null {
     const [, owner, repo, tail] = url;
     if (!GITHUB_OWNER_RE.test(owner) || !GITHUB_REPO_RE.test(repo)) return reject('invalid_target');
     const path = (tail ?? '').replace(/\/+$/, '');
-    if (path === '') return { ok: true, lane: 'cli', kind: 'cli', target: input };
+    // owner/repo is the one spelling the result routes and the CLI lane's
+    // validator both read; a target that keeps the URL's scheme has no
+    // result path, and one that keeps its host fails validation.
+    if (path === '') return { ok: true, lane: 'cli', kind: 'cli', target: `${owner}/${repo}` };
     if (!path.startsWith('tree/')) return reject('invalid_target');
     const branch = safeDecode(path.slice('tree/'.length));
     if (!branch) return reject('invalid_target');
@@ -203,6 +246,34 @@ function isWebHostname(hostname: string): boolean {
   if (IPV4_RE.test(hostname)) return true;
   if (!hostname.includes('.')) return false;
   return DOMAIN_RE.test(hostname);
+}
+
+/** The two hosts of one site name: the bare host and its `www.` sibling, each with the port the host carried. */
+export type SitePair = { apex: string; www: string };
+
+const WWW_LABEL = 'www.';
+
+function isDottedDomain(name: string): boolean {
+  return name.includes('.') && DOMAIN_RE.test(name) && !IPV4_RE.test(name);
+}
+
+/**
+ * The www/bare pair a website host belongs to, or null for a host with none:
+ * localhost, an IP literal, or anything that is not a dotted domain name.
+ * `www.<a>` pairs as (`<a>`, `www.<a>`) when `<a>` is itself a dotted domain;
+ * any other host pairs as (host, `www.` + host). The apex need not be a
+ * registrable domain: `docs.stripe.com` is the apex of its own pair.
+ */
+export function sitePairOf(host: string): SitePair | null {
+  const lowered = host.toLowerCase();
+  if (lowered.startsWith('[')) return null;
+  const portAt = lowered.lastIndexOf(':');
+  const name = portAt === -1 ? lowered : lowered.slice(0, portAt);
+  const port = portAt === -1 ? '' : lowered.slice(portAt);
+  if (!isDottedDomain(name)) return null;
+  const bare =
+    name.startsWith(WWW_LABEL) && isDottedDomain(name.slice(WWW_LABEL.length)) ? name.slice(WWW_LABEL.length) : name;
+  return { apex: `${bare}${port}`, www: `${WWW_LABEL}${bare}${port}` };
 }
 
 /** The website target (host with a non-default port) for a parsed URL, or null when it is not one. */

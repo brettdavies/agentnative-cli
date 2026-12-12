@@ -163,6 +163,51 @@ fn an_invalid_target_and_an_unknown_check_fail_before_any_connection() {
     );
 }
 
+#[test]
+fn a_retired_check_id_names_its_successor_before_any_connection() {
+    let server = fixture_site();
+    for (retired, successor) in [
+        ("ai-catalog", "ard"),
+        ("well-known-mcp-card", "mcp-server-card"),
+    ] {
+        let assert = anc()
+            .args(["web", &host_of(&server), "--check", retired])
+            .assert()
+            .code(2);
+        let err = stderr_of(assert.get_output());
+        assert!(
+            err.contains(&format!(
+                "{retired} is retired; its successor is {successor}"
+            )),
+            "{err}"
+        );
+        assert!(err.trim_end().ends_with("exit 2: usage error"), "{err}");
+
+        let assert = anc()
+            .args([
+                "web",
+                &host_of(&server),
+                "--check",
+                retired,
+                "--output",
+                "json",
+            ])
+            .assert()
+            .code(2);
+        let envelope: Value = serde_json::from_str(stderr_of(assert.get_output()).trim()).unwrap();
+        assert_eq!(
+            envelope["error"],
+            Value::from("unknown-check"),
+            "{envelope}"
+        );
+        assert_eq!(envelope["exit_code"], Value::from(2), "{envelope}");
+        assert_eq!(envelope["value"], Value::from(retired), "{envelope}");
+        assert_eq!(envelope["successor"], Value::from(successor), "{envelope}");
+        assert_eq!(envelope["next_step"]["action"], Value::from("list-checks"));
+    }
+    assert!(server.hits().is_empty(), "a retired id must probe nothing");
+}
+
 /// The `next_step` keys, in order, of a failing `--output json` run.
 fn next_step_keys(args: &[&str]) -> Vec<String> {
     let output = anc().args(args).output().expect("spawn anc");

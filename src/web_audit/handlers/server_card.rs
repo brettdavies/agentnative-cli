@@ -11,6 +11,7 @@
 
 use serde_json::{Value, json};
 
+use super::json_fields::{FieldRule, field_problems, field_rules};
 use super::shared::item;
 use crate::web_audit::engine::discovery_documents::{
     CardShape, JsonObject, card_shape, parse_json_object,
@@ -22,56 +23,15 @@ use crate::web_audit::scorecard::RowAdvisory;
 
 const REMOTES: &str = "remotes";
 
-/// Whether `value` holds the JSON type the schema names. The build admits
-/// only the seven JSON Schema type names.
-fn has_type(value: &Value, json_type: &str) -> bool {
-    match json_type {
-        "string" => value.is_string(),
-        "number" => value.is_number(),
-        "integer" => value.as_number().is_some_and(|n| {
-            n.is_i64() || n.is_u64() || n.as_f64().is_some_and(|f| f.fract() == 0.0)
-        }),
-        "boolean" => value.is_boolean(),
-        "object" => value.is_object(),
-        "array" => value.is_array(),
-        "null" => value.is_null(),
-        _ => false,
-    }
-}
-
-/// One required field and the JSON types the schema allows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CardFieldRule {
-    /// The field name.
-    pub field: String,
-    /// The JSON Schema type names it may hold.
-    pub types: Vec<String>,
-}
-
 /// The `with` block of the `server-card` check.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerCardWith {
     /// The retained-document key the card was kept under.
     pub retained: String,
     /// The fields a card's top level must carry.
-    pub required: Vec<CardFieldRule>,
+    pub required: Vec<FieldRule>,
     /// The fields each `remotes[]` item must carry.
-    pub remote_required: Vec<CardFieldRule>,
-}
-
-fn field_rules(with: &Value, key: &str) -> Vec<CardFieldRule> {
-    let rule = |rule: &Value| -> Option<CardFieldRule> {
-        let types = rule.get("type")?.as_array()?;
-        Some(CardFieldRule {
-            field: rule.get("field")?.as_str()?.to_string(),
-            types: types
-                .iter()
-                .filter_map(|t| t.as_str().map(str::to_string))
-                .collect(),
-        })
-    };
-    let rules = with.get(key).and_then(Value::as_array);
-    rules.into_iter().flatten().filter_map(rule).collect()
+    pub remote_required: Vec<FieldRule>,
 }
 
 impl ServerCardWith {
@@ -88,35 +48,6 @@ impl ServerCardWith {
             remote_required: field_rules(&with, "remote_required"),
         }
     }
-}
-
-/// What `value` lacks against `rules`, each problem prefixed with where it sits.
-fn field_problems(value: &JsonObject, rules: &[CardFieldRule], at: &str) -> Vec<String> {
-    let missing: Vec<&str> = rules
-        .iter()
-        .filter(|rule| !value.contains_key(&rule.field))
-        .map(|rule| rule.field.as_str())
-        .collect();
-    let mut problems = Vec::new();
-    if !missing.is_empty() {
-        let plural = if missing.len() == 1 { "" } else { "s" };
-        problems.push(format!(
-            "{at}missing required field{plural} {}",
-            missing.join(", ")
-        ));
-    }
-    for rule in rules {
-        if let Some(field) = value.get(&rule.field)
-            && !rule.types.iter().any(|t| has_type(field, t))
-        {
-            problems.push(format!(
-                "{at}{} is not {}",
-                rule.field,
-                rule.types.join(" or ")
-            ));
-        }
-    }
-    problems
 }
 
 /// Every way `card` falls short of the SEP-2127 required fields.
@@ -236,10 +167,10 @@ pub fn server_card_evidence(outcome: &ProbeOutcome) -> String {
 mod tests {
     use super::*;
 
-    fn rules(pairs: &[(&str, &[&str])]) -> Vec<CardFieldRule> {
+    fn rules(pairs: &[(&str, &[&str])]) -> Vec<FieldRule> {
         pairs
             .iter()
-            .map(|(field, types)| CardFieldRule {
+            .map(|(field, types)| FieldRule {
                 field: field.to_string(),
                 types: types.iter().map(|t| t.to_string()).collect(),
             })
@@ -263,7 +194,7 @@ mod tests {
         let check = crate::web_audit::registry::check_by_id("mcp-server-card").unwrap();
         let w = ServerCardWith::parse(check.with_json);
         assert_eq!(w.retained, "server-card");
-        let fields = |rules: &[CardFieldRule]| -> Vec<String> {
+        let fields = |rules: &[FieldRule]| -> Vec<String> {
             rules.iter().map(|r| r.field.clone()).collect()
         };
         assert_eq!(
@@ -309,16 +240,6 @@ mod tests {
                 "remotes[2] url is not string"
             ]
         );
-    }
-
-    #[test]
-    fn json_types_admit_what_javascript_admits() {
-        assert!(has_type(&json!(2.0), "integer"));
-        assert!(!has_type(&json!(2.5), "integer"));
-        assert!(has_type(&json!(2.5), "number"));
-        assert!(!has_type(&json!([]), "object"));
-        assert!(has_type(&Value::Null, "null"));
-        assert!(!has_type(&json!("x"), "text"));
     }
 
     #[test]

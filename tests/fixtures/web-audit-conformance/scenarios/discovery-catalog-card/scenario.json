@@ -1,7 +1,7 @@
 {
-  "description": "an AI catalog entry names a SEP-2127 card on the audited origin; its streamable-http remote is the endpoint, so no common path is POSTed, and the card passes the card check",
+  "description": "an ARD manifest entry names a SEP-2127 card on the audited origin; its streamable-http remote is the endpoint, so no common path receives a POST, and the card passes the card check",
   "covers": [
-    "ai-catalog",
+    "ard",
     "mcp-initialize",
     "mcp-server-card"
   ],
@@ -33,14 +33,14 @@
     {
       "request": {
         "method": "GET",
-        "url": "https://example.com/.well-known/ai-catalog.json"
+        "url": "https://example.com/.well-known/ard.json"
       },
       "response": {
         "status": 200,
         "headers": {
           "content-type": "application/json"
         },
-        "body": "{\"specVersion\":\"1.0\",\"entries\":[{\"identifier\":\"urn:air:example.com:mcp:example\",\"type\":\"application/mcp-server-card+json\",\"url\":\"https://example.com/mcp/server-card\"}]}"
+        "body": "{\"entries\":[{\"identifier\":\"urn:air:example.com:mcp:example\",\"displayName\":\"Example MCP server\",\"type\":\"application/mcp-server-card+json\",\"representativeQueries\":[\"search the example catalog\",\"look up an example item by name\"],\"url\":\"https://example.com/mcp/server-card\"}]}"
       }
     },
     {

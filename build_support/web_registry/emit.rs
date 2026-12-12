@@ -94,8 +94,9 @@ pub fn emit_rust(
     src.push_str("];\n");
     src.push_str("/// MCP endpoint discovery configuration.\n");
     src.push_str(&format!(
-        "pub const MCP_DISCOVERY: McpDiscovery = McpDiscovery {{ ai_catalog: {:?}, card_suffix: {:?}, well_known: {}, common_paths: {}, protocol_version: {:?} }};\n",
-        reg.mcp_discovery.ai_catalog,
+        "pub const MCP_DISCOVERY: McpDiscovery = McpDiscovery {{ ard: {:?}, ard_legacy: {:?}, card_suffix: {:?}, well_known: {}, common_paths: {}, protocol_version: {:?} }};\n",
+        reg.mcp_discovery.ard,
+        reg.mcp_discovery.ard_legacy,
         reg.mcp_discovery.card_suffix,
         str_slice(&reg.mcp_discovery.well_known),
         str_slice(&reg.mcp_discovery.common_paths),
@@ -261,13 +262,15 @@ pub fn emit_rust(
     }
     src.push_str("];\n\n");
 
-    src.push_str("/// Retired check ids: outside `CHECKS`, each keeps its fix-catalog entry.\n");
-    let retired: Vec<String> = reg.retired.iter().map(|r| r.id.clone()).collect();
-    src.push_str(&format!(
-        "pub const RETIRED_CHECK_IDS: &[&str] = {};\n",
-        str_slice(&retired)
-    ));
-    src.push_str("/// Fix catalog, one entry per check and per retired id, sorted by id.\n");
+    src.push_str(
+        "/// Retired check ids, outside `CHECKS`, each with the check that replaced it.\n",
+    );
+    src.push_str("pub const RETIRED_CHECKS: &[(&str, &str)] = &[\n");
+    for r in &reg.retired {
+        src.push_str(&format!("    ({:?}, {:?}),\n", r.id, r.successor));
+    }
+    src.push_str("];\n");
+    src.push_str("/// Fix catalog, one entry per check and per retired id that keeps its own, sorted by id.\n");
     src.push_str("pub const REMEDIATION: &[WebRemediation] = &[\n");
     for r in remediation {
         src.push_str("    WebRemediation {\n");

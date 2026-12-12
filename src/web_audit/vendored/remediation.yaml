@@ -261,26 +261,26 @@ remediation:
       - { label: MDN CORS, url: "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS" }
   mcp-server-card:
     title: An MCP server card is published
-    goal: Publish a SEP-2127 server card for your MCP server and list it in your AI catalog
+    goal: Publish a SEP-2127 server card for your MCP server and list it in your ARD manifest
     fix: |
       Serve a SEP-2127 server card at `<endpoint>/server-card` (`/mcp/server-card` for an endpoint at
       `/mcp`) as `application/mcp-server-card+json`. It carries `$schema`
       (`https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json`), `name` in reverse-DNS
       form (`com.example/server`), `version`, `description`, and `remotes`, one entry per endpoint with
-      `type` (`streamable-http`) and `url`. List it in `/.well-known/ai-catalog.json` as an entry of type
+      `type` (`streamable-http`) and `url`. List it in `/.well-known/ard.json` as an entry of type
       `application/mcp-server-card+json` with the card's `url`. A card at `/.well-known/mcp/server-card.json`
       is the legacy SEP-1649 shape: it still passes, and SEP-2127 is the shape to publish.
     resources:
       - { label: SEP-2127, url: "https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2127" }
       - { label: Server card discovery, url: "https://github.com/modelcontextprotocol/experimental-ext-server-card/blob/main/docs/discovery.md" }
-      - { label: AI catalog, url: "https://github.com/Agent-Card/ai-catalog/blob/main/specification/ai-catalog.md" }
+      - { label: ARD v0.91, url: "https://github.com/ards-project/ard-spec/blob/main/spec/ard.md" }
   well-known-mcp-card:
     title: A .well-known MCP server card is published
-    goal: Publish a SEP-2127 server card for your MCP server and list it in your AI catalog
+    goal: Publish a SEP-2127 server card for your MCP server and list it in your ARD manifest
     fix: |
       This check is retired in favor of `mcp-server-card`, which scores the server card. Serve a SEP-2127 card at
       `<endpoint>/server-card` carrying `$schema`, `name`, `version`, `description`, and `remotes` (each
-      with `type` and `url`), and list it in `/.well-known/ai-catalog.json`. The SEP-1649 path,
+      with `type` and `url`), and list it in `/.well-known/ard.json`. The SEP-1649 path,
       `/.well-known/mcp/server-card.json`, is the legacy location.
     resources:
       - { label: SEP-2127, url: "https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2127" }
@@ -614,16 +614,22 @@ remediation:
       over the agent-to-agent protocol.
     resources:
       - { label: A2A protocol, url: "https://a2a-protocol.org/latest/specification/" }
-  ai-catalog:
-    title: /.well-known/ai-catalog.json published
-    goal: Publish an Agentic Resource Discovery catalog so agents can enumerate your AI artifacts
+  ard:
+    title: /.well-known/ard.json published
+    goal: Publish an ARD manifest so agents and registries can find your agentic resources
     fix: |
-      Serve `/.well-known/ai-catalog.json` as JSON with `specVersion` and an `entries` array (the
-      AI Catalog / ARD envelope). Each entry should identify an artifact (`identifier`, `type`, and
-      a `url` or inline `data`). Missing the file is fine (this check is MAY); a 200 that is not a
-      catalog is worse than absence.
+      Serve `/.well-known/ard.json` (ARD v0.91) as `application/ai-catalog+json`: a JSON object with an
+      `entries` array. Each entry carries `identifier` (a URN of the form `urn:air:<publisher>:<name>`),
+      `displayName`, `type` (the artifact's media type, such as `application/mcp-server-card+json`), and
+      exactly one of `url` (an absolute URL of the artifact) or `data` (the artifact inline). Give each
+      entry 2 to 5 `representativeQueries`, the requests a registry indexes it under, and emit
+      `<link rel="ard" href="/.well-known/ard.json">`. A manifest at the legacy location,
+      `/.well-known/ai-catalog.json`, still passes; move it to `/.well-known/ard.json`, where every ARD
+      consumer looks. Missing the file is fine (this check is MAY); a 200 that is not a valid manifest
+      is worse than absence.
     resources:
-      - { label: AI Catalog, url: "https://agenticresourcediscovery.org/ai_catalog_spec/" }
+      - { label: ARD v0.91, url: "https://github.com/ards-project/ard-spec/blob/main/spec/ard.md" }
+      - { label: ARD entry schema, url: "https://github.com/ards-project/ard-spec/blob/main/spec/schemas/ard-entry.schema.json" }
   agent-skills:
     title: Agent-skills discovery index published
     goal: Publish an agent-skills discovery index so agents can enumerate your skills

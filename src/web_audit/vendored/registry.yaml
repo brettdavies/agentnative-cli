@@ -56,17 +56,21 @@
 # A server-card check's with.required and with.remote_required are not
 # authored here: the build reads them from the `required` arrays of the
 # vendored extension schema (src/data/web-audit/server-card.schema.json).
+# Likewise an ard-manifest check's with.manifest_required,
+# with.entry_required, with.identifier_pattern, and with.locators come from
+# the vendored ARD entry schema (src/data/web-audit/ard-entry.schema.json).
 
 version: 1
 
 # Endpoint discovery, SEP-2127 first: the MCP server-card entries of the
-# ai_catalog, then the well_known SEP-1649 cards; a card's endpoint on the
-# audited origin wins. Without one, the common_paths take legacy
-# `initialize` and modern `tools/list` POSTs together, and a legacy answer
-# wins. The card at <endpoint> + card_suffix outranks a SEP-1649 card as
-# the card of record.
+# ARD manifest (read at ard, or at ard_legacy when ard holds none), then
+# the well_known SEP-1649 cards; a card's endpoint on the audited origin
+# wins. Without one, the common_paths take legacy `initialize` and modern
+# `tools/list` POSTs together, and a legacy answer wins. The card at
+# <endpoint> + card_suffix outranks a SEP-1649 card as the card of record.
 mcp_discovery:
-  ai_catalog: /.well-known/ai-catalog.json
+  ard: /.well-known/ard.json
+  ard_legacy: /.well-known/ai-catalog.json
   card_suffix: /server-card
   well_known:
     - /.well-known/mcp.json
@@ -117,12 +121,17 @@ mcp_lanes:
 
 # Retired check ids, outside `checks`. A stored row can still carry one, so
 # the result page renders it under its successor's lane with a note naming
-# the successor, and its fix page stays live. Display and build only: no
-# audit reads this map, so the registry fingerprint ignores it.
+# the successor. Its fix page stays live, or answers a 301 to the
+# successor's when REDIRECTED_FIX_IDS (src/shared/audit-routes.ts) lists
+# it. Display and build only: no audit reads this map, so the registry
+# fingerprint ignores it.
 retired:
   well-known-mcp-card:
     successor: mcp-server-card
     reason: the card check scores the server card discovery keeps, SEP-2127 or SEP-1649, instead of requesting one SEP-1649 path
+  ai-catalog:
+    successor: ard
+    reason: ARD v0.91 publishes the manifest at /.well-known/ard.json, and the check holds it to the ARD entry schema
 
 # Alternatives: site designs that cannot both be satisfied at full access,
 # whatever the audit's vantage and whatever credential it holds. A
@@ -545,7 +554,7 @@ checks:
     handler: server-card
     with:
       retained: server-card
-    hint: Publish a SEP-2127 server card at <endpoint>/server-card and list it in /.well-known/ai-catalog.json.
+    hint: Publish a SEP-2127 server card at <endpoint>/server-card and list it in /.well-known/ard.json.
 
   - id: mcp-card-legacy-aliases
     category: mcp
@@ -1119,20 +1128,27 @@ checks:
       expect: { status: [200], content_type: "json", body_regex: "\"name\"|supportedInterfaces|skills" }
     hint: Serve /.well-known/agent-card.json (a2a-protocol.org) with name, version, and supportedInterfaces.
 
-  - id: ai-catalog
+  # Scores the ARD manifest discovery kept. A manifest at ard passes when
+  # it and each entry carry the fields the ARD entry schema requires, and
+  # one found only at ard_legacy passes with the superseded advisory. ARD
+  # v0.91 §4.2 says an entry SHOULD carry 2 to 5 representativeQueries,
+  # bounds the schema does not encode: an entry outside them passes with
+  # the representative-queries advisory.
+  - id: ard
     category: agent-discovery-auth
     tier: optional
     principle: P8
     site_types: [all]
     antecedent: none
+    eval: retained-document
     weight: 1
-    title: /.well-known/ai-catalog.json published (ARD)
-    breadcrumb: AI catalog
-    handler: http
+    title: /.well-known/ard.json published (ARD v0.91)
+    breadcrumb: ARD manifest
+    handler: ard-manifest
     with:
-      path: /.well-known/ai-catalog.json
-      expect: { status: [200], content_type: "json", body_regex: "specVersion|entries" }
-    hint: Serve /.well-known/ai-catalog.json with specVersion and an entries array (Agentic Resource Discovery).
+      retained: ard
+      representative_queries: { min: 2, max: 5 }
+    hint: Serve /.well-known/ard.json with an entries array whose entries carry identifier, displayName, type, and a url or data.
 
   - id: agent-skills
     category: agent-discovery-auth

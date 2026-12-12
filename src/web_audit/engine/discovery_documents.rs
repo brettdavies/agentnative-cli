@@ -1,8 +1,8 @@
 //! Pure logic for the documents MCP discovery reads, a mirror of the site's
 //! `discovery-documents.ts`: parsing and shape classification for server
-//! cards of both generations, the AI catalog entries that name cards, and
-//! the API catalog; the endpoint a card declares; and the evidence row each
-//! read leaves. No I/O here.
+//! cards of both generations, the ARD manifest of record and its entries
+//! that name cards, and the API catalog; the endpoint a card declares; and
+//! the evidence row each read leaves. No I/O here.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -17,18 +17,18 @@ use crate::web_audit::fetch::ProbeResponse;
 use crate::web_audit::pattern::fixed;
 use crate::web_audit::scorecard::EvidenceItem;
 
-/// The media type an AI catalog entry names a server card by, and the
+/// The media type an ARD manifest entry names a server card by, and the
 /// `Accept` a card read sends (the site's `MCP_SERVER_CARD_TYPE`).
 pub const MCP_SERVER_CARD_TYPE: &str = "application/mcp-server-card+json";
 
-/// Retained-document key of the AI catalog.
-pub const AI_CATALOG_DOCUMENT: &str = "ai-catalog";
+/// Retained-document key of the ARD manifest the `ard` check scores.
+pub const ARD_DOCUMENT: &str = "ard";
 /// Retained-document key of the RFC 9727 API catalog.
 pub const API_CATALOG_DOCUMENT: &str = "api-catalog";
 /// Retained-document key of the card of record.
 pub const SERVER_CARD_DOCUMENT: &str = "server-card";
 
-// Bounds the card reads one catalog can cause, whatever it lists.
+// Bounds the card reads one manifest can cause, whatever it lists.
 const MAX_CATALOG_CARDS: usize = 4;
 
 // The extension schema's remote URL template variable: `{name}`.
@@ -44,13 +44,97 @@ pub type RetainedDocuments = HashMap<&'static str, RetainedDocument>;
 /// A document discovery read and keeps for later checks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RetainedDocument {
-    /// Where it was read; an inline catalog card is the catalog URL with a
+    /// Where it was read; an inline catalog card is the manifest URL with a
     /// JSON Pointer fragment.
     pub url: String,
     /// The response as read.
     pub response: ProbeResponse,
     /// Server cards only.
     pub shape: Option<CardShape>,
+    /// ARD manifests only: read at the legacy location because the current
+    /// one holds none.
+    pub legacy: bool,
+    /// ARD manifests only: the legacy location's read, beside a manifest
+    /// read at the current location.
+    pub alternate: Option<LegacyRead>,
+}
+
+/// The legacy location's read, kept beside an ARD manifest read at the
+/// current location.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegacyRead {
+    /// Where it was read.
+    pub url: String,
+    /// The response as read.
+    pub response: ProbeResponse,
+}
+
+/// One read of a location an ARD manifest can sit at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArdRead {
+    /// The registry path read, which evidence and entry pointers name.
+    pub path: &'static str,
+    /// The URL it resolved to.
+    pub url: String,
+    /// The response as read.
+    pub response: ProbeResponse,
+    /// Whether this is the legacy location.
+    pub legacy: bool,
+}
+
+fn answers_manifest(read: &ArdRead) -> bool {
+    read.response.status == Some(200) && parse_json_object(&read.response).is_some()
+}
+
+/// The manifest endpoint discovery reads entries from. ARD v0.91 §5.1 lets
+/// a consumer read the legacy location as an equivalent source, so the
+/// first that answers 200 with a JSON object wins, the current location
+/// first. Without one, a 200 at the current location is a manifest that
+/// does not parse, a 200 at the legacy location is one only when it claims
+/// a JSON content type, since an HTML page there is a soft 404, and
+/// otherwise the current location's answer stands.
+pub fn ard_manifest_of_record<'a>(current: &'a ArdRead, legacy: &'a ArdRead) -> &'a ArdRead {
+    if answers_manifest(current) {
+        return current;
+    }
+    if answers_manifest(legacy) {
+        return legacy;
+    }
+    if current.response.status == Some(200) {
+        return current;
+    }
+    if legacy.response.status == Some(200) && claims_json(&legacy.response) {
+        return legacy;
+    }
+    current
+}
+
+/// The manifest the `ard` check scores. ARD v0.91 §5.1 has a consumer fetch
+/// the current location and only lets it read the legacy one, so a 200 at
+/// the current location that claims JSON is scored even when it does not
+/// parse, and a valid legacy manifest does not stand in for it. The legacy
+/// location is scored only where the current one answers no JSON at all,
+/// as for endpoint discovery.
+pub fn ard_manifest_of_row<'a>(current: &'a ArdRead, legacy: &'a ArdRead) -> &'a ArdRead {
+    if current.response.status == Some(200) && claims_json(&current.response) {
+        return current;
+    }
+    ard_manifest_of_record(current, legacy)
+}
+
+/// The scored manifest as a retained document, with the legacy read beside
+/// one scored at the current location.
+pub fn retained_ard(scored: &ArdRead, legacy: &ArdRead) -> RetainedDocument {
+    RetainedDocument {
+        url: scored.url.clone(),
+        response: scored.response.clone(),
+        shape: None,
+        legacy: scored.legacy,
+        alternate: (!scored.legacy).then(|| LegacyRead {
+            url: legacy.url.clone(),
+            response: legacy.response.clone(),
+        }),
+    }
 }
 
 /// A card with `remotes[]` is SEP-2127; one with `transport`,
@@ -157,11 +241,11 @@ pub fn is_card_of_either_generation(card: Option<&JsonObject>) -> bool {
     card_standing(card) >= 2
 }
 
-/// The shape an AI catalog body classifies as.
-pub fn ai_catalog_shape(catalog: Option<&JsonObject>) -> &'static str {
-    match catalog {
+/// The shape an ARD manifest body classifies as.
+pub fn ard_shape(manifest: Option<&JsonObject>) -> &'static str {
+    match manifest {
         None => "unparseable",
-        Some(c) if c.get("entries").is_some_and(Value::is_array) => "ai-catalog",
+        Some(m) if m.get("entries").is_some_and(Value::is_array) => "ard",
         Some(_) => "unrecognized",
     }
 }
@@ -260,7 +344,7 @@ pub fn card_suffix_url(endpoint: &str, suffix: &str) -> String {
     url.to_string()
 }
 
-/// One MCP server-card entry of an AI catalog.
+/// One MCP server-card entry of an ARD manifest.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CatalogCardEntry {
     /// An inline card, read in place.
@@ -284,7 +368,7 @@ pub enum CatalogCardEntry {
     },
 }
 
-/// The first MCP server-card entries of an AI catalog, inline `data`
+/// The first MCP server-card entries of an ARD manifest, inline `data`
 /// preferred over `url`.
 pub fn catalog_card_entries(catalog: &JsonObject) -> Vec<CatalogCardEntry> {
     let Some(entries) = catalog.get("entries").and_then(Value::as_array) else {
@@ -345,7 +429,7 @@ pub struct CardRead {
     pub url: String,
     /// The response as read.
     pub response: ProbeResponse,
-    /// An AI catalog's inline card: read in place, with no request.
+    /// An ARD manifest's inline card: read in place, with no request.
     pub inline: bool,
     /// The parsed body, when it answered and parsed.
     pub card: Option<JsonObject>,
@@ -466,6 +550,8 @@ pub fn retained_card(url: &str, response: &ProbeResponse) -> RetainedDocument {
         url: url.to_string(),
         shape: Some(card_shape(parse_json_object(response).as_ref())),
         response: response.clone(),
+        legacy: false,
+        alternate: None,
     }
 }
 
@@ -479,16 +565,19 @@ fn insert_response_fields(item: &mut EvidenceItem, resp: &ProbeResponse) {
     }
 }
 
-/// The evidence row of a catalog read.
+/// The evidence row of a document read; `key` names the retained document
+/// it is, `None` for a read not kept.
 pub fn document_item(
     source: &str,
-    key: &str,
+    key: Option<&str>,
     resp: &ProbeResponse,
     shape: Option<&str>,
 ) -> EvidenceItem {
     let mut item = EvidenceItem::new();
     item.insert("source".to_string(), json!(source));
-    item.insert("document".to_string(), json!(key));
+    if let Some(key) = key {
+        item.insert("document".to_string(), json!(key));
+    }
     insert_response_fields(&mut item, resp);
     if let Some(shape) = shape {
         item.insert("shape".to_string(), json!(shape));
@@ -577,10 +666,7 @@ mod tests {
         let mut cut = response(200, "application/json", "{}");
         cut.truncated = true;
         assert_eq!(parse_json_object(&cut), None);
-        assert_eq!(
-            ai_catalog_shape(Some(&object(r#"{"entries":[]}"#))),
-            "ai-catalog"
-        );
+        assert_eq!(ard_shape(Some(&object(r#"{"entries":[]}"#))), "ard");
         assert_eq!(
             api_catalog_shape(Some(&object(r#"{"linkset":{}}"#))),
             "unrecognized"

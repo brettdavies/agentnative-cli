@@ -16,7 +16,7 @@ use crate::web_audit::scorecard::{EvidenceItem, NaReason};
 pub enum Kind {
     /// An MCP endpoint a card names, or where a POST was redirected.
     McpEndpoint,
-    /// A server card the AI catalog names by URL.
+    /// A server card the ARD manifest names by URL.
     CardDocument,
     /// A linkset anchor: an API host.
     ApiAnchor,

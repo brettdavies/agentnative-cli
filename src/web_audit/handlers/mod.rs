@@ -6,12 +6,14 @@
 pub mod api_description;
 pub mod api_hygiene;
 pub mod api_probe_url;
+pub mod ard_manifest;
 pub mod assert;
 pub mod auth_md;
 pub mod content_without_js;
 pub mod cors_preflight;
 pub mod dns_doh;
 pub mod http;
+pub mod json_fields;
 pub mod llms_txt_quality;
 pub mod markdown_frontmatter;
 pub mod mcp;
@@ -50,6 +52,7 @@ pub fn stateless_handlers() -> HandlerSet {
             protected_resource::run_protected_resource,
         )
         .register("server-card", server_card::run_server_card)
+        .register("ard-manifest", ard_manifest::run_ard_manifest)
         .register_eval("api-description", api_description::run_api_description)
         .register_eval("legacy-alias-redirects", http::run_legacy_alias_redirects)
         .register_eval("retained-document", http::run_retained_document);

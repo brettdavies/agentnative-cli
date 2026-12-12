@@ -2,7 +2,8 @@
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpDiscovery {
-    pub ai_catalog: String,
+    pub ard: String,
+    pub ard_legacy: String,
     pub card_suffix: String,
     pub well_known: Vec<String>,
     pub common_paths: Vec<String>,

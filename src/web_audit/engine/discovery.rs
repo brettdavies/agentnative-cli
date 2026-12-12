@@ -2,25 +2,26 @@
 //! of the site's `discovery.ts`.
 //!
 //! The document reads come first: one concurrent round of the SEP-1649
-//! well-known cards, the AI catalog, and the API catalog, then the
-//! catalog's first MCP server-card entries: an inline card is read in
-//! place, a card URL on the audited origin is fetched, and a card URL
-//! anywhere else is recorded as a declaration and never requested. A
-//! card's endpoint on the audited origin, catalog cards first, is the
-//! endpoint. Without one, the legacy `initialize` and modern `tools/list`
+//! well-known cards, the ARD manifest at its current and legacy locations,
+//! and the API catalog, then the first MCP server-card entries of the
+//! manifest of record: an inline card is read in place, a card URL on the
+//! audited origin is fetched, and a card URL anywhere else is recorded as a
+//! declaration and never requested. A card's endpoint on the audited
+//! origin, manifest cards first, is the endpoint. Without one, the legacy `initialize` and modern `tools/list`
 //! POSTs go to the common paths together under one timeout, and a legacy
-//! answer wins (`discovery_posts`). With an endpoint and no catalog card,
+//! answer wins (`discovery_posts`). With an endpoint and no manifest card,
 //! `<endpoint>` + `card_suffix` is read last.
 //!
 //! A card's endpoint is attacker-controlled, so one off the audited origin,
 //! or one written as a URL template, is recorded and never probed.
 //!
-//! The card of record is the first card in SEP-2127 order: a catalog card,
+//! The card of record is the first card in SEP-2127 order: a manifest card,
 //! then the suffix card when it is a card of either generation, then a
 //! SEP-1649 well-known card; with none that parses, a published card that
 //! claims JSON and does not parse is kept so the card check reads it
-//! broken. The card of record, the AI catalog, and the API catalog are
-//! kept for later checks, each read under [`DOCUMENT_MAX_BODY_BYTES`].
+//! broken. The card of record, the ARD manifest the `ard` check scores
+//! ([`ard_manifest_of_row`]), and the API catalog are kept for later
+//! checks, each read under [`DOCUMENT_MAX_BODY_BYTES`].
 //!
 //! Each pass probes its requests concurrently under one slice bounded by
 //! the per-audit deadline and the discovery budget, so a target that never
@@ -32,9 +33,10 @@ use serde_json::json;
 use url::Url;
 
 use super::discovery_documents::{
-    AI_CATALOG_DOCUMENT, API_CATALOG_DOCUMENT, CatalogCardEntry, MCP_SERVER_CARD_TYPE,
-    RetainedDocument, RetainedDocuments, ai_catalog_shape, api_catalog_shape, card_suffix_url,
-    catalog_card_entries, document_item, parse_json_object, preferred_card, read_card, same_origin,
+    API_CATALOG_DOCUMENT, ARD_DOCUMENT, ArdRead, CatalogCardEntry, MCP_SERVER_CARD_TYPE,
+    RetainedDocument, RetainedDocuments, api_catalog_shape, ard_manifest_of_record,
+    ard_manifest_of_row, ard_shape, card_suffix_url, catalog_card_entries, document_item,
+    parse_json_object, preferred_card, read_card, retained_ard, same_origin,
 };
 use super::discovery_posts::{Candidate, probe_common_paths};
 use super::discovery_walk::{CatalogSlot, Walk};
@@ -182,8 +184,9 @@ fn slice_left(timeout: Duration, deadline_at: Instant) -> Option<Duration> {
     (!slice.is_zero()).then_some(slice)
 }
 
-/// The document reads that open discovery: the SEP-1649 cards, the AI
-/// catalog and the API catalog, then the catalog's card entries.
+/// The document reads that open discovery: the SEP-1649 cards, the ARD
+/// manifest's two locations and the API catalog, then the card entries of
+/// the manifest of record.
 pub fn read_discovery_documents<'a>(
     fetch: &'a FetchHandle,
     base: &'a str,
@@ -202,14 +205,15 @@ pub fn read_discovery_documents<'a>(
     };
     let mut walk = Walk::new(cfg, base);
 
-    // Document reads: the SEP-1649 cards, the AI catalog, the API catalog.
+    // Document reads: the SEP-1649 cards, the ARD manifest's two locations, the API catalog.
     let well_known: Vec<(&str, String)> = cfg
         .well_known
         .iter()
         .map(|path| (*path, resolve_url(base, path)))
         .filter(|(_, url)| !url.is_empty())
         .collect();
-    let catalog_url = resolve_url(base, cfg.ai_catalog);
+    let ard_url = resolve_url(base, cfg.ard);
+    let ard_legacy_url = resolve_url(base, cfg.ard_legacy);
     let api_catalog_url = resolve_url(base, API_CATALOG_PATH);
     let Some(document_pass) = pass_budget() else {
         return done(walk, true);
@@ -218,62 +222,85 @@ pub fn read_discovery_documents<'a>(
         .iter()
         .map(|(_, url)| (url.clone(), FetchInit::default()))
         .collect();
-    requests.push((catalog_url.clone(), FetchInit::default()));
+    requests.push((ard_url.clone(), FetchInit::default()));
+    requests.push((ard_legacy_url.clone(), FetchInit::default()));
     requests.push((api_catalog_url.clone(), FetchInit::default()));
     let mut responses = fetch_all(fetch, requests, &document_options(document_pass));
     let api_catalog_resp = responses.pop().unwrap_or_else(unanswered);
-    let catalog_resp = responses.pop().unwrap_or_else(unanswered);
+    let ard_legacy_resp = responses.pop().unwrap_or_else(unanswered);
+    let ard_resp = responses.pop().unwrap_or_else(unanswered);
     walk.well_known = well_known
         .iter()
         .zip(responses)
         .map(|((path, url), resp)| read_card(path, url, resp, false, base))
         .collect();
-    let catalog = if catalog_resp.status == Some(200) {
-        parse_json_object(&catalog_resp)
+    let ard_reads = [
+        ArdRead {
+            path: cfg.ard,
+            url: ard_url,
+            response: ard_resp,
+            legacy: false,
+        },
+        ArdRead {
+            path: cfg.ard_legacy,
+            url: ard_legacy_url,
+            response: ard_legacy_resp,
+            legacy: true,
+        },
+    ];
+    let [current, legacy] = &ard_reads;
+    let ard = ard_manifest_of_record(current, legacy);
+    let scored_ard = ard_manifest_of_row(current, legacy);
+    let manifest = if ard.response.status == Some(200) {
+        parse_json_object(&ard.response)
     } else {
         None
     };
+    walk.manifest_path = ard.path;
     let api_catalog_shape = (api_catalog_resp.status == Some(200))
         .then(|| api_catalog_shape(parse_json_object(&api_catalog_resp).as_ref()));
-    walk.document_statuses = vec![catalog_resp.status, api_catalog_resp.status];
-    walk.document_items.push(document_item(
-        cfg.ai_catalog,
-        AI_CATALOG_DOCUMENT,
-        &catalog_resp,
-        (catalog_resp.status == Some(200)).then(|| ai_catalog_shape(catalog.as_ref())),
-    ));
+    walk.document_statuses = vec![
+        current.response.status,
+        legacy.response.status,
+        api_catalog_resp.status,
+    ];
+    for read in &ard_reads {
+        walk.document_items.push(document_item(
+            read.path,
+            std::ptr::eq(read, scored_ard).then_some(ARD_DOCUMENT),
+            &read.response,
+            (read.response.status == Some(200))
+                .then(|| ard_shape(parse_json_object(&read.response).as_ref())),
+        ));
+    }
     walk.document_items.push(document_item(
         API_CATALOG_PATH,
-        API_CATALOG_DOCUMENT,
+        Some(API_CATALOG_DOCUMENT),
         &api_catalog_resp,
         api_catalog_shape,
     ));
-    walk.documents.insert(
-        AI_CATALOG_DOCUMENT,
-        RetainedDocument {
-            url: catalog_url.clone(),
-            response: catalog_resp.clone(),
-            shape: None,
-        },
-    );
+    walk.documents
+        .insert(ARD_DOCUMENT, retained_ard(scored_ard, legacy));
     walk.documents.insert(
         API_CATALOG_DOCUMENT,
         RetainedDocument {
             url: api_catalog_url,
             response: api_catalog_resp,
             shape: None,
+            legacy: false,
+            alternate: None,
         },
     );
 
-    // The catalog's card entries: inline in place, same-origin URLs fetched.
-    let entries: Vec<(CatalogCardEntry, Option<String>)> = catalog
+    // The manifest's card entries: inline in place, same-origin URLs fetched.
+    let entries: Vec<(CatalogCardEntry, Option<String>)> = manifest
         .as_ref()
         .map(catalog_card_entries)
         .unwrap_or_default()
         .into_iter()
         .map(|entry| {
             let url = match &entry {
-                CatalogCardEntry::Url { url, .. } => resolve_url(&catalog_url, url),
+                CatalogCardEntry::Url { url, .. } => resolve_url(&ard.url, url),
                 _ => String::new(),
             };
             (entry, (!url.is_empty()).then_some(url))
@@ -302,11 +329,11 @@ pub fn read_discovery_documents<'a>(
                 let pointer = format!("#/entries/{index}/data");
                 let response = ProbeResponse {
                     body: serde_json::to_string(&data).unwrap_or_default(),
-                    ..catalog_resp.clone()
+                    ..ard.response.clone()
                 };
                 CatalogSlot::Read(Box::new(read_card(
-                    &format!("{}{pointer}", cfg.ai_catalog),
-                    &format!("{catalog_url}{pointer}"),
+                    &format!("{}{pointer}", ard.path),
+                    &format!("{}{pointer}", ard.url),
                     response,
                     true,
                     base,
@@ -409,7 +436,7 @@ impl DiscoveryDocuments<'_> {
             }
         }
 
-        // With no catalog card, the endpoint's own card outranks a SEP-1649 card.
+        // With no manifest card, the endpoint's own card outranks a SEP-1649 card.
         let endpoint = walk.card_endpoint().or_else(|| walk.post_endpoint.clone());
         if let Some(endpoint) = endpoint
             && preferred_card(&walk.catalog_reads()).is_none()
@@ -454,7 +481,8 @@ mod tests {
 
     fn cfg() -> McpDiscovery {
         McpDiscovery {
-            ai_catalog: "/.well-known/ai-catalog.json",
+            ard: "/.well-known/ard.json",
+            ard_legacy: "/.well-known/ai-catalog.json",
             card_suffix: "/server-card",
             well_known: &["/.well-known/mcp.json", "/.well-known/mcp/server-card.json"],
             common_paths: &["/mcp", "/sse", "/message"],
@@ -521,9 +549,10 @@ mod tests {
         serde_json::to_string(&run.out.evidence).unwrap()
     }
 
-    const DOCUMENT_ROUND: [&str; 4] = [
+    const DOCUMENT_ROUND: [&str; 5] = [
         "GET https://example.com/.well-known/ai-catalog.json",
         "GET https://example.com/.well-known/api-catalog",
+        "GET https://example.com/.well-known/ard.json",
         "GET https://example.com/.well-known/mcp.json",
         "GET https://example.com/.well-known/mcp/server-card.json",
     ];
@@ -532,10 +561,10 @@ mod tests {
     fn a_silent_site_reads_every_document_then_posts_both_lanes_together() {
         let run = run(vec![]);
         let sent = sent(&run);
-        assert_eq!(sent.len(), 10, "{sent:?}");
-        assert_eq!(sorted(sent[..4].to_vec()), DOCUMENT_ROUND);
-        assert!(sent[4..].iter().all(|r| r.starts_with("POST ")), "{sent:?}");
-        let methods: Vec<String> = run.requests[4..]
+        assert_eq!(sent.len(), 11, "{sent:?}");
+        assert_eq!(sorted(sent[..5].to_vec()), DOCUMENT_ROUND);
+        assert!(sent[5..].iter().all(|r| r.starts_with("POST ")), "{sent:?}");
+        let methods: Vec<String> = run.requests[5..]
             .iter()
             .map(|r| {
                 serde_json::from_slice::<Value>(r.body.as_deref().unwrap()).unwrap()["method"]
@@ -552,7 +581,8 @@ mod tests {
             concat!(
                 r#"[{"source":"/.well-known/mcp.json","status":404},"#,
                 r#"{"source":"/.well-known/mcp/server-card.json","status":404},"#,
-                r#"{"source":"/.well-known/ai-catalog.json","document":"ai-catalog","status":404},"#,
+                r#"{"source":"/.well-known/ard.json","document":"ard","status":404},"#,
+                r#"{"source":"/.well-known/ai-catalog.json","status":404},"#,
                 r#"{"source":"/.well-known/api-catalog","document":"api-catalog","status":404},"#,
                 r#"{"source":"/mcp","status":404,"probed":"initialize (no serverInfo)"},"#,
                 r#"{"source":"/sse","status":404,"probed":"initialize (no serverInfo)"},"#,
@@ -564,7 +594,7 @@ mod tests {
         );
         let mut kept: Vec<&str> = run.out.documents.keys().copied().collect();
         kept.sort();
-        assert_eq!(kept, ["ai-catalog", "api-catalog"]);
+        assert_eq!(kept, ["api-catalog", "ard"]);
     }
 
     #[test]
@@ -579,7 +609,7 @@ mod tests {
             t = MCP_SERVER_CARD_TYPE
         );
         let run = run(vec![
-            get("https://example.com/.well-known/ai-catalog.json", &catalog),
+            get("https://example.com/.well-known/ard.json", &catalog),
             get(
                 "https://example.com/cards/one.json",
                 r#"{"remotes":[{"type":"streamable-http","url":"https://example.com/rpc"}]}"#,
@@ -590,10 +620,10 @@ mod tests {
             ),
         ]);
         let sent = sent(&run);
-        assert_eq!(sorted(sent[..4].to_vec()), DOCUMENT_ROUND);
-        assert_eq!(sent[4..], ["GET https://example.com/cards/one.json"]);
+        assert_eq!(sorted(sent[..5].to_vec()), DOCUMENT_ROUND);
+        assert_eq!(sent[5..], ["GET https://example.com/cards/one.json"]);
         assert_eq!(
-            accept_of(&run.requests[4]),
+            accept_of(&run.requests[5]),
             Some("application/mcp-server-card+json")
         );
         assert_eq!(run.out.endpoint.as_deref(), Some("https://example.com/rpc"));
@@ -605,12 +635,12 @@ mod tests {
         );
         let rows: Vec<&EvidenceItem> = run.out.evidence.iter().collect();
         assert_eq!(
-            serde_json::to_string(&rows[4..]).unwrap(),
+            serde_json::to_string(&rows[5..]).unwrap(),
             concat!(
-                r#"[{"source":"/.well-known/ai-catalog.json#/entries/0","card_url":"https://cards.test/card.json","blocked":"off-origin card declaration"},"#,
-                r#"{"source":"/.well-known/ai-catalog.json#/entries/1","note":"catalog entry names no card url or data"},"#,
+                r#"[{"source":"/.well-known/ard.json#/entries/0","card_url":"https://cards.test/card.json","blocked":"off-origin card declaration"},"#,
+                r#"{"source":"/.well-known/ard.json#/entries/1","note":"manifest entry names no card url or data"},"#,
                 r#"{"source":"/cards/one.json","document":"server-card","status":200,"shape":"sep-2127","endpoint":"https://example.com/rpc"},"#,
-                r#"{"source":"/.well-known/ai-catalog.json#/entries/3/data","shape":"sep-2127","endpoint":"https://example.com/inline"}]"#,
+                r#"{"source":"/.well-known/ard.json#/entries/3/data","shape":"sep-2127","endpoint":"https://example.com/inline"}]"#,
             )
         );
     }
@@ -628,10 +658,10 @@ mod tests {
             ),
         ]);
         let sent = sent(&run);
-        assert_eq!(sent.len(), 5, "{sent:?}");
-        assert_eq!(sent[4], "GET https://example.com/rpc/server-card");
+        assert_eq!(sent.len(), 6, "{sent:?}");
+        assert_eq!(sent[5], "GET https://example.com/rpc/server-card");
         assert_eq!(
-            accept_of(&run.requests[4]),
+            accept_of(&run.requests[5]),
             Some("application/mcp-server-card+json")
         );
         assert_eq!(
@@ -691,8 +721,8 @@ mod tests {
             Some("https://example.com/message")
         );
         let sent = sent(&run);
-        assert_eq!(sent.len(), 11, "{sent:?}");
-        assert_eq!(sent[10], "GET https://example.com/message/server-card");
+        assert_eq!(sent.len(), 12, "{sent:?}");
+        assert_eq!(sent[11], "GET https://example.com/message/server-card");
         let probed: Vec<&str> = run
             .out
             .evidence
@@ -754,7 +784,7 @@ mod tests {
             &big,
         )]);
         assert_eq!(
-            serde_json::to_string(&run.out.evidence[3]).unwrap(),
+            serde_json::to_string(&run.out.evidence[4]).unwrap(),
             r#"{"source":"/.well-known/api-catalog","document":"api-catalog","status":200,"truncated":true,"shape":"unparseable"}"#
         );
         let kept = &run.out.documents[API_CATALOG_DOCUMENT].response;

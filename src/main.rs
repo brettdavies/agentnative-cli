@@ -1168,6 +1168,9 @@ fn emit_web_failure(failure: &render::Failure, json: bool) -> i32 {
         let mut offending = serde_json::Map::new();
         offending.insert("argument".into(), failure.argument.into());
         offending.insert("value".into(), failure.value.clone().into());
+        if let Some(successor) = failure.successor {
+            offending.insert("successor".into(), successor.into());
+        }
         eprintln!(
             "{}",
             json_error::render_error_with(

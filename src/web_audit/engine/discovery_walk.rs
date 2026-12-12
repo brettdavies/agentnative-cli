@@ -17,7 +17,7 @@ use super::sign_in::SignInEndpoint;
 use crate::web_audit::registry::McpDiscovery;
 use crate::web_audit::scorecard::EvidenceItem;
 
-/// One server-card entry of the AI catalog, as discovery settled it.
+/// One server-card entry of the ARD manifest of record, as discovery settled it.
 pub(super) enum CatalogSlot {
     /// Read inline or from the audited origin.
     Read(Box<CardRead>),
@@ -36,7 +36,7 @@ impl CatalogSlot {
     }
 }
 
-/// The endpoint a card names on the audited origin, catalog cards first.
+/// The endpoint a card names on the audited origin, manifest cards first.
 fn card_endpoint_of(catalog: &[&CardRead], well_known: &[CardRead]) -> Option<String> {
     catalog
         .iter()
@@ -49,6 +49,9 @@ fn card_endpoint_of(catalog: &[&CardRead], well_known: &[CardRead]) -> Option<St
 pub(super) struct Walk<'a> {
     pub(super) cfg: &'a McpDiscovery,
     pub(super) base: &'a str,
+    /// The location the manifest of record was read at, which its entries'
+    /// pointers name.
+    pub(super) manifest_path: &'static str,
     pub(super) well_known: Vec<CardRead>,
     pub(super) document_items: Vec<EvidenceItem>,
     pub(super) document_statuses: Vec<Option<u16>>,
@@ -68,6 +71,7 @@ impl<'a> Walk<'a> {
         Walk {
             cfg,
             base,
+            manifest_path: cfg.ard,
             well_known: Vec::new(),
             document_items: Vec::new(),
             document_statuses: Vec::new(),
@@ -94,7 +98,7 @@ impl<'a> Walk<'a> {
         card_endpoint_of(&self.catalog_reads(), &self.well_known)
     }
 
-    /// What the documents declare, in SEP-2127 order: the catalog's
+    /// What the documents declare, in SEP-2127 order: the manifest's
     /// entries, the suffix card, then the well-known cards.
     pub(super) fn declarations(&self) -> Vec<Declaration> {
         let mut out = Vec::new();
@@ -104,7 +108,7 @@ impl<'a> Walk<'a> {
                 CatalogSlot::Declaration { index, url } => out.push(Declaration::new(
                     Kind::CardDocument,
                     url.clone(),
-                    format!("{}#/entries/{index}", self.cfg.ai_catalog),
+                    format!("{}#/entries/{index}", self.manifest_path),
                 )),
                 CatalogSlot::Neither { .. } => {}
             }
@@ -135,8 +139,9 @@ impl<'a> Walk<'a> {
     pub(super) fn finish(self) -> DiscoveryResult {
         let declarations = self.declarations();
         let Walk {
-            cfg,
+            cfg: _,
             base: _,
+            manifest_path,
             well_known,
             document_items,
             document_statuses: _,
@@ -191,13 +196,13 @@ impl<'a> Walk<'a> {
             let value = match slot {
                 CatalogSlot::Read(read) => return item(read),
                 CatalogSlot::Declaration { index, url } => json!({
-                    "source": format!("{}#/entries/{index}", cfg.ai_catalog),
+                    "source": format!("{manifest_path}#/entries/{index}"),
                     "card_url": url,
                     "blocked": "off-origin card declaration",
                 }),
                 CatalogSlot::Neither { index } => json!({
-                    "source": format!("{}#/entries/{index}", cfg.ai_catalog),
-                    "note": "catalog entry names no card url or data",
+                    "source": format!("{manifest_path}#/entries/{index}"),
+                    "note": "manifest entry names no card url or data",
                 }),
             };
             value.as_object().cloned().unwrap_or_default()

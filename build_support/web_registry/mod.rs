@@ -16,6 +16,7 @@
 //! order) and sorted everywhere else (remediation, token map).
 
 mod alternatives;
+mod ard_schema;
 mod card_schema;
 mod check;
 mod common;

@@ -151,6 +151,8 @@ mod tests {
                 refused: None,
             },
             shape: None,
+            legacy: false,
+            alternate: None,
         }
     }
 

@@ -8,6 +8,7 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,6 +24,7 @@ use common::corpus::{
     Exchange, Golden, PublicResolver, Recorded, RecordedRequest, Scenario, load_cases, replay_as,
     transport_for,
 };
+use common::ledger::load_ledger;
 use serde_json::{Map, Value, json};
 
 const TOKEN: &str = "corpus-token-7f3a";
@@ -212,13 +214,23 @@ fn without_a_token_the_same_server_reads_its_session_rows_auth_required() {
 /// Over the whole corpus: a token reaches the endpoint of record's POSTs
 /// and nothing else (no declared host, metadata document, sign-in server
 /// or other check), and a server that ignores it scores exactly as the
-/// token-less run the corpus pins.
+/// token-less run the corpus pins, or, where the ledger records a
+/// divergence from that run, as the engine's own token-less run.
 #[test]
 fn across_the_corpus_the_token_reaches_only_the_endpoint_of_record() {
+    let ledgered: BTreeSet<String> = load_ledger()
+        .into_keys()
+        .map(|(scenario, _)| scenario)
+        .collect();
     let mut signed = 0;
     for case in load_cases() {
         let Golden::Scorecard(golden) = &case.golden else {
             continue;
+        };
+        let token_less = if ledgered.contains(&case.name) {
+            to_wire_json(&run(&case.scenario, None).0.scorecard)
+        } else {
+            to_wire_json(golden)
         };
         let (mut report, sent) = run(&case.scenario, Some(credential()));
         for request in sent.iter().filter(|r| authorization(r).is_some()) {
@@ -242,7 +254,7 @@ fn across_the_corpus_the_token_reaches_only_the_endpoint_of_record() {
         report.scorecard.vantage.credentialed = false;
         assert_eq!(
             to_wire_json(&report.scorecard),
-            to_wire_json(golden),
+            token_less,
             "{}: a token the server ignores changed the scorecard",
             case.name
         );

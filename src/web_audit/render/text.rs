@@ -11,7 +11,9 @@ use super::rows::{write_row, write_section};
 use crate::color::{paint, status_style};
 use crate::web_audit::engine::discovery_documents::card_suffix_url;
 use crate::web_audit::engine::{RunReport, Unported};
-use crate::web_audit::registry::{MCP_DISCOVERY, REGISTRY_VERSION, SITE_SHA, WebCheckKeyword};
+use crate::web_audit::registry::{
+    HandlerBinding, MCP_DISCOVERY, REGISTRY_VERSION, SITE_SHA, WebCheckKeyword, check_by_id,
+};
 use crate::web_audit::scorecard::{ResultRow, RowAdvisory, ScorecardStatus, WebScorecard};
 
 /// How the text report renders.
@@ -34,10 +36,24 @@ const SCORE_NOTE: &str = "relative to the checks that apply to this site; global
 const SCORE_NOTE_INDENT: &str = "       ";
 
 /// The note a passing row carries about how it passed, the site's
-/// `supersededNote`: a SEP-1649 card names where SEP-2127 puts the card,
-/// from the scorecard's endpoint when it recorded one.
+/// `row-notes.ts`. A superseded pass names what to move to, which depends
+/// on what the row's check scored: an ARD manifest found only at the legacy
+/// location names the current one, and a SEP-1649 card names where SEP-2127
+/// puts the card, from the scorecard's endpoint when it recorded one.
 pub fn advisory_note(row: &ResultRow, endpoint: Option<&str>) -> Option<String> {
     match row.advisory? {
+        RowAdvisory::RepresentativeQueries => Some(
+            "An entry does not carry the 2 to 5 representativeQueries ARD v0.91 recommends, the requests a registry indexes it under."
+                .to_string(),
+        ),
+        RowAdvisory::Superseded
+            if check_by_id(&row.id).is_some_and(|c| c.handler == HandlerBinding::ArdManifest) =>
+        {
+            Some(format!(
+                "Found only at the legacy location. ARD v0.91 publishes the manifest at {}, where every ARD consumer looks.",
+                MCP_DISCOVERY.ard
+            ))
+        }
         RowAdvisory::Superseded => {
             let suffix = MCP_DISCOVERY.card_suffix;
             let card = endpoint.filter(|e| url::Url::parse(e).is_ok()).map_or_else(
@@ -46,7 +62,7 @@ pub fn advisory_note(row: &ResultRow, endpoint: Option<&str>) -> Option<String> 
             );
             Some(format!(
                 "Superseded shape (SEP-1649). SEP-2127 moves the card to {card}, listed in {}.",
-                MCP_DISCOVERY.ai_catalog
+                MCP_DISCOVERY.ard
             ))
         }
     }
@@ -233,13 +249,37 @@ mod tests {
         assert_eq!(
             advisory_note(&advised, Some("https://x.test/mcp/?a=1")).as_deref(),
             Some(
-                "Superseded shape (SEP-1649). SEP-2127 moves the card to https://x.test/mcp/server-card, listed in /.well-known/ai-catalog.json."
+                "Superseded shape (SEP-1649). SEP-2127 moves the card to https://x.test/mcp/server-card, listed in /.well-known/ard.json."
             )
         );
         assert_eq!(
             advisory_note(&advised, None).as_deref(),
             Some(
-                "Superseded shape (SEP-1649). SEP-2127 moves the card to <endpoint>/server-card, listed in /.well-known/ai-catalog.json."
+                "Superseded shape (SEP-1649). SEP-2127 moves the card to <endpoint>/server-card, listed in /.well-known/ard.json."
+            )
+        );
+    }
+
+    #[test]
+    fn an_ard_pass_names_the_current_location_or_the_query_count() {
+        let legacy = ResultRow {
+            advisory: Some(RowAdvisory::Superseded),
+            ..row("ard", WebCheckKeyword::May, ScorecardStatus::Pass)
+        };
+        assert_eq!(
+            advisory_note(&legacy, None).as_deref(),
+            Some(
+                "Found only at the legacy location. ARD v0.91 publishes the manifest at /.well-known/ard.json, where every ARD consumer looks."
+            )
+        );
+        let short = ResultRow {
+            advisory: Some(RowAdvisory::RepresentativeQueries),
+            ..legacy
+        };
+        assert_eq!(
+            advisory_note(&short, None).as_deref(),
+            Some(
+                "An entry does not carry the 2 to 5 representativeQueries ARD v0.91 recommends, the requests a registry indexes it under."
             )
         );
     }

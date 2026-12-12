@@ -406,7 +406,7 @@ fn the_follow_clock_starts_after_the_document_reads_and_before_the_posts() {
     let mut documents: Vec<String> = MCP_DISCOVERY
         .well_known
         .iter()
-        .chain([&MCP_DISCOVERY.ai_catalog])
+        .chain([&MCP_DISCOVERY.ard, &MCP_DISCOVERY.ard_legacy])
         .map(|path| format!("https://example.com{path}"))
         .collect();
     documents.push(CATALOG.to_string());

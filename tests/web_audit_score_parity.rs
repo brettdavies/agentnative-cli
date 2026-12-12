@@ -171,12 +171,31 @@ fn first_golden() -> String {
         .expect("a scorecard golden")
 }
 
+/// Golden fields the site's scorecard carries and the mirror does not. A
+/// golden carrying one cannot round-trip, and the divergence ledger records
+/// it.
+const UNMIRRORED_FIELDS: [&str; 1] = ["site_hosts"];
+
 #[test]
 fn every_corpus_golden_round_trips_byte_for_byte() {
+    let schema: Value = serde_json::from_str(
+        &fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("schema/web-scorecard.schema.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mirrored = keys(&schema["properties"]);
+    let mut unmirrored: BTreeSet<String> = BTreeSet::new();
     let mut compared = 0;
     for path in golden_paths() {
         let text = fs::read_to_string(&path).unwrap();
         if text.starts_with("{\n  \"unreachable\"") {
+            continue;
+        }
+        let fields = keys(&serde_json::from_str(&text).unwrap());
+        if !fields.is_subset(&mirrored) {
+            unmirrored.extend(fields.difference(&mirrored).cloned());
             continue;
         }
         let scorecard: WebScorecard =
@@ -193,6 +212,11 @@ fn every_corpus_golden_round_trips_byte_for_byte() {
         compared += 1;
     }
     assert!(compared > 50, "compared {compared} goldens");
+    assert_eq!(
+        unmirrored,
+        UNMIRRORED_FIELDS.map(String::from).into(),
+        "golden fields the mirror does not carry (bump deliberately)"
+    );
 }
 
 /// Every number in a scorecard is an integer; a float anywhere is a mirror

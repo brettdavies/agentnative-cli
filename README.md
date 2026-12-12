@@ -467,10 +467,11 @@ checks whose question *is* how a site treats a named client (a bare `curl`, an A
 User-Agent because that is what they measure.
 
 The audit contacts the target, the hosts the target declares, and nothing else. A declared host is one the target's
-discovery documents name off its own origin: an MCP endpoint a server card or the AI catalog names, a card document the
-catalog lists by URL, an API host or description the api-catalog anchors, or where the target's MCP path redirects its
+discovery documents name off its own origin: an MCP endpoint a server card or the ARD manifest names, a card document the
+manifest lists by URL, an API host or description the api-catalog anchors, or where the target's MCP path redirects its
 POSTs. An MCP endpoint on a declared host gets GETs for the documents that could confirm it (a card at
-`<endpoint>/server-card`, its host's `/.well-known/ai-catalog.json`, RFC 9728 protected-resource metadata) and receives
+`<endpoint>/server-card`, its host's ARD manifest at `/.well-known/ard.json` or the legacy `/.well-known/ai-catalog.json`,
+RFC 9728 protected-resource metadata) and receives
 wire probes only after one of those documents on its own host names that exact endpoint; a POST is never re-sent to
 another origin. Following stops at 4 hosts and 12 requests inside a 6-second window, takes at most one redirect hop per
 declared URL, and never reaches a host of another class than the target's. The scorecard's `declared_hosts` trail
@@ -919,6 +920,7 @@ echoed beside the reason: `path` for `path-not-found`, `path-not-executable`, an
 `command-not-found`, `bin` for `unknown-bin` and `bin-needs-directory`, and `argument`
 and `value` for parse errors when the parser reports them and for every `anc web` error, where `value` is the target
 (the URL probed, for `target-unreachable` and `untrusted-certificate`), the `--check` id, or the `--ca-cert` file. An
+`unknown-check` for a retired id also carries `successor`, the id of the check that replaced it. An
 `app-error` at one `anc skill` host names that `host`, and the `path` it could not read when there is one. A
 token error names `ANC_WEB_TOKEN` or `--token-stdin` as its `argument`, and its `value` is never the token: empty, or
 `[redacted]` for a token that was read.

@@ -153,7 +153,8 @@ fn emit_skill_hosts(manifest_dir: &std::path::Path) {
 /// Emit `$OUT_DIR/generated_web_registry.rs` from `src/web_audit/vendored/`.
 ///
 /// The vendored set is the site's registry, remediation catalog, server-card
-/// JSON Schema (the server-card check's required fields), and the three
+/// JSON Schema (the server-card check's required fields), ARD entry JSON
+/// Schema (the ard check's manifest rules), and the three
 /// TypeScript modules the probe User-Agent strings resolve from, plus
 /// `SITE_SHA` naming the site commit they were taken from. Every validation
 /// failure names the offending check id; see `build_support/web_registry/`.
@@ -188,6 +189,7 @@ fn emit_web_registry(manifest_dir: &std::path::Path) {
         &read("registry.yaml"),
         &consts.probe_ua_tokens,
         &read("server-card.schema.json"),
+        &read("ard-entry.schema.json"),
     )
     .unwrap_or_else(|e| panic!("\n  {e}\n"));
     let ids: Vec<&str> = registry.checks.iter().map(|c| c.id.as_str()).collect();

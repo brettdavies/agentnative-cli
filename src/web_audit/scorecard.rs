@@ -117,12 +117,16 @@ impl NaReason {
     }
 }
 
-/// How a passing row passed.
+/// How a passing row passed, a closed set agents branch on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RowAdvisory {
-    /// A server card in the SEP-1649 shape.
+    /// What a newer spec replaces: a server card in the SEP-1649 shape, or
+    /// an ARD manifest found only at the legacy location.
     Superseded,
+    /// An ARD manifest entry without the 2 to 5 `representativeQueries`
+    /// ARD v0.91 §4.2 says it should carry.
+    RepresentativeQueries,
 }
 
 /// One host a row's evidence was requested from; on a row over several

@@ -10,4 +10,909 @@
 # closes. Regenerate after a re-pin or a port rather than editing by hand;
 # --since is the pin before the re-pin that opened these entries:
 #   WEB_AUDIT_SITE_REPO=<site checkout> scripts/web-audit-divergence-ledger.py --since <old pin>
-site_sha = "d5772289d71d056fd1c427ccb994e8c547ea2a43"
+site_sha = "dde9b62878935fd9c2ab3ea8c46e897e74134f8d"
+
+[[divergence]]
+scenario = "auth-open-endpoint"
+element = "mcp_discovery"
+owner = "#636"
+
+[[divergence]]
+scenario = "auth-open-endpoint"
+element = "row:auth-md"
+owner = "#547"
+
+[[divergence]]
+scenario = "auth-open-endpoint"
+element = "row:oauth-discovery"
+owner = "#547"
+
+[[divergence]]
+scenario = "auth-open-endpoint"
+element = "row:oauth-protected-resource"
+owner = "#547"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "categories"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "coverage_summary"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "mcp_discovery"
+owner = "#636"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "mcp_endpoint"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:a2a-agent-card"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:accept-markdown"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:agent-friendly-404"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:agent-friendly-404-md"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:agent-skills"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:agent-ua-reachable"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:api-catalog"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:ard"
+owner = "#636"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:content-without-js"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:json-errors"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:link-headers"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:llms-txt"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-accept-json"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-accept-unsatisfiable"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-auth-challenge"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-auth-enforced"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-auth-servers"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-batch-reject"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-capabilities"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-card-legacy-aliases"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-cors-actual"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-cors-preflight"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-get-fast-fail"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-initialize"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-malformed-body"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-modern-clientcaps"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-modern-header-mismatch"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-modern-resources-miss"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-modern-tools-list"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-modern-unknown-method"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-modern-version-reject"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-resources-list"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-server-card"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-server-discover"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-tools-list"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-unknown-method"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-unknown-tool"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:mcp-usage-doc"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:noscript-fallback"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:openapi"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:rate-limit-headers"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:robots"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:root-link-rel"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:root-meta-description"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:schema-org-jsonld"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:security-txt"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:semantic-html"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:sitemap"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:web-bot-auth"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "row:webmcp"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "score"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "score_pct"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "site_hosts"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "summary"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-folds-to-www"
+element = "target_url"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-apex-unreachable-www-answers"
+element = "unreachable"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "categories"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "coverage_summary"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "mcp_discovery"
+owner = "#636"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "mcp_endpoint"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:a2a-agent-card"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:accept-markdown"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:agent-friendly-404"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:agent-friendly-404-md"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:agent-skills"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:agent-ua-reachable"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:api-catalog"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:ard"
+owner = "#636"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:content-without-js"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:json-errors"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:link-headers"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:llms-txt"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-accept-json"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-accept-unsatisfiable"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-batch-reject"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-capabilities"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-card-legacy-aliases"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-cors-actual"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-cors-preflight"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-get-fast-fail"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-initialize"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-malformed-body"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-modern-clientcaps"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-modern-header-mismatch"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-modern-resources-miss"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-modern-tools-list"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-modern-unknown-method"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-modern-version-reject"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-resources-list"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-server-card"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-server-discover"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-tools-list"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-unknown-method"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-unknown-tool"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:mcp-usage-doc"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:noscript-fallback"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:openapi"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:rate-limit-headers"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:robots"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:root-link-rel"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:root-meta-description"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:schema-org-jsonld"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:security-txt"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:semantic-html"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:sitemap"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:web-bot-auth"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "row:webmcp"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "score"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "score_pct"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "site_hosts"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "summary"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-fold-post-redirect-across-pair"
+element = "target_url"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-sibling-redirects-to-audited-host"
+element = "site_hosts"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "categories"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "coverage_summary"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "mcp_discovery"
+owner = "#636"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "mcp_endpoint"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:a2a-agent-card"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:accept-markdown"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:agent-friendly-404"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:agent-friendly-404-md"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:agent-skills"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:agent-ua-reachable"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:api-catalog"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:ard"
+owner = "#636"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:content-without-js"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:json-errors"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:link-headers"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:llms-txt"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-accept-json"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-accept-unsatisfiable"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-auth-challenge"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-auth-enforced"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-auth-servers"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-batch-reject"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-capabilities"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-card-legacy-aliases"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-cors-actual"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-cors-preflight"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-get-fast-fail"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-initialize"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-malformed-body"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-modern-clientcaps"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-modern-header-mismatch"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-modern-resources-miss"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-modern-tools-list"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-modern-unknown-method"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-modern-version-reject"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-resources-list"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-server-card"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-server-discover"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-tools-list"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-unknown-method"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-unknown-tool"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:mcp-usage-doc"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:noscript-fallback"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:openapi"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:rate-limit-headers"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:robots"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:root-link-rel"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:root-meta-description"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:schema-org-jsonld"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:security-txt"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:semantic-html"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:sitemap"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:web-bot-auth"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "row:webmcp"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "score"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "score_pct"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "site_hosts"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "summary"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "target_url"
+owner = "#557"
+
+[[divergence]]
+scenario = "pair-www-folds-to-apex"
+element = "tool"
+owner = "#557"

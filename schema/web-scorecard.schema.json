@@ -325,8 +325,8 @@
         },
         "advisory": {
           "type": "string",
-          "enum": ["superseded"],
-          "description": "Present only on a pass worth a note: superseded marks a server card in the SEP-1649 shape."
+          "enum": ["superseded", "representative-queries"],
+          "description": "Present only on a pass row that passed short of what a spec recommends. superseded marks a server card in the SEP-1649 shape, which earns full credit while SEP-2127 is the shape to publish, or an ARD manifest found only at the legacy location /.well-known/ai-catalog.json, while /.well-known/ard.json is where to publish it. representative-queries marks an ARD manifest with an entry that does not carry 2 to 5 representativeQueries, which ARD v0.91 recommends."
         },
         "evidence": {
           "type": ["string", "null"],

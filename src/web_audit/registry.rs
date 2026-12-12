@@ -17,8 +17,12 @@
 /// MCP endpoint discovery configuration (the registry's `mcp_discovery` block).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct McpDiscovery {
-    /// The AI catalog path, read with the well-known cards.
-    pub ai_catalog: &'static str,
+    /// Where ARD v0.91 publishes a domain's manifest, read with the
+    /// well-known cards.
+    pub ard: &'static str,
+    /// The location ARD's predecessor specified, read beside `ard` and
+    /// scored only when `ard` answers no JSON.
+    pub ard_legacy: &'static str,
     /// The path SEP-2127 appends to an endpoint to locate its card.
     pub card_suffix: &'static str,
     /// SEP-1649 well-known card paths, read in the first document round.
@@ -35,11 +39,13 @@ pub struct McpDiscovery {
 /// for the divergences the translation cannot close).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RegexPattern {
-    /// `content_type`, `header_regex`, `body_regex` or `body_not_regex`.
+    /// `content_type`, `header_regex`, `body_regex`, `body_not_regex` or
+    /// `identifier_pattern`.
     pub field: &'static str,
-    /// The pattern as written in the registry.
+    /// The pattern as written in the registry or its vendored schema.
     pub source: &'static str,
-    /// The JavaScript flags `assert.ts` applies (`i` or `im`).
+    /// The JavaScript flags the site applies (`i` or `im` in `assert.ts`,
+    /// `u` in `ard-manifest.ts`).
     pub flags: &'static str,
     /// The equivalent `regex` crate pattern, inline flags included.
     pub rust: &'static str,
@@ -193,14 +199,20 @@ mod tests {
         );
         assert_eq!(CATEGORIES.len(), CATEGORY_ORDER.len());
         let handlers: BTreeSet<&str> = CHECKS.iter().map(|c| c.handler.as_str()).collect();
-        assert_eq!(handlers.len(), 13, "handler kinds (bump deliberately)");
+        assert_eq!(handlers.len(), 14, "handler kinds (bump deliberately)");
         let evals: BTreeSet<&str> = CHECKS
             .iter()
             .filter_map(|c| c.eval.map(|e| e.as_str()))
             .collect();
         assert_eq!(evals.len(), 4, "eval rules (bump deliberately)");
-        assert_eq!(RETIRED_CHECK_IDS, ["well-known-mcp-card"]);
-        assert_eq!(HANDLER_KINDS.len(), 13);
+        assert_eq!(
+            RETIRED_CHECKS,
+            [
+                ("well-known-mcp-card", "mcp-server-card"),
+                ("ai-catalog", "ard")
+            ]
+        );
+        assert_eq!(HANDLER_KINDS.len(), 14);
         assert_eq!(EVAL_RULES.len(), 4);
     }
 
@@ -278,10 +290,12 @@ mod tests {
 
     #[test]
     fn remediation_is_one_to_one_and_sorted() {
-        assert_eq!(REMEDIATION.len(), CHECKS.len() + RETIRED_CHECK_IDS.len());
-        for id in RETIRED_CHECK_IDS {
-            assert!(remediation_for(id).is_some(), "{id}: no remediation");
-        }
+        assert!(
+            remediation_for("well-known-mcp-card").is_some()
+                && remediation_for("ai-catalog").is_none(),
+            "a retired id keeps its own entry unless anc.dev redirects its fix page to its successor's"
+        );
+        assert_eq!(REMEDIATION.len(), CHECKS.len() + 1);
         for c in CHECKS {
             let r = remediation_for(c.id).unwrap_or_else(|| panic!("{}: no remediation", c.id));
             assert!(!r.goal.is_empty() && !r.fix.is_empty());
@@ -331,14 +345,17 @@ mod tests {
             for p in c.patterns {
                 assert!(matches!(
                     p.field,
-                    "content_type" | "header_regex" | "body_regex" | "body_not_regex"
+                    "content_type"
+                        | "header_regex"
+                        | "body_regex"
+                        | "body_not_regex"
+                        | "identifier_pattern"
                 ));
-                assert!(
-                    p.rust.starts_with("(?i)") || p.rust.starts_with("(?imR)"),
-                    "{}/{}",
-                    c.id,
-                    p.field
-                );
+                let prefix_fits = match p.flags {
+                    "u" => !p.rust.starts_with("(?"),
+                    _ => p.rust.starts_with("(?i)") || p.rust.starts_with("(?imR)"),
+                };
+                assert!(prefix_fits, "{}/{}", c.id, p.field);
                 count += 1;
             }
         }

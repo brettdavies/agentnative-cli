@@ -12,6 +12,7 @@ pub mod auth_md;
 pub mod content_without_js;
 pub mod cors_preflight;
 pub mod dns_doh;
+pub mod evidence_cap;
 pub mod http;
 pub mod json_fields;
 pub mod llms_txt_quality;

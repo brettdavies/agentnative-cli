@@ -21,7 +21,7 @@ use agentnative::web_audit::engine::discovery_documents::{
 };
 use agentnative::web_audit::engine::summary::summarize_evidence;
 use agentnative::web_audit::engine::{
-    Dispatch, HandlerContext, ProbeOutcome, ProbeStatus, RunOutcome,
+    Dispatch, HandlerContext, McpAuthRequired, ProbeOutcome, ProbeStatus, RunOutcome,
 };
 use agentnative::web_audit::fetch::ProbeResponse;
 use agentnative::web_audit::handlers::api_probe_url::{ProbeUrl, derive_api_probe_url};
@@ -31,6 +31,8 @@ use agentnative::web_audit::handlers::default_handlers;
 use agentnative::web_audit::handlers::dns_doh::run_dns_doh;
 use agentnative::web_audit::handlers::http::{run_http, run_retained_document};
 use agentnative::web_audit::handlers::llms_txt_quality::run_llms_txt_quality;
+use agentnative::web_audit::handlers::mcp::ops::Era;
+use agentnative::web_audit::handlers::protected_resource::run_protected_resource;
 use agentnative::web_audit::handlers::server_card::run_server_card;
 use agentnative::web_audit::headers::Headers;
 use agentnative::web_audit::locality::Locality;
@@ -460,6 +462,94 @@ fn a_sep_1649_card_passes_with_the_superseded_advisory_and_a_sep_2127_card_witho
         ["the card was cut at the 256 KiB read cap"]
     );
     assert!(transport.requests().is_empty());
+}
+
+/// A card can list thousands of remotes, so its row names the first five
+/// problems and counts the rest.
+#[test]
+fn a_card_with_many_bad_remotes_names_five_problems_and_counts_the_rest() {
+    let transport = Arc::new(MockTransport::new(
+        vec![],
+        MockResponse::error("unexpected"),
+    ));
+    let mut ctx = context(transport);
+    let remotes: Vec<Value> = (0..7)
+        .map(|i| json!({ "url": format!("https://example.com/mcp-{i}") }))
+        .collect();
+    let card = json!({
+        "$schema": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+        "name": "io.example/mcp",
+        "description": "Example",
+        "version": "1.0.0",
+        "remotes": remotes,
+    });
+    with_card(
+        &mut ctx,
+        kept_card(
+            "https://example.com/mcp/server-card",
+            "application/json",
+            &card.to_string(),
+        ),
+    );
+    let outcome = run_server_card(check("mcp-server-card"), &ctx);
+    assert_eq!(outcome.status, ProbeStatus::Broken);
+    let named: Vec<String> = (0..5)
+        .map(|i| format!("remotes[{i}] missing required field type"))
+        .collect();
+    assert_eq!(why(&outcome), [format!("{}; and 2 more", named.join("; "))]);
+}
+
+fn signed_in(ctx: &mut HandlerContext, servers: Vec<Value>) {
+    ctx.mcp_auth = Some(Arc::new(McpAuthRequired {
+        endpoint: "https://example.com/mcp".to_string(),
+        challenge: None,
+        lane: Era::Legacy,
+        metadata_url: "https://example.com/.well-known/oauth-protected-resource".to_string(),
+        metadata: json!({ "authorization_servers": servers })
+            .as_object()
+            .cloned()
+            .unwrap(),
+    }));
+}
+
+fn auth_servers_row(servers: Vec<Value>) -> ProbeOutcome {
+    let mut ctx = context(Arc::new(MockTransport::new(
+        vec![],
+        MockResponse::error("unexpected"),
+    )));
+    signed_in(&mut ctx, servers);
+    run_protected_resource(check("mcp-auth-servers"), &ctx)
+}
+
+/// The pass row names the first five servers the metadata lists and counts
+/// every other one, past the eight the verdict reads too.
+#[test]
+fn a_passing_auth_server_row_counts_every_listed_server() {
+    let servers: Vec<Value> = (0..10)
+        .map(|i| json!(format!("https://auth{i}.example.com")))
+        .collect();
+    let outcome = auth_servers_row(servers);
+    assert_eq!(outcome.status, ProbeStatus::Pass);
+    assert_eq!(
+        why(&outcome),
+        [
+            "authorization_servers: https://auth0.example.com, https://auth1.example.com, https://auth2.example.com, https://auth3.example.com, https://auth4.example.com, and 5 more"
+        ]
+    );
+}
+
+#[test]
+fn an_auth_server_row_names_five_unusable_entries_and_counts_the_rest() {
+    let servers: Vec<Value> = (0..7)
+        .map(|i| json!(format!("http://auth{i}.example.com")))
+        .collect();
+    let outcome = auth_servers_row(servers);
+    assert_eq!(outcome.status, ProbeStatus::Broken);
+    let mut named: Vec<String> = (0..5)
+        .map(|i| format!("authorization server http://auth{i}.example.com is not https"))
+        .collect();
+    named.push("and 2 more".to_string());
+    assert_eq!(why(&outcome), named);
 }
 
 #[test]

@@ -11,6 +11,7 @@
 
 use serde_json::{Value, json};
 
+use super::evidence_cap::first_few;
 use super::json_fields::{FieldRule, field_problems, field_rules};
 use super::shared::item;
 use crate::web_audit::engine::discovery_documents::{
@@ -133,7 +134,7 @@ pub fn run_server_card(check: &WebCheck, ctx: &HandlerContext) -> ProbeOutcome {
         row.insert("why".to_string(), json!([]));
         return ProbeOutcome::new(ProbeStatus::Pass, vec![row]);
     }
-    row.insert("why".to_string(), json!([problems.join("; ")]));
+    row.insert("why".to_string(), json!([first_few(&problems).join("; ")]));
     ProbeOutcome::new(ProbeStatus::Broken, vec![row])
 }
 

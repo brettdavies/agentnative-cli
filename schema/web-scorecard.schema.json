@@ -94,6 +94,11 @@
         "$ref": "#/$defs/EvidenceItem"
       }
     },
+    "declared_hosts_omitted": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Present only when declared_hosts leaves hosts out: how many it omits. The trail keeps every followed host, every host a request was sent to, and every host whose evidence names a reason, then the first few others. Absent means the trail lists every declared host, or the scorecard predates the field."
+    },
     "summary": {
       "$ref": "#/$defs/StatusTally"
     },

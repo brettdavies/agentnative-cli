@@ -9,7 +9,7 @@
 //! admit. A local run shares no budget with other audits, so no domain
 //! reservation is drawn.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use url::Url;
@@ -83,6 +83,7 @@ pub struct Gate<'a> {
     hosts: Vec<String>,
     requests: usize,
     cache: HashMap<String, Result<ProbeResponse, Cause>>,
+    pub(super) requested: HashSet<String>,
 }
 
 impl std::fmt::Debug for Gate<'_> {
@@ -108,6 +109,7 @@ impl<'a> Gate<'a> {
             hosts: Vec::new(),
             requests: 0,
             cache: HashMap::new(),
+            requested: HashSet::new(),
         }
     }
 
@@ -186,6 +188,7 @@ impl<'a> Gate<'a> {
                 Step::Get(admitted) => {
                     let response = responses.next().expect("one response per GET");
                     self.cache.insert(admitted.key, Ok(response.clone()));
+                    self.requested.insert(admitted.url.clone());
                     Ok(Fetched {
                         url: admitted.url,
                         response,

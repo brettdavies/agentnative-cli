@@ -261,9 +261,10 @@ fn the_committed_schema_describes_exactly_what_the_mirror_serializes() {
     assert_eq!(
         keys(&emitted),
         required,
-        "every top-level field but site_hosts is required"
+        "every top-level field but site_hosts and declared_hosts_omitted is required"
     );
-    let folded = golden_scorecard("pair-apex-folds-to-www");
+    let mut folded = golden_scorecard("pair-apex-folds-to-www");
+    folded.declared_hosts_omitted = Some(1);
     assert_eq!(
         keys(&serde_json::to_value(&folded).unwrap()),
         keys(&schema["properties"]),

@@ -93,6 +93,8 @@ pub struct FollowResult {
     pub entries: HashMap<String, Vec<TrailEntry>>,
     /// The API catalog's trail entries and the descriptions the slice read.
     pub api: ApiFollowResult,
+    /// Every URL the slice sent a GET to.
+    pub requested: HashSet<String>,
 }
 
 /// The follow slice, opened once per audit.
@@ -318,6 +320,7 @@ impl FollowSession<'_> {
             .collect();
         FollowResult {
             endpoint_card: strongest_card(cards, |card| parse_json_object(&card.response)),
+            requested: self.gate.requested,
             ..self.result
         }
     }

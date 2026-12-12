@@ -22,7 +22,7 @@ use std::io::Read;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use super::audit_resolver::{AuditResolver, ConnectResolver};
+use super::audit_resolver::{AuditResolver, ConnectResolver, OutsideItsClass};
 use super::credential::RedactedHeaders;
 use super::fetch::proxy;
 use super::fetch::trust::{TrustClass, TrustConfig};
@@ -159,12 +159,15 @@ impl From<ureq::Error> for TransportError {
             }),
             // rustls reports a failed handshake through the stream as an I/O
             // error carrying its own error as the source.
-            ureq::Error::Io(io) => match io
-                .get_ref()
-                .and_then(|inner| inner.downcast_ref::<rustls::Error>())
-            {
-                Some(tls) => TransportError::Tls(classify_rustls(tls)),
-                None => TransportError::Network(io.to_string()),
+            ureq::Error::Io(io) => match io.get_ref() {
+                Some(inner) if inner.is::<OutsideItsClass>() => {
+                    TransportError::Verbatim(format!("blocked: {inner}"))
+                }
+                Some(inner) if inner.is::<rustls::Error>() => match inner.downcast_ref() {
+                    Some(tls) => TransportError::Tls(classify_rustls(tls)),
+                    None => TransportError::Network(io.to_string()),
+                },
+                _ => TransportError::Network(io.to_string()),
             },
             other => TransportError::Network(other.to_string()),
         }

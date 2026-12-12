@@ -15,7 +15,7 @@ use agentnative::web_audit::audit_resolver::AuditResolver;
 use agentnative::web_audit::engine::FetchHandle;
 use agentnative::web_audit::engine::site_pair::{ResolveSite, resolve_site};
 use agentnative::web_audit::fetch::redirect::{validate_hop, validate_target};
-use agentnative::web_audit::fetch::trust::{TrustClass, TrustConfig};
+use agentnative::web_audit::fetch::trust::{TrustClass, TrustConfig, load_ca_file};
 use agentnative::web_audit::fetch::{FetchInit, FetchOptions, Fetcher};
 use agentnative::web_audit::locality::{Locality, Resolver, classify_host};
 use agentnative::web_audit::mock::{MockResponse, MockRule, MockTransport};
@@ -277,6 +277,50 @@ fn a_name_classed_by_shape_never_connects_to_a_metadata_address() {
     assert_eq!(
         error.to_string(),
         "NetworkError: metadata resolved to a cloud metadata address"
+    );
+}
+
+// A name classed by its shape gets its first lookup at connect, so its answer has
+// to be of the class its shape gave it, or nothing that answer holds is contacted.
+#[test]
+fn a_local_target_never_follows_a_shape_classed_name_to_an_answer_outside_its_class() {
+    let off_class = std::net::TcpListener::bind((LOOPBACK, 0)).expect("bind loopback");
+    off_class.set_nonblocking(true).unwrap();
+    let mcp_port = off_class.local_addr().unwrap().port();
+    let target = common::spawn_https(move |_| {
+        RawResponse::new(
+            302,
+            &[("location", &format!("https://mcp:{mcp_port}/"))],
+            b"",
+        )
+    });
+    let (_, resolver) = audit(
+        Script::default()
+            .answering("localhost", &[&[LOOPBACK]])
+            .answering("mcp", &[&[LOOPBACK, PUBLIC]]),
+    );
+    let ca = load_ca_file(std::path::Path::new(common::test_ca_path())).expect("the test CA");
+    let transport =
+        UreqTransport::with_resolver(UA, None, TrustConfig::new(ca), Arc::clone(&resolver));
+    let fetch = FetchHandle::over_ureq(transport, UA);
+    let url = format!("https://localhost:{}/", target.addr.port());
+    let response = fetch.fetch(
+        &url,
+        &FetchInit::default(),
+        &FetchOptions {
+            timeout: Duration::from_secs(2),
+            ..FetchOptions::default()
+        },
+    );
+    assert_eq!(target.hits().len(), 1, "the target's own redirect was read");
+    assert!(
+        off_class.accept().is_err(),
+        "an answer outside the name's class must never be contacted"
+    );
+    let error = response.error.expect("the hop is refused");
+    assert!(
+        error.starts_with("blocked: mcp is local by its name and resolved to a public address"),
+        "{error}"
     );
 }
 

@@ -33,7 +33,7 @@ use ureq::unversioned::resolver::{self, DefaultResolver, ResolvedSocketAddrs};
 use ureq::unversioned::transport::NextTimeout;
 
 use super::fetch::DEFAULT_TIMEOUT;
-use super::locality::{Locality, Resolver, SystemResolver, classify_ip, name_of};
+use super::locality::{Locality, Resolver, SystemResolver, classify_ip, classify_literal, name_of};
 
 type Answer = Result<Arc<[SocketAddr]>, String>;
 type Names = Mutex<HashMap<String, Arc<Pending>>>;
@@ -168,6 +168,9 @@ impl resolver::Resolver for ConnectResolver {
                 ))))
             }
             Some(Ok(answer)) => {
+                if let Some(refusal) = outside_its_class(host, &answer) {
+                    return Err(ureq::Error::Io(io::Error::other(refusal)));
+                }
                 for addr in answer.iter() {
                     let mut addr = *addr;
                     addr.set_port(port);
@@ -179,6 +182,38 @@ impl resolver::Resolver for ConnectResolver {
             }
         }
     }
+}
+
+/// A connection refused because a name the rules class by its shape answered with
+/// an address of another class. The class checks never saw that address, since
+/// the connection is the first to look the name up, so nothing in the answer is
+/// contacted. The transport reads it as a refusal rather than a network failure.
+#[derive(Debug)]
+pub struct OutsideItsClass(String);
+
+impl std::fmt::Display for OutsideItsClass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for OutsideItsClass {}
+
+/// What a refusal of a shape-classed name says it is, wherever it is reported.
+pub const OUTSIDE_ITS_CLASS: &str = "by its name and resolved to";
+
+fn outside_its_class(host: &str, answer: &[SocketAddr]) -> Option<OutsideItsClass> {
+    let Ok(Some(shape)) = classify_literal(host) else {
+        return None;
+    };
+    let found = answer
+        .iter()
+        .map(|addr| classify_ip(addr.ip()))
+        .find(|class| *class != shape)?;
+    Some(OutsideItsClass(format!(
+        "{host} is {shape} {OUTSIDE_ITS_CLASS} a {found} address; name the host by an \
+         address, or by a name that resolves to {shape} addresses only"
+    )))
 }
 
 fn split_host_port(host_port: &str) -> Option<(&str, u16)> {

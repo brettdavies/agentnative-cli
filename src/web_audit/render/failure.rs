@@ -9,6 +9,7 @@ use super::exit::{EXIT_COULD_NOT_CHECK, EXIT_FAILURES};
 use crate::argv::format_invocation;
 use crate::json_error::NextStep;
 use crate::spawn_env::WEB_TOKEN_ENV;
+use crate::web_audit::audit_resolver::OUTSIDE_ITS_CLASS;
 use crate::web_audit::credential::{TokenError, TokenSource};
 use crate::web_audit::fetch::trust::CaCertError;
 use crate::web_audit::registry::RETIRED_CHECKS;
@@ -176,6 +177,14 @@ pub fn ca_cert_failure(path: &Path, reason: &CaCertError) -> Failure {
     }
 }
 
+/// Why the root fetch was refused, when the target's name is classed by its shape
+/// and answered with an address of another class. Trying again changes nothing; a
+/// target named by an address, or by a name whose answer matches, does.
+pub fn answer_outside_its_class(root_error: &str) -> Option<&str> {
+    let reason = root_error.strip_prefix("blocked: ")?;
+    reason.contains(OUTSIDE_ITS_CLASS).then_some(reason)
+}
+
 /// The target could not be read as an http(s) URL at all.
 pub fn invalid_target_failure(token: &str, reason: &str) -> Failure {
     Failure {
@@ -310,6 +319,27 @@ fn failure_meaning(exit_code: i32) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_target_whose_answer_is_outside_its_class_is_refused_rather_than_retried() {
+        let refused = "blocked: mcp is local by its name and resolved to a public address; \
+                       name the host by an address, or by a name that resolves to local addresses only";
+        let reason = answer_outside_its_class(refused).expect("a refusal");
+        assert!(reason.starts_with("mcp is local by its name"), "{reason}");
+        let failure = invalid_target_failure("mcp", reason);
+        assert_eq!(failure.slug, "invalid-target");
+        assert!(
+            failure.message.contains("name the host by an address"),
+            "{}",
+            failure.message
+        );
+        for other in [
+            "blocked: could not resolve down.example",
+            "NetworkError: connection refused",
+        ] {
+            assert_eq!(answer_outside_its_class(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn a_retry_command_quotes_a_target_a_shell_would_split() {

@@ -550,7 +550,10 @@ Waits on: nothing.
 
 ### PR A2: anc, P2
 
-Waits on: PR A1 merged to spec `dev`.
+U2 ships first as its own PR, A2a (branch `feat/p2-output-depth`): it reads today's name list two levels down, which
+the current spec text allows, and moves gh from 69 to 71 on depth alone. U3 and U4 ship as A2b.
+
+Waits on (A2b): PR A1 merged to spec `dev`.
 
 ### U2. Bounded help tree
 
@@ -1206,6 +1209,8 @@ From the eng review:
   sample (U10 checks them at rescore).
 - 2026-12-11: D1 to D4 decided by agentnative-cli-prime from the evidence in Open Questions: per-MUST SHOULD spelling
   rows, all three groups split, quiet and no-pager at the top level, spec 0.9.0 with `schema_version` `0.10`.
+- 2026-12-12: A2 split (Brett): U2 ships alone as A2a within today's spec text; U3 and U4 stay parked as A2b. Spec
+  work, A1 included, is stopped while the spec repo folds into agentnative-site.
 
 ## GSTACK REVIEW REPORT
 

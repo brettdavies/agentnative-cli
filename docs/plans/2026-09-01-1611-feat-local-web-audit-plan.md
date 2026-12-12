@@ -2863,6 +2863,9 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 - 2026-12-12: C4 #298 `/cso` ended (Opus) at 857dd5b: two passes, no supported findings; the class invariant held for
   the target, the `www` sibling, declared hosts, redirects and pools. Its hardening note (a shape-classed Local name
   whose answer is public was fetched from a local target) is fixed in #298: such a name is refused at connect.
+- 2026-12-12: C8 #291 round 1 started (Opus) at 1a98274: `/compound-engineering:ce-code-review`, `/devex-review`, and
+  `/cso` on its diff (budget 1800; invariant: no request leaves the target's address class or the hosts the user named,
+  and `--no-external-dns` withholds every lookup it says it does). Its README states the proxy resolution behaviour.
 
 ## GSTACK REVIEW REPORT
 

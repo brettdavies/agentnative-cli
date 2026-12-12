@@ -25,7 +25,7 @@ use agentnative::web_audit::scorecard::to_wire_json;
 use common::corpus::{Case, Golden, corpus_dir, load_cases, replay};
 use common::ledger::{
     compare_with_ledger, corpus_divergences, divergences_against, divergences_of, golden_text,
-    load_ledger,
+    load_ledger, reproduced_case,
 };
 use std::sync::Arc;
 
@@ -185,11 +185,7 @@ fn the_fetch_parity_scenarios_are_present_and_green() {
 /// comparison the suite runs.
 #[test]
 fn a_mutated_golden_fails_the_comparison() {
-    let cases = load_cases();
-    let case = cases
-        .iter()
-        .find(|c| c.name == "run-healthy")
-        .expect("the healthy whole-run scenario");
+    let case = &reproduced_case();
     let golden = golden_text(&case.name);
     let spec = format!("\"spec_version\": \"{}\"", case.scenario.spec_version);
     let mutated = golden.replacen(&spec, "\"spec_version\": \"0.0.0\"", 1);
@@ -206,11 +202,7 @@ fn a_mutated_golden_fails_the_comparison() {
 
 #[test]
 fn a_field_only_the_engine_writes_is_a_divergence() {
-    let cases = load_cases();
-    let case = cases
-        .iter()
-        .find(|c| c.name == "run-healthy")
-        .expect("the healthy whole-run scenario");
+    let case = &reproduced_case();
     let mut golden: serde_json::Value =
         serde_json::from_str(&golden_text(&case.name)).expect("golden JSON");
     golden

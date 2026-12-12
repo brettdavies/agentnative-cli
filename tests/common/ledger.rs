@@ -19,7 +19,7 @@ use agentnative::web_audit::scorecard::to_wire_json;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::corpus::{Case, Golden, corpus_dir, replay};
+use super::corpus::{Case, Golden, corpus_dir, load_cases, replay};
 
 /// The element key an unreachable-outcome mismatch is recorded under.
 pub const UNREACHABLE: &str = "unreachable";
@@ -120,6 +120,15 @@ pub fn golden_text(name: &str) -> String {
             .join("scorecard.json"),
     )
     .expect("a golden scorecard")
+}
+
+/// The first scored scenario the engine reproduces in every element, so a
+/// test that edits its golden sees only the edit.
+pub fn reproduced_case() -> Case {
+    load_cases()
+        .into_iter()
+        .find(|c| matches!(c.golden, Golden::Scorecard(_)) && divergences_of(c).is_empty())
+        .expect("a scored scenario the engine reproduces")
 }
 
 /// A ledger key.

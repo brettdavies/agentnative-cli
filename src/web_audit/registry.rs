@@ -268,11 +268,13 @@ mod tests {
 
     #[test]
     fn remediation_is_one_to_one_and_sorted() {
-        assert!(
-            remediation_for("well-known-mcp-card").is_none()
-                && remediation_for("ai-catalog").is_none(),
-            "a retired id whose fix page anc.dev redirects to its successor's has no entry"
-        );
+        assert!(!RETIRED_CHECKS.is_empty(), "the registry retires no check");
+        for (retired, _) in RETIRED_CHECKS {
+            assert!(
+                remediation_for(retired).is_none(),
+                "{retired}: a retired id whose fix page anc.dev redirects to its successor's has no entry"
+            );
+        }
         assert_eq!(REMEDIATION.len(), CHECKS.len());
         for c in CHECKS {
             let r = remediation_for(c.id).unwrap_or_else(|| panic!("{}: no remediation", c.id));

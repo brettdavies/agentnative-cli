@@ -66,6 +66,11 @@ fn json_body(value: Value) -> MockResponse {
     )
 }
 
+/// The mock URL of a site path, with or without its leading slash.
+fn site_path(path: &str) -> String {
+    format!("{BASE}{}", path.trim_start_matches('/'))
+}
+
 fn probe_rule(id: &str) -> MockRule {
     MockRule::new("GET", &format!("{BASE}__probe/{id}"))
 }
@@ -164,15 +169,9 @@ fn stand_in_handlers() -> Arc<HandlerSet> {
 fn healthy_rules() -> Vec<MockRule> {
     vec![
         MockRule::new("GET", BASE).response(html(200)),
-        MockRule::new(
-            "GET",
-            &format!(
-                "{BASE}{}",
-                MCP_DISCOVERY.well_known[0].trim_start_matches('/')
-            ),
-        )
-        .response(json_body(json!({ "mcp_endpoint": "/mcp" }))),
-        MockRule::new("POST", &format!("{BASE}mcp"))
+        MockRule::new("GET", &site_path(MCP_DISCOVERY.well_known[0]))
+            .response(json_body(json!({ "mcp_endpoint": "/mcp" }))),
+        MockRule::new("POST", &site_path("/mcp"))
             .body_contains("notifications/initialized")
             .response(MockResponse::ok(202, &[], b"")),
         probe_rule("llms-txt").response(json_body(json!({
@@ -374,24 +373,30 @@ fn a_healthy_target_runs_both_waves_into_a_full_scorecard() {
 
 #[test]
 fn unmet_antecedents_cascade_and_absent_mays_become_optional() {
-    let rules = vec![
-        MockRule::new("GET", BASE).response(html(200)),
-        MockRule::new("GET", &format!("{BASE}.well-known/mcp.json")).response(MockResponse::ok(
-            404,
-            &[],
-            b"",
-        )),
-        MockRule::new("GET", &format!("{BASE}.well-known/mcp/server-card.json"))
-            .response(MockResponse::ok(404, &[], b"")),
-        MockRule::new("POST", &format!("{BASE}mcp")).response(MockResponse::ok(404, &[], b"")),
-        MockRule::new("POST", &format!("{BASE}sse")).response(MockResponse::ok(404, &[], b"")),
-        MockRule::new("POST", &format!("{BASE}message")).response(MockResponse::ok(404, &[], b"")),
-        probe_rule("robots").response(MockResponse::ok(404, &[], b"")),
-        probe_rule("llms-txt").response(MockResponse::ok(404, &[], b"")),
-        probe_rule("openapi").response(MockResponse::ok(404, &[], b"")),
-        probe_rule("oauth-discovery").response(MockResponse::ok(404, &[], b"")),
-        probe_rule("security-txt").response(MockResponse::ok(404, &[], b"")),
-    ];
+    let not_found = || MockResponse::ok(404, &[], b"");
+    let mut rules = vec![MockRule::new("GET", BASE).response(html(200))];
+    rules.extend(
+        MCP_DISCOVERY
+            .well_known
+            .iter()
+            .map(|path| MockRule::new("GET", &site_path(path)).response(not_found())),
+    );
+    rules.extend(
+        MCP_DISCOVERY
+            .common_paths
+            .iter()
+            .map(|path| MockRule::new("POST", &site_path(path)).response(not_found())),
+    );
+    rules.extend(
+        [
+            "robots",
+            "llms-txt",
+            "openapi",
+            "oauth-discovery",
+            "security-txt",
+        ]
+        .map(|id| probe_rule(id).response(not_found())),
+    );
     let transport = Arc::new(MockTransport::new(rules, html(200)));
     let report = complete(run_web_audit(input(transport, stand_in_handlers())));
 

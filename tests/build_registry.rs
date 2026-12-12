@@ -255,8 +255,9 @@ fn vendored_remediation_is_one_to_one() {
         .expect("vendored remediation normalizes");
     let has = |id: &str| rem.iter().any(|r| r.id == id);
     assert!(ids.iter().all(|id| has(id)), "every check has an entry");
+    assert!(!retired.is_empty(), "the registry retires no check");
     assert!(
-        !has("well-known-mcp-card") && !has("ai-catalog"),
+        retired.iter().all(|id| !has(id)),
         "a retired id whose fix page redirects to its successor's has no entry"
     );
     assert_eq!(rem.len(), ids.len());

@@ -7,9 +7,10 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::corpus::{Case, load_cases};
+use common::corpus::Case;
 use common::ledger::{
     ROW, compare_with_ledger, divergences_against, element, golden_text, parse_ledger,
+    reproduced_case,
 };
 use serde_json::{Value, json};
 
@@ -40,20 +41,13 @@ fn a_ledgered_divergence_is_not_a_problem() {
     assert!(compare_with_ledger(&actual, &ledger, |_| true).is_empty());
 }
 
-fn healthy_case() -> Case {
-    load_cases()
-        .into_iter()
-        .find(|c| c.name == "run-healthy")
-        .expect("the healthy whole-run scenario")
-}
-
-fn healthy_golden() -> Value {
-    serde_json::from_str(&golden_text("run-healthy")).expect("golden JSON")
+fn golden_of(case: &Case) -> Value {
+    serde_json::from_str(&golden_text(&case.name)).expect("golden JSON")
 }
 
 /// The golden's first row's id, and the golden with `edit` applied to its rows.
-fn golden_with_rows(edit: impl FnOnce(&mut Vec<Value>)) -> (String, String) {
-    let mut golden = healthy_golden();
+fn golden_with_rows(case: &Case, edit: impl FnOnce(&mut Vec<Value>)) -> (String, String) {
+    let mut golden = golden_of(case);
     let rows = golden["results"].as_array_mut().expect("result rows");
     let id = rows[0]["id"].as_str().expect("a row id").to_string();
     edit(rows);
@@ -62,31 +56,36 @@ fn golden_with_rows(edit: impl FnOnce(&mut Vec<Value>)) -> (String, String) {
 
 #[test]
 fn a_row_only_the_engine_writes_is_a_divergence() {
-    let (id, golden) = golden_with_rows(|rows| {
+    let case = reproduced_case();
+    let (id, golden) = golden_with_rows(&case, |rows| {
         rows.remove(0);
     });
-    assert!(divergences_against(&healthy_case(), &golden).contains(&format!("{ROW}{id}")));
+    assert!(divergences_against(&case, &golden).contains(&format!("{ROW}{id}")));
 }
 
 #[test]
 fn a_row_only_the_golden_holds_is_a_divergence() {
-    let (_, golden) =
-        golden_with_rows(|rows| rows.push(json!({ "id": "no-such-check", "status": "pass" })));
-    assert!(divergences_against(&healthy_case(), &golden).contains(&format!("{ROW}no-such-check")));
+    let case = reproduced_case();
+    let (_, golden) = golden_with_rows(&case, |rows| {
+        rows.push(json!({ "id": "no-such-check", "status": "pass" }))
+    });
+    assert!(divergences_against(&case, &golden).contains(&format!("{ROW}no-such-check")));
 }
 
 #[test]
 fn a_row_whose_status_moved_is_a_divergence() {
-    let (id, golden) = golden_with_rows(|rows| rows[0]["status"] = json!("moved"));
-    assert!(divergences_against(&healthy_case(), &golden).contains(&format!("{ROW}{id}")));
+    let case = reproduced_case();
+    let (id, golden) = golden_with_rows(&case, |rows| rows[0]["status"] = json!("moved"));
+    assert!(divergences_against(&case, &golden).contains(&format!("{ROW}{id}")));
 }
 
 #[test]
 fn a_field_only_the_golden_holds_is_a_divergence() {
-    let mut golden = healthy_golden();
+    let case = reproduced_case();
+    let mut golden = golden_of(&case);
     golden["no_such_field"] = json!(1);
     let text = serde_json::to_string_pretty(&golden).unwrap();
-    assert!(divergences_against(&healthy_case(), &text).contains("no_such_field"));
+    assert!(divergences_against(&case, &text).contains("no_such_field"));
 }
 
 const PIN: &str = "0123456789abcdef0123456789abcdef01234567";

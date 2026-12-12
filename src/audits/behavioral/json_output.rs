@@ -2,7 +2,7 @@ use crate::anc_toml::JSON_PROBE_KEY;
 use crate::audit::Audit;
 use crate::audits::behavioral::declared_probe::audit_declared_probe;
 use crate::audits::behavioral::output_flags::{self, Declared};
-use crate::audits::behavioral::subcommand_help::should_skip;
+use crate::audits::behavioral::subcommand_help::{HelpTree, Reach};
 use crate::project::Project;
 use crate::runner::{BinaryRunner, HelpOutput, RunStatus};
 use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence, Verdict};
@@ -97,62 +97,48 @@ fn detect_json_output(runner: &BinaryRunner, project: &Project) -> Detected {
     if declared.is_empty() {
         // Most CLIs (gh, kubectl, cargo) put --output on subcommands, not
         // top-level.
-        probe_subcommands(runner, help)
+        read_tree(runner, help)
     } else {
         validate_json_output(runner, &[], &declared)
     }
 }
 
-/// Probe each top-level subcommand from the shared help parse for an output flag.
-///
-/// Most CLI frameworks (clap, cobra, argparse) list subcommands under a "Commands:"
-/// or "Subcommands:" section, and hand-written help under `... commands:`; the
-/// shared parser reads all of them.
-fn probe_subcommands(runner: &BinaryRunner, help: &HelpOutput) -> Detected {
-    let subcommands = subcommands_to_probe(help);
-    if subcommands.is_empty() {
-        return Detected::Settled(AuditStatus::OptOut(noting_near_miss(
-            help,
-            format!(
-                "no option definition in --help declares {}, the flags this requirement \
-                 accepts; a flag named only in a usage line does not count.",
-                output_flags::accepted_prose(),
-            ),
-        )));
-    }
-
-    let mut read: Vec<(String, HelpOutput)> = Vec::new();
-    for subcmd in &subcommands {
-        let sub_help = runner.run(&[subcmd, "--help"], &[]);
-        if sub_help.status != RunStatus::Ok {
-            continue;
-        }
-        let sub_help = HelpOutput::from_raw(format!("{}{}", sub_help.stdout, sub_help.stderr));
-        let declared = output_flags::declared(&sub_help);
+/// Read the help tree below the top-level help for an output flag, and
+/// validate the first help that declares one.
+fn read_tree(runner: &BinaryRunner, help: &HelpOutput) -> Detected {
+    let mut tree = HelpTree::new(runner, help);
+    let mut notes = String::new();
+    while let Some(read) = tree.next() {
+        let declared = output_flags::declared(&read.help);
         if !declared.is_empty() {
-            return validate_json_output(runner, &[subcmd], &declared);
+            let path: Vec<&str> = read.path.iter().map(String::as_str).collect();
+            return match validate_json_output(runner, &path, &declared) {
+                Detected::Unverified(evidence) => {
+                    Detected::Unverified(format!("{evidence}{}", tree.reach().unanswered_note()))
+                }
+                settled => settled,
+            };
         }
-        read.push((subcmd.to_string(), sub_help));
+        if let Some(note) = output_flags::near_miss_note(&read.help) {
+            notes.push_str(&format!(" In `{}`, {note}", read.path.join(" ")));
+        }
     }
 
+    let reach = tree.reach();
+    let place = if *reach == Reach::default() {
+        "--help".to_string()
+    } else {
+        format!("{},", reach.where_read())
+    };
     let message = noting_near_miss(
         help,
         format!(
-            "no option definition in --help, or in the --help of the {} subcommand{} read, \
-             declares {}, the flags this requirement accepts; a flag named only in a usage line \
-             does not count.",
-            read.len(),
-            if read.len() == 1 { "" } else { "s" },
+            "no option definition in {place} declares {}, the flags this requirement accepts; a \
+             flag named only in a usage line does not count{}.",
             output_flags::accepted_prose(),
+            reach.unanswered_note(),
         ),
     );
-    let notes: String = read
-        .iter()
-        .filter_map(|(name, sub_help)| {
-            let note = output_flags::near_miss_note(sub_help)?;
-            Some(format!(" In `{name}`, {note}"))
-        })
-        .collect();
     Detected::Settled(AuditStatus::OptOut(format!("{message}{notes}")))
 }
 
@@ -162,18 +148,6 @@ fn noting_near_miss(help: &HelpOutput, message: String) -> String {
         Some(note) => format!("{message} {note}"),
         None => message,
     }
-}
-
-/// Top-level subcommand names worth probing for an output flag: the shared
-/// parser's names minus the built-ins (`help`, shell completions) that the
-/// subcommand-help helper skips. `help` in particular echoes top-level help,
-/// so probing it could move this row on a tool that has no output flag.
-fn subcommands_to_probe(help: &HelpOutput) -> Vec<&str> {
-    help.subcommands()
-        .iter()
-        .map(String::as_str)
-        .filter(|name| !should_skip(name))
-        .collect()
 }
 
 /// Try safe subcommands with the declared flags to validate actual JSON output.
@@ -808,28 +782,5 @@ esac
             "expected OptOut, got {:?}",
             result.status
         );
-    }
-
-    #[test]
-    fn subcommands_to_probe_clap_format_drops_help() {
-        let help = HelpOutput::from_raw(
-            "Usage: mycli [COMMAND]\n\nCommands:\n  audit   Run audits\n  list    List items\n  help    Print help\n\nOptions:\n  -h, --help  Print help\n",
-        );
-        assert_eq!(subcommands_to_probe(&help), ["audit", "list"]);
-    }
-
-    #[test]
-    fn subcommands_to_probe_empty_without_a_command_block() {
-        let help =
-            HelpOutput::from_raw("Usage: mycli [OPTIONS]\n\nOptions:\n  -h, --help  Print help\n");
-        assert!(subcommands_to_probe(&help).is_empty());
-    }
-
-    #[test]
-    fn subcommands_to_probe_hand_written_block() {
-        let help = HelpOutput::from_raw(
-            "Usage: tool [options]\n\nCommon commands:\n  tool          Launch\n  tool run      Execute\n  tool build    Compile\n  tool completion zsh  Shell completions\n",
-        );
-        assert_eq!(subcommands_to_probe(&help), ["run", "build"]);
     }
 }

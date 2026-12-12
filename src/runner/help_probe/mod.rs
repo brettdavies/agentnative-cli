@@ -261,6 +261,16 @@ impl HelpOutput {
             .filter(|summary| !summary.is_empty())
     }
 
+    /// Whether the usage block names a command placeholder, the mark of a
+    /// command group. Only the usage block is read, because a description
+    /// or an example can name `<command>` on a command that has none.
+    pub fn usage_names_command(&self) -> bool {
+        usage_block(&self.raw)
+            .iter()
+            .flat_map(|line| line.split_whitespace())
+            .any(is_command_placeholder)
+    }
+
     /// The paragraph of prose the help opens with, the tool's own words for
     /// what it is. `None` when the help opens with no prose.
     pub fn description(&self) -> Option<String> {
@@ -374,6 +384,59 @@ fn usage_tool_name(raw: &str) -> Option<String> {
             .then(|| name.to_string());
     }
     None
+}
+
+/// The usage synopsis as a block: from the first `usage` heading, in any case
+/// and with or without a colon, to the first blank line after its first
+/// synopsis line. gh prints a bare `USAGE` over `gh auth <command> [flags]`,
+/// cobra prints `rclone config [flags]` and `rclone config [command]` on two
+/// lines, and `go help` puts a blank line between the heading and the
+/// synopsis, so blank lines directly under a bare heading are skipped. A
+/// heading that carries the synopsis (`Usage: cargo [OPTIONS] [COMMAND]`)
+/// opens the block with that synopsis.
+fn usage_block(raw: &str) -> Vec<String> {
+    let shown = flags::normalize(raw);
+    let mut lines = shown.lines();
+    let mut block: Vec<String> = Vec::new();
+    let Some(first) = lines.by_ref().find_map(|line| usage_heading(line.trim())) else {
+        return block;
+    };
+    if !first.is_empty() {
+        block.push(first.to_string());
+    }
+    for line in lines {
+        let text = line.trim();
+        if text.is_empty() {
+            if block.is_empty() {
+                continue;
+            }
+            break;
+        }
+        block.push(text.to_string());
+    }
+    block
+}
+
+/// The synopsis a usage heading carries, `""` for a bare heading; `None` for
+/// any other line.
+fn usage_heading(trimmed: &str) -> Option<&str> {
+    let bare = trimmed.strip_suffix(':').unwrap_or(trimmed);
+    if bare.eq_ignore_ascii_case("usage") {
+        return Some("");
+    }
+    let (label, rest) = trimmed.split_once(':')?;
+    label.eq_ignore_ascii_case("usage").then(|| rest.trim())
+}
+
+/// A command placeholder as a usage synopsis writes one: `<command>`,
+/// `[command]`, `<subcommand>` in any case, or a bare all-caps `COMMAND`.
+fn is_command_placeholder(token: &str) -> bool {
+    let inner = token
+        .trim_start_matches(['<', '['])
+        .trim_end_matches(['>', ']', '.']);
+    let bracketed = inner.len() < token.trim_end_matches('.').len();
+    let named = inner.eq_ignore_ascii_case("command") || inner.eq_ignore_ascii_case("subcommand");
+    named && (bracketed || !inner.chars().any(char::is_lowercase))
 }
 
 /// A block header is any line ending in `:` that carries `commands` or
@@ -940,6 +1003,108 @@ Options:
         );
         assert!(help.command_blocks().is_empty());
         assert!(help.subcommands().is_empty());
+    }
+
+    /// A help, and whether its usage block names a command placeholder.
+    const USAGE_PLACEHOLDERS: &[(&str, &str, bool)] = &[
+        (
+            "gh 2.107.0 auth --help: a bare USAGE heading",
+            "Authenticate gh and git with GitHub\n\nUSAGE\n  gh auth <command> [flags]\n\nAVAILABLE COMMANDS\n  login:         Log in to a GitHub account\n",
+            true,
+        ),
+        (
+            "rclone 1.76.1 config --help: the placeholder on cobra's second usage line",
+            "Enter an interactive configuration session where you can setup new\nremotes and manage existing ones.\n\nUsage:\n  rclone config [flags]\n  rclone config [command]\n\nAvailable commands:\n  create      Create a new remote with name, type and options.\n",
+            true,
+        ),
+        (
+            "go 1.27.5 help: a blank line between the heading and the synopsis",
+            "Go is a tool for managing Go source code.\n\nUsage:\n\n\tgo <command> [arguments]\n\nThe commands are:\n\n\tbug         start a bug report\n",
+            true,
+        ),
+        (
+            "uv 0.13.14 pip --help",
+            "Manage Python packages with a pip-compatible interface\n\nUsage: uv pip [OPTIONS] <COMMAND>\n\nCommands:\n  compile    Compile a `requirements.in` file\n",
+            true,
+        ),
+        (
+            "docker 29.8.2 compose --help: a bare COMMAND",
+            "Usage:  docker compose [OPTIONS] COMMAND\n\nDefine and run multi-container applications with Docker\n",
+            true,
+        ),
+        (
+            "sqlite-utils 4.2.2 --help: click's COMMAND [ARGS]...",
+            "Usage: sqlite-utils [OPTIONS] COMMAND [ARGS]...\n\n  Commands for interacting with a SQLite database\n",
+            true,
+        ),
+        (
+            "npm 11.16.0 run --help: a script named <command>, and no command list",
+            "Run arbitrary package scripts\n\nUsage:\nnpm run <command> [-- <args>]\n\nOptions:\n[--if-present] [--ignore-scripts]\n",
+            true,
+        ),
+        (
+            "bun 1.4.5 run --help: a file or script",
+            "Usage: bun run [flags] <file or script>\n\nFlags:\n      --silent                        Don't print the script command\n",
+            false,
+        ),
+        (
+            "deno 2.9.9 deploy --help: the usage block runs into a version line",
+            "Usage:   deno deploy [root-path]\nVersion: 0.0.9909\n\nDescription:\n\n  Interact with Deno Deploy\n",
+            false,
+        ),
+        (
+            "a leaf in gh's shape",
+            "List pull requests in a GitHub repository.\n\nUSAGE\n  gh pr list [flags]\n\nFLAGS\n      --json fields   Output JSON with the specified fields\n",
+            false,
+        ),
+        (
+            "<command> in the description, not the usage block",
+            "Run a <command> from package.json\n\nUsage: tool run [flags] <script>\n\nCommands:\n  build    Run the build script\n",
+            false,
+        ),
+        (
+            "<command> in an example below the usage block",
+            "Usage: tool exec [flags] <file>\n\nExamples:\n  tool exec <command>\n",
+            false,
+        ),
+        (
+            "a lowercase command word is not a placeholder",
+            "Usage: tool command add [flags]\n",
+            false,
+        ),
+        (
+            "no usage block",
+            "Options:\n  -h, --help  Print help\n",
+            false,
+        ),
+    ];
+
+    #[test]
+    fn a_usage_block_names_a_command_placeholder_only_inside_the_block() {
+        let misread: Vec<String> = USAGE_PLACEHOLDERS
+            .iter()
+            .filter(|(_, help, names)| HelpOutput::from_raw(*help).usage_names_command() != *names)
+            .map(|(what, _, names)| format!("{what}: expected {names}"))
+            .collect();
+        assert!(misread.is_empty(), "{misread:#?}");
+    }
+
+    #[test]
+    fn a_usage_block_ends_at_the_first_blank_line_after_its_synopsis() {
+        assert_eq!(
+            usage_block("Usage:\n\n\tgo <command> [arguments]\n\nThe commands are:\n"),
+            ["go <command> [arguments]"]
+        );
+        assert_eq!(
+            usage_block(
+                "Usage: cargo [+toolchain] [OPTIONS] [COMMAND]\n       cargo -Zscript <MANIFEST_RS>\n\nOptions:\n"
+            ),
+            [
+                "cargo [+toolchain] [OPTIONS] [COMMAND]",
+                "cargo -Zscript <MANIFEST_RS>"
+            ]
+        );
+        assert!(usage_block("Usage of tool:\n  -format string\n").is_empty());
     }
 
     #[test]

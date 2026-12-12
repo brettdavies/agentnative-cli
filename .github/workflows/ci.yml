@@ -234,6 +234,17 @@ jobs:
         if: github.event_name == 'pull_request'
         run: scripts/smoke-web-audit.sh
 
+      # The test profile always unwinds, so only a release-profile build can
+      # show that a handler panic costs that one row and not the run. The
+      # dependencies are the ones the release build above just compiled.
+      - name: Build release with a run and a handler that panic on request
+        if: github.event_name == 'pull_request'
+        run: cargo build --release --features web,panic-probe
+
+      - name: A panic in a release build still ends in a scorecard or an envelope
+        if: github.event_name == 'pull_request'
+        run: scripts/smoke-web-audit.sh target/release/anc --panic-probe
+
   # Deletes the superseded rust-cache entries a manifest or lockfile change
   # leaves on this ref. It needs every job that saves a cache in a warm run, so
   # it runs after their saves.

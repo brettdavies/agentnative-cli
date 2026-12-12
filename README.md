@@ -909,9 +909,10 @@ line and the usage, or, under `--output json`, an envelope whose reason is `path
 
 On `anc web`, a target that is invalid, not https, unreachable, or serving an untrusted or rejected certificate also
 exits 3, and so does a check the deadline cut short. That separates "nothing could be audited" from "the site has
-failures", which is the distinction a CI gate needs.
-`anc web <target> --check <id>` returns the same table for one row, so `3` there means the check could not run or does
-not apply to that site.
+failures", which is the distinction a CI gate needs. `anc web <target> --check <id>` returns the same table for one row,
+so `3` there means the check could not run or does not apply to that site. A bug in anc lands here too: a check whose
+handler panics reports an `error` row and the run finishes, and a panic anywhere else ends the run at exit 3 with a
+`panic` error.
 
 ### Errors under `--output json`
 
@@ -931,17 +932,18 @@ and `anc skill update` print theirs on stdout instead, with the reason in `reaso
 | `add-ca-cert`     | `template`: the same `anc web` target with `--ca-cert <FILE>`, the server CA's PEM file                                                                                         | `untrusted-certificate`                                                                                                                                                                                                                                                          |
 | `fix-environment` | `command`: the failed host's `anc skill` command, to run once the change `message` names is made, such as setting `HOME`, installing `curl`, or making a directory writable     | `home-not-set`, `curl-not-found`, `destination-not-empty`, `destination-is-file`, `write-failed`, an `app-error` at one `anc skill` host (such as an unreadable destination), and any other `curl` exit on `record-unreadable` or `download-failed`, such as a TLS trust failure |
 | `report-issue`    | `command`: the failed host's `anc skill` command, to run once the hosted package is fixed or `anc` upgraded; `docs` is the site's issue tracker                                 | `record-invalid`, `digest-mismatch`, `package-invalid`, and a redirect `curl` refused (exit 47)                                                                                                                                                                                  |
+| `report-bug`      | `command`, or after `--token-stdin` a `template`: the same invocation with `--verbose`; `docs` is this repository's issue tracker                                               | `panic`                                                                                                                                                                                                                                                                          |
 
 A step carries `command`, runnable as printed, or `template`, whose placeholder you fill; never both. `docs` links the
-README section that explains the error, or, on `report-issue`, the issue tracker to report it on. The offending input is
-echoed beside the reason: `path` for `path-not-found`, `path-not-executable`, and `write-failed`, `command` for
-`command-not-found`, `bin` for `unknown-bin` and `bin-needs-directory`, and `argument`
-and `value` for parse errors when the parser reports them and for every `anc web` error, where `value` is the target
-(the URL probed, for `target-unreachable`, `untrusted-certificate`, and `invalid-certificate`), the `--check` id, or the
+README section that explains the error, or, on `report-issue` and `report-bug`, the issue tracker to report it on. The
+offending input is echoed beside the reason: `path` for `path-not-found`, `path-not-executable`, and `write-failed`,
+`command` for `command-not-found`, `bin` for `unknown-bin` and `bin-needs-directory`, and `argument` and `value` for
+parse errors when the parser reports them and for every `anc web` error but `panic`, where `value` is the target (the
+URL probed, for `target-unreachable`, `untrusted-certificate`, and `invalid-certificate`), the `--check` id, or the
 `--ca-cert` file. An `unknown-check` for a retired id also carries `successor`, the id of the check that replaced it. An
-`app-error` at one `anc skill` host names that `host`, and the `path` it could not read when there is one. A
-token error names `ANC_WEB_TOKEN` or `--token-stdin` as its `argument`, and its `value` is never the token: empty, or
-`[redacted]` for a token that was read.
+`app-error` at one `anc skill` host names that `host`, and the `path` it could not read when there is one. A token error
+names `ANC_WEB_TOKEN` or `--token-stdin` as its `argument`, and its `value` is never the token: empty, or `[redacted]`
+for a token that was read.
 
 ### Shell Completions
 

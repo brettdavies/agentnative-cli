@@ -472,7 +472,7 @@ const READ_GRACE: Duration = Duration::from_millis(500);
 /// take before the pipe ends.
 struct OutputReader {
     read: Arc<Mutex<Vec<u8>>>,
-    ended: mpsc::Receiver<()>,
+    ended: mpsc::Receiver<std::thread::Result<()>>,
 }
 
 impl OutputReader {
@@ -483,18 +483,24 @@ impl OutputReader {
         let (end, ended) = mpsc::channel();
         let into = Arc::clone(&read);
         std::thread::spawn(move || {
-            read_into(handle, cap, &into);
-            let _ = end.send(());
+            let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                read_into(handle, cap, &into)
+            }));
+            let _ = end.send(read);
         });
         Self { read, ended }
     }
 
     /// What was read when the reader stopped, or at `deadline` if it has
-    /// not. A reader still running is left to its pipe.
+    /// not. A reader still running is left to its pipe, and one that panicked
+    /// raises its panic here rather than reading as short output.
     fn take(self, deadline: Instant) -> Vec<u8> {
-        let _ = self
+        let ended = self
             .ended
             .recv_timeout(deadline.saturating_duration_since(Instant::now()));
+        if let Ok(read) = ended {
+            crate::panics::raise(read);
+        }
         std::mem::take(&mut *self.read.lock().expect("mutex poisoned"))
     }
 }
@@ -541,6 +547,24 @@ fn capped_text(mut buf: Vec<u8>) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct PanickingRead;
+
+    impl std::io::Read for PanickingRead {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            panic!("reader bug")
+        }
+    }
+
+    #[test]
+    fn a_reader_that_panics_raises_its_panic_rather_than_reading_short() {
+        let reader = OutputReader::spawn(Some(PanickingRead), 16);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let caught =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reader.take(deadline)));
+        let payload = caught.expect_err("the panic reaches the caller");
+        assert_eq!(crate::panics::panic_message(&*payload), "reader bug");
+    }
 
     fn read_capped(handle: Option<impl std::io::Read>) -> (String, bool) {
         let out = Mutex::new(Vec::new());

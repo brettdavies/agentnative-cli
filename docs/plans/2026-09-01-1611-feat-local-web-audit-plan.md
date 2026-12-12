@@ -2944,6 +2944,13 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   `--ca-cert`, and a failed handshake's hint still said to check the server is running. `/devex-review` ran the binary
   against live servers: error messages 6/10, 8/10 with the fixes; a stale root's `untrusted-certificate` message carries
   no evidence, the `retry` doc overstates `--verbose`, and the README exit-code paragraph omits `invalid-certificate`.
+- 2026-12-12: C8 #291 `/compound-engineering:ce-code-review` round 1 ended (Opus, 21 min) at 1a98274: ready with fixes,
+  1 P1: the Windows `InvalidFilename` path error printed a target's password, fixed. P2s: the misrouted-flag hint's
+  scanner drifted from routing's, AGENTS.md's exit codes and routing, the hint dropping typed flags (fixed), and a bare
+  sibling's next step losing the scheme it needs to route; three P3s. A round 2 reviews the P1 fix alone.
+- 2026-12-12: C8 #291 `/cso` ended partial in both passes (Opus): no supported findings; dependencies and `ci.yml` were
+  not assessed, because the helper caps a code-only run at 600 s and the completion pass ran out. Two scoped passes on
+  the pushed head cover them: `--supply-chain` (Cargo.toml, Cargo.lock, deny.toml) and `--infra` (`ci.yml`).
 
 ## GSTACK REVIEW REPORT
 

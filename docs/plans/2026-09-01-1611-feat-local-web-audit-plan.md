@@ -2891,6 +2891,13 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   findings, the invariant held on every path checked. It covered the rust-cache key (no token-holding job restores
   `prepare`'s entry, and publish restores none) and the bump PR's own CI (site files are data only; no `pull_request`
   workflow reads a repo secret). Not covered: zizmor (no scanner profile); the `@main` reusables were read at d2a43ed.
+- 2026-12-12: C2 #293 `/compound-engineering:ce-code-review` round 1 ended (Opus): ready with fixes, 0 P0/P1, 7 P2, 6 P3
+  (three report-only). In scope: `scripts/SYNCS.md` had reverted the spec and backport rows #350 and #358 fixed; with
+  `WEB_AUDIT_SITE_REPO` set the gate read a local clone's `dev` without fetching, so the gate now always clones from
+  `WEB_AUDIT_SITE_REMOTE_URL`; a failed fetch of an off-`dev` old pin published a port-needed bump; three tests stayed
+  green with their guard removed; `RELEASES.md`'s release build omitted `--features web`. Its unconfirmed residual
+  (publish not checking the base is on `dev`) was traced by `/cso`: Decide fixes that output before any test runs. With
+  no P0 or P1 there is no second round.
 
 ## GSTACK REVIEW REPORT
 

@@ -104,7 +104,7 @@ fn main() {
             2
         }
         Err(panic) => {
-            let message = describe(&*panic);
+            let message = format!("anc {ANC_VERSION} panicked: {}", describe(&*panic));
             let step = json_error::NextStep::report_bug(rerun, token_on_stdin);
             if json_mode {
                 let envelope = json_error::render_error(
@@ -118,7 +118,7 @@ fn main() {
             } else {
                 let run_it = step.command.or(step.template).unwrap_or_default();
                 eprintln!(
-                    "error: anc panicked: {message}\nThis is a bug in anc. Run `{run_it}` and report what it prints at {}",
+                    "error: {message}\nThis is a bug in anc. Run `{run_it}` and report what it prints at {}",
                     json_error::ISSUE_TRACKER
                 );
             }

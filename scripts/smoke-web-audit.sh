@@ -253,7 +253,7 @@ fi
 printf 'panic in %s: exit %s, %s rows, its row: %s\n' "$probe_id" "$code" "$rows" "$row"
 
 probe_run run --output json
-if ! jaq -e '.error == "panic" and .exit_code == 3 and (.message | startswith("panic probe in run (src/panics.rs:"))
+if ! jaq -e '.error == "panic" and .exit_code == 3 and (.message | test("^anc [^ ]+ panicked: panic probe in run [(]src/panics.rs:"))
   and .next_step.action == "report-bug" and (.next_step.command | startswith("anc --verbose "))' \
   <"$stderr_log" >/dev/null; then
   printf 'error: a panic in the run left no error envelope on stderr:\n' >&2
@@ -263,7 +263,7 @@ fi
 printf 'panic in the run, JSON: exit %s, envelope on stderr\n' "$code"
 
 probe_run run
-if ! grep -q 'error: anc panicked: panic probe in run' "$stderr_log"; then
+if ! grep -Eq 'error: anc [^ ]+ panicked: panic probe in run' "$stderr_log"; then
   printf 'error: a panic in the run named no error in text mode:\n' >&2
   sed 's/^/  /' "$stderr_log" >&2
   exit 1

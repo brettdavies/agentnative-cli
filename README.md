@@ -910,16 +910,21 @@ line and the usage, or, under `--output json`, an envelope whose reason is `path
 On `anc web`, a target that is invalid, not https, unreachable, or serving an untrusted or rejected certificate also
 exits 3, and so does a check the deadline cut short. That separates "nothing could be audited" from "the site has
 failures", which is the distinction a CI gate needs. `anc web <target> --check <id>` returns the same table for one row,
-so `3` there means the check could not run or does not apply to that site. A bug in anc lands here too: a check whose
-handler panics reports an `error` row and the run finishes, and a panic anywhere else ends the run at exit 3 with a
-`panic` error.
+so `3` there means the check could not run or does not apply to that site.
+
+A bug in anc exits 3 too. On `anc web`, a check whose handler panics reports an `error` row and the run finishes. On
+`anc audit`, an audit that panics reports an `error` row and the run finishes, except in a debug build, which ends the
+run; a panic while parsing source files, a pass every source audit shares, ends the run. A panic anywhere else ends the
+run at exit 3 with a `panic` error.
 
 ### Errors under `--output json`
 
 Every error prints one JSON envelope on stderr: `kind` (`usage` or `runtime`), `error` (a stable kebab-case reason),
 `message`, `exit_code`, and `next_step`, the recovery an agent can act on without parsing `message`. `anc skill install`
 and `anc skill update` print theirs on stdout instead, with the reason in `reason` and the same `message` and
-`next_step`. `next_step.action` is one of a closed set, and a newer release can add to it:
+`next_step`. A `panic` always prints on stderr as `error`, on those two verbs too. The envelope is the last line of
+stderr: under `--verbose` or `AGENTNATIVE_VERBOSE`, other lines come before it, a panic's own text included.
+`next_step.action` is one of a closed set, and a newer release can add to it:
 
 | `action`          | Carries                                                                                                                                                                         | Raised by                                                                                                                                                                                                                                                                        |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

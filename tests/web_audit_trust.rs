@@ -159,6 +159,8 @@ fn a_root_with_the_right_name_and_the_wrong_key_is_a_root_problem() {
     let envelope = envelope(&output);
     assert_eq!(envelope["error"], "untrusted-certificate", "{envelope}");
     assert_eq!(envelope["next_step"]["action"], "add-ca-cert");
+    let message = envelope["message"].as_str().unwrap();
+    assert!(message.contains("BadSignature"), "{message}");
 }
 
 #[test]
@@ -207,6 +209,10 @@ fn a_failed_handshake_says_so_rather_than_calling_the_server_silent() {
         "{message}"
     );
     assert!(message.contains("TlsError: "), "{message}");
+    let text = anc().args(["web", &target]).output().unwrap();
+    let err = stderr_of(&text);
+    assert!(!err.contains("check that the server is running"), "{err}");
+    assert!(err.contains("plain HTTP"), "{err}");
 }
 
 #[test]

@@ -905,9 +905,9 @@ On `anc audit`, a missing path, a command not on PATH, and a non-executable file
 line and the usage, or, under `--output json`, an envelope whose reason is `path-not-found`, `command-not-found`, or
 `path-not-executable`, holding the path or command name as it was given.
 
-On `anc web`, a target that is invalid, not https, unreachable, or serving an untrusted certificate also exits 3, and so
-does a check the deadline cut short. That separates "nothing could be audited" from "the site has failures", which is
-the distinction a CI gate needs.
+On `anc web`, a target that is invalid, not https, unreachable, or serving an untrusted or rejected certificate also
+exits 3, and so does a check the deadline cut short. That separates "nothing could be audited" from "the site has
+failures", which is the distinction a CI gate needs.
 `anc web <target> --check <id>` returns the same table for one row, so `3` there means the check could not run or does
 not apply to that site.
 

@@ -111,9 +111,9 @@ pub enum NextAction {
     /// Run `command`, the same invocation corrected.
     Rerun,
     /// Run `command` once the target is up or its certificate passes: the same
-    /// `anc web` target and roots with `--verbose`, which reports each probe, or,
-    /// when the hosted package could not be read, the failed host's `anc skill`
-    /// command.
+    /// `anc web` target and roots with `--verbose`, which also lists every passing
+    /// row once the run completes, or, when the hosted package could not be read,
+    /// the failed host's `anc skill` command.
     Retry,
     /// Pass a target the verb can use: `command` is `anc audit --help` or
     /// `anc web --help`, which prints the forms that verb accepts.

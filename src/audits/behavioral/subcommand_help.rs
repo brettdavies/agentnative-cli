@@ -118,15 +118,16 @@ impl Reach {
         if self.below == 0 {
             return format!("--help, or in {subcommands}");
         }
+        let them = if self.subcommands == 1 { "it" } else { "them" };
         let below = if self.cut {
             format!(
-                "the --help of the first {BELOW_GROUPS_LIMIT} of the {} commands below them \
+                "the --help of the first {BELOW_GROUPS_LIMIT} of the {} commands below {them} \
                  (anc reads at most {BELOW_GROUPS_LIMIT})",
                 self.below_listed
             )
         } else {
             format!(
-                "the --help of the {} command{} below them",
+                "the --help of the {} command{} below {them}",
                 self.below,
                 plural(self.below)
             )
@@ -498,7 +499,7 @@ esac
         assert_eq!(
             reach.where_read(),
             "--help, in the --help of the 1 subcommand read, or in the --help of the first 256 \
-             of the 300 commands below them (anc reads at most 256)"
+             of the 300 commands below it (anc reads at most 256)"
         );
     }
 
@@ -522,6 +523,17 @@ esac
             two_levels.where_read(),
             "--help, in the --help of the 35 subcommands read, or in the --help of the 185 \
              commands below them"
+        );
+        let one_group = Reach {
+            subcommands: 1,
+            below: 3,
+            below_listed: 3,
+            ..Reach::default()
+        };
+        assert_eq!(
+            one_group.where_read(),
+            "--help, in the --help of the 1 subcommand read, or in the --help of the 3 commands \
+             below it"
         );
         let none_below_answered = Reach {
             subcommands: 35,

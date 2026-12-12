@@ -373,30 +373,30 @@ corpus. No release carries `anc web`: each release branch strips the web code (#
 on #503, and U18 and U20 each sit on #504. The CLI's PRs stack where they touch the same files. #291 sits on `dev` and
 merges after C2, whose gate it needs, and U20's port never holds it.
 
-| Order | Repo | Unit  | PR, on its base      | What it lands                                                                                                    |
-| ----- | ---- | ----- | -------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| S1    | site | U9    | #503, on `dev`       | `GET /api/web-audit/version`, the served signal                                                                  |
-| S2    | site | U15   | #504, on #503        | `src/data/web-audit/contract/`, `build/FINGERPRINT`, and `contract_fingerprint` on the signal                    |
-| S4    | site | U18   | #508, on #504        | The informational CLI-parity report on contract-changing PRs                                                     |
-| S3    | site | U20   | #507, on #504        | Out of this go-live: ranks 1–4 of the fan-out design, re-planned after it (KD18)                                 |
-| —     | site | U13   | not opened, on `dev` | The local-target pointer and `ANC_WEB_RELEASED = true`; merges only after the anc release that carries `anc web` |
-| —     | site | —     | #506, on `dev`       | Postflight reads page bodies without a pipe that SIGPIPEs, so the site's release checks hold                     |
-| C1    | cli  | U12   | #289, on `dev`       | An empty ledger holds at any pin, and site-owned counts read the vendored data; #361's pin supersedes its re-pin |
-| C2    | cli  | U12   | #293, on #289        | `scripts/web-audit-bump.sh`, its workflow, the release gate, and `ported` on `anc emit web-checks`               |
-| C3b   | cli  | U16   | new, on #293         | Site #639's evidence caps and `declared_hosts_omitted`, so #300's pin reproduces `evidence-caps` with no entry   |
-| C3    | cli  | U16   | #300, on C3b         | Re-pin to the contract at #504's head SHA; `ts_consts.rs` and the normalizer mirror deleted                      |
-| C7    | cli  | U12   | #301, on #300        | The staleness note consuming U9                                                                                  |
-| C4    | cli  | U19   | #296, on `dev`       | ureq's `brotli` off, so brotli responses stop losing their connections                                           |
-| C4    | cli  | U19   | #297, on #296        | The idle pool sized for what the engine runs at once                                                             |
-| C4    | cli  | U19   | #298, on #297        | One lookup per name per audit, connecting to the classified address, the `www` sibling included                  |
-| C4    | cli  | U19   | #303, on #298        | Cloud metadata refused beyond AWS's, and non-global IPv6 classed Local with the site's reasons                   |
-| C4    | cli  | U19   | #305, on #303        | A rejected certificate is named, not reported as an unreachable target                                           |
-| C4    | cli  | U21   | #304, on #305        | Web-only crates at `opt-level = "s"`                                                                             |
-| C4    | cli  | —     | new, on #304         | `site_block_reason` refuses the pinned site's 16 IPv4 ranges, where it reads 7                                   |
-| C5    | cli  | KTD20 | #295, on `dev`       | Release builds keep a handler panic to one error row                                                             |
-| C8    | cli  | KD16  | #291, on `dev`       | `feat(web): ship anc web in the default build`, with `--no-external-dns` and U13's README changes                |
-| C9    | cli  | U14   | #306, on #291        | `ANC_WEB_TOKEN` goes only to the host `--token-host` names (R18); blocks the release and site #509               |
-| C6    | cli  | U20   | #302, on #301        | Out of this go-live: the port's mirror of ranks 1–4, re-planned with S3                                          |
+| Order | Repo | Unit  | PR, on its base      | What it lands                                                                                                                                                        |
+| ----- | ---- | ----- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1    | site | U9    | #503, on `dev`       | `GET /api/web-audit/version`, the served signal                                                                                                                      |
+| S2    | site | U15   | #504, on #503        | `src/data/web-audit/contract/`, `build/FINGERPRINT`, and `contract_fingerprint` on the signal                                                                        |
+| S4    | site | U18   | #508, on #504        | The informational CLI-parity report on contract-changing PRs                                                                                                         |
+| S3    | site | U20   | #507, on #504        | Out of this go-live: ranks 1–4 of the fan-out design, re-planned after it (KD18)                                                                                     |
+| —     | site | U13   | not opened, on `dev` | The local-target pointer and `ANC_WEB_RELEASED = true`; merges only after the anc release that carries `anc web`                                                     |
+| —     | site | —     | #506, on `dev`       | Postflight reads page bodies without a pipe that SIGPIPEs, so the site's release checks hold                                                                         |
+| C1    | cli  | U12   | #289, on `dev`       | An empty ledger holds at any pin, and site-owned counts read the vendored data; #361's pin supersedes its re-pin                                                     |
+| C2    | cli  | U12   | #293, on #289        | `scripts/web-audit-bump.sh`, its workflow, the release gate, and `ported` on `anc emit web-checks`                                                                   |
+| C3b   | cli  | U16   | new, on #293         | Site #639's evidence caps and `declared_hosts_omitted`, so #300's pin reproduces `evidence-caps` with no entry                                                       |
+| C3    | cli  | U16   | #300, on C3b         | Re-pin to the contract at #504's head SHA; `ts_consts.rs` and the normalizer mirror deleted; an https-to-http root waits for the sibling's GET, as the site sends it |
+| C7    | cli  | U12   | #301, on #300        | The staleness note consuming U9                                                                                                                                      |
+| C4    | cli  | U19   | #296, on `dev`       | ureq's `brotli` off, so brotli responses stop losing their connections                                                                                               |
+| C4    | cli  | U19   | #297, on #296        | The idle pool sized for what the engine runs at once                                                                                                                 |
+| C4    | cli  | U19   | #298, on #297        | One lookup per name per audit, connecting to the classified address, the `www` sibling included                                                                      |
+| C4    | cli  | U19   | #303, on #298        | Cloud metadata refused beyond AWS's, and non-global IPv6 classed Local with the site's reasons                                                                       |
+| C4    | cli  | U19   | #305, on #303        | A rejected certificate is named, not reported as an unreachable target                                                                                               |
+| C4    | cli  | U21   | #304, on #305        | Web-only crates at `opt-level = "s"`                                                                                                                                 |
+| C4    | cli  | —     | new, on #304         | `site_block_reason` refuses the pinned site's 16 IPv4 ranges, where it reads 7                                                                                       |
+| C5    | cli  | KTD20 | #295, on `dev`       | Release builds keep a handler panic to one error row                                                                                                                 |
+| C8    | cli  | KD16  | #291, on `dev`       | `feat(web): ship anc web in the default build`, with `--no-external-dns` and U13's README changes                                                                    |
+| C9    | cli  | U14   | #306, on #291        | `ANC_WEB_TOKEN` goes only to the host `--token-host` names (R18); blocks the release and site #509                                                                   |
+| C6    | cli  | U20   | #302, on #301        | Out of this go-live: the port's mirror of ranks 1–4, re-planned with S3                                                                                              |
 
 The landing order, as the owner merges them:
 
@@ -2956,6 +2956,11 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   section), and `/cso --diff --base 1a98274` against three invariants: the token goes only to its channel's host and an
   endpoint of record there, never across a redirect, to a declared host, or to a sibling; the token never reaches a
   child's environment; a target's userinfo goes to no host but the target's own.
+- 2026-12-12: C3 #300 rebased on C3b reproduces all five `evidence-caps` elements with no ledger entry.
+  `run-root-redirects-to-http` diverged intermittently (131 of 200 replays missed the sibling's `GET
+  https://www.example.com/`): the port returned on the insecure-scheme refusal before the sibling's thread reached the
+  transport, while the site's `resolveSite` starts that fetch before its first await. #300 waits for the sibling under
+  the existing `sibling_wait` bound (2 s); 200 of 200 replays matched.
 
 ## GSTACK REVIEW REPORT
 

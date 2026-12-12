@@ -2860,6 +2860,9 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 - 2026-12-12: C1 #289 `/compound-engineering:ce-code-review` round 1 ended (Opus) at c914a70: ready with fixes, 0 P0/P1,
   1 P2 and 2 P3. Three site-owned literals were still in the tests (the MCP discovery paths in the engine test's 404
   mocks, the retired-id table, the `run-healthy` scenario name); fixed on #289, with #293 and #300 rebased onto it.
+- 2026-12-12: C4 #298 `/cso` ended (Opus) at 857dd5b: two passes, no supported findings; the class invariant held for
+  the target, the `www` sibling, declared hosts, redirects and pools. Its hardening note (a shape-classed Local name
+  whose answer is public was fetched from a local target) is fixed in #298: such a name is refused at connect.
 
 ## GSTACK REVIEW REPORT
 

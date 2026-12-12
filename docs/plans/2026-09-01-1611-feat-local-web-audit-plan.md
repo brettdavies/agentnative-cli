@@ -1868,7 +1868,10 @@ stateDiagram-v2
      audit runs 6 workers at one host. Set `max_idle_connections_per_host` to 16 and `max_idle_connections` to 64, the
      measured values, which took 8% off the clean-runner total. A worker can hold more than one connection, because
      `cors_preflight.rs` and `api_hygiene.rs` fan out and detached readers keep a connection after their caller returns,
-     so a cap at the concurrency would close the extras. A smaller pool needs its own benchmark arm first.
+     so a cap at the concurrency would close the extras. A smaller pool needs its own benchmark arm first. A request
+     whose pooled connection the server already closed is sent once more on a fresh connection, a POST included, and
+     each attempt is held to what is left of that request's deadline, so a larger pool does not turn a stale socket into
+     an error row.
   4. **Connection reuse after capped and status-only reads.** ureq returns a connection to its pool only when the body
      reaches its end, so a read that stops early loses the socket. Drain the remainder on a detached reader, like the
      memo's capture (KTD15), up to a measured byte bound and the caller's deadline, and close past either, so a slow
@@ -2826,6 +2829,9 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 - 2026-12-12: C4 #296 `/compound-engineering:ce-code-review` round 1 ended (Opus, lite) at 6cb9293: ready to merge, 0
   P0/P1, 2 P3 (a test helper placed between `spawn_tls` and its doc comment; a doc naming flate2 1.1.10 where the lock
   holds 1.1.11), both fixed with the stack's next pass.
+- 2026-12-12: C4 #297 `/compound-engineering:ce-code-review` round 1 (Opus) at a5594ba: ready to merge, 0 P0/P1, 2 P3.
+  The retry-deadline test drops the retry's connection, so a third attempt proves the deadline (fixed with the stack's
+  next pass); U19 did not list the retry #297 ships, now added to its step 3.
 
 ## GSTACK REVIEW REPORT
 

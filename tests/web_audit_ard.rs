@@ -209,6 +209,17 @@ const CASES: &[Case] = &[
         site: r#"{"row":{"id":"ard","label":"/.well-known/ard.json published (ARD v0.91)","category":"agent-discovery-auth","group":"P8","layer":"web","keyword":"may","tier":"optional","principle":"P8","status":"broken","evidence":"https://example.com/.well-known/ard.json -> 200 (entries[0] identifier is not an ARD URN (urn:air:<publisher>:<name>))","hosts":[{"host":"example.com"}],"host":"example.com"},"manifests":[{"source":"/.well-known/ard.json","document":"ard","status":200,"shape":"ard"},{"source":"/.well-known/ai-catalog.json","status":404},{"source":"/.well-known/ard.json#/entries/0/data","document":"server-card","shape":"sep-2127","endpoint":"https://example.com/mcp-a"}],"endpoint":"https://example.com/mcp-a"}"#,
     },
     Case {
+        name: "legacy-html-only",
+        description: "only the legacy location answers 200, with an HTML page: it is no manifest, and the row reads ard.json's 404",
+        ard: None,
+        legacy: Some((
+            200,
+            "text/html; charset=utf-8",
+            r#"<!doctype html><html><body><p>Not a manifest.</p></body></html>"#,
+        )),
+        site: r#"{"row":{"id":"ard","label":"/.well-known/ard.json published (ARD v0.91)","category":"agent-discovery-auth","group":"P8","layer":"web","keyword":"may","tier":"optional","principle":"P8","status":"n_a","na_reason":"optional-absent","evidence":"https://example.com/.well-known/ard.json -> 404","hosts":[{"host":"example.com"}],"host":"example.com"},"manifests":[{"source":"/.well-known/ard.json","document":"ard","status":404},{"source":"/.well-known/ai-catalog.json","status":200,"shape":"unparseable"}],"endpoint":null}"#,
+    },
+    Case {
         name: "legacy-queries-advisory",
         description: "a legacy-only manifest whose entry carries one representativeQuery: superseded is the advisory",
         ard: None,
@@ -218,6 +229,13 @@ const CASES: &[Case] = &[
             r#"{"entries":[{"identifier":"urn:air:example.com:mcp:mcp-b","displayName":"Server mcp-b","type":"application/mcp-server-card+json","representativeQueries":["only one"],"data":{"$schema":"https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json","name":"com.example/mcp-b","version":"1.0.0","description":"Example MCP server","remotes":[{"type":"streamable-http","url":"https://example.com/mcp-b"}]}}]}"#,
         )),
         site: r#"{"row":{"id":"ard","label":"/.well-known/ard.json published (ARD v0.91)","category":"agent-discovery-auth","group":"P8","layer":"web","keyword":"may","tier":"optional","principle":"P8","status":"pass","advisory":"superseded","evidence":"https://example.com/.well-known/ai-catalog.json -> 200 (entries[0] carries 1 representativeQueries; 2 to 5 are recommended)","hosts":[{"host":"example.com"}],"host":"example.com"},"manifests":[{"source":"/.well-known/ard.json","status":404},{"source":"/.well-known/ai-catalog.json","document":"ard","status":200,"shape":"ard"},{"source":"/.well-known/ai-catalog.json#/entries/0/data","document":"server-card","shape":"sep-2127","endpoint":"https://example.com/mcp-b"}],"endpoint":"https://example.com/mcp-b"}"#,
+    },
+    Case {
+        name: "legacy-unparseable-only",
+        description: "only the legacy location answers, with a JSON content type and a body that does not parse: it is scored and reads broken",
+        ard: None,
+        legacy: Some((200, "application/json", r#"{not json"#)),
+        site: r#"{"row":{"id":"ard","label":"/.well-known/ard.json published (ARD v0.91)","category":"agent-discovery-auth","group":"P8","layer":"web","keyword":"may","tier":"optional","principle":"P8","status":"broken","evidence":"https://example.com/.well-known/ai-catalog.json -> 200 (the manifest is not a JSON object)","hosts":[{"host":"example.com"}],"host":"example.com"},"manifests":[{"source":"/.well-known/ard.json","status":404},{"source":"/.well-known/ai-catalog.json","document":"ard","status":200,"shape":"unparseable"}],"endpoint":null}"#,
     },
     Case {
         name: "manifest-not-object",

@@ -1211,6 +1211,10 @@ From the eng review:
   rows, all three groups split, quiet and no-pager at the top level, spec 0.9.0 with `schema_version` `0.10`.
 - 2026-12-12: A2 split (Brett): U2 ships alone as A2a within today's spec text; U3 and U4 stay parked as A2b. Spec
   work, A1 included, is stopped while the spec repo folds into agentnative-site.
+- 2026-12-12: A2a #362 (U2) round 1 started (Opus) at 93de4e6: `/compound-engineering:ce-code-review` and
+  `/devex-review`. Measured on 93de4e6 merged with dev: gh 2.106.1 69 to 71 (`p2-must-output-flag` opt_out to skip;
+  `p2-must-schema-print` n_a to skip), no other tool in the sample moves, gh probe calls 43 to 101, gh median 2.07 s to
+  5.27 s.
 
 ## GSTACK REVIEW REPORT
 

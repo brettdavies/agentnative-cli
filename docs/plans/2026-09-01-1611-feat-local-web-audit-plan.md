@@ -437,6 +437,9 @@ The landing order, as the owner merges them:
   can reach. #298's `AuditResolver` leaves the proxy outside it, and #291's README says so. The hardening sends the
   `CONNECT` to the classified address, with the host name kept for SNI and `Host`; it ships after the go-live, once it
   is checked against proxies that allow by host name.
+- The issue tracker offers a blank form, so a report that `report-bug` (#295) sends there carries whatever the user
+  pastes. A bug template that asks for the `--verbose` output and `anc --version` completes that loop; it is a
+  `.github/ISSUE_TEMPLATE/` file, outside the go-live PRs.
 
 ### Dependencies / Assumptions
 
@@ -2866,6 +2869,10 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 - 2026-12-12: C8 #291 round 1 started (Opus) at 1a98274: `/compound-engineering:ce-code-review`, `/devex-review`, and
   `/cso` on its diff (budget 1800; invariant: no request leaves the target's address class or the hosts the user named,
   and `--no-external-dns` withholds every lookup it says it does). Its README states the proxy resolution behaviour.
+- 2026-12-12: C5 #295 `/devex-review` round 1 ended (Opus) at 2321847: 6/10, 0 P0/P1, eight findings; docs and the panic
+  message's version fixed, two declined (the site's catch wording, std's backtrace note). It found a target URL's
+  password echoed in plain text on dev (`message`, `value`, `retry.command`, `run.invocation`, and #295's `report-bug`);
+  C9 #306 takes one redaction at every echo, and the issue template is a follow-up above.
 
 ## GSTACK REVIEW REPORT
 

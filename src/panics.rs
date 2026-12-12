@@ -24,16 +24,20 @@ thread_local! {
 /// The path a bug report shows, which is public. A dependency's is absolute, and
 /// so is this crate's in a `cargo install`, and those hold the builder's home
 /// directory, so they keep only the crate's directory onward; a checkout's is
-/// relative already.
+/// relative already. The standard library's is `/rustc/<commit>/` and then its
+/// own path, whose separators are `\` when it was built for Windows, so no
+/// `Path` splits it and Windows does not count it as absolute.
 fn reported(file: &str) -> Cow<'_, str> {
     let path = Path::new(file);
-    if !path.is_absolute() {
+    let parts: Vec<Cow<'_, str>> = if file.starts_with("/rustc/") {
+        file.split(['/', '\\']).map(Cow::from).collect()
+    } else if path.is_absolute() {
+        path.components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect()
+    } else {
         return file.into();
-    }
-    let parts: Vec<_> = path
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy())
-        .collect();
+    };
     match parts.iter().rposition(|part| part == "src") {
         Some(src) if src >= 2 => parts[src - 1..].join("/").into(),
         _ => parts
@@ -155,5 +159,13 @@ mod tests {
             let path = path.join("lib.rs");
             assert_eq!(reported(&path.to_string_lossy()), reports, "{path:?}");
         }
+    }
+
+    #[test]
+    fn a_report_names_std_from_its_crate_whichever_separator_its_build_used() {
+        let unix = "/rustc/ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96/library/core/src/time.rs";
+        let windows = r"/rustc/ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96\library\core\src\time.rs";
+        assert_eq!(reported(unix), "core/src/time.rs");
+        assert_eq!(reported(windows), "core/src/time.rs");
     }
 }

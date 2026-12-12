@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use agentnative::web_audit::audit_resolver::AuditResolver;
 use agentnative::web_audit::engine::FetchHandle;
+use agentnative::web_audit::engine::site_pair::{ResolveSite, resolve_site};
 use agentnative::web_audit::fetch::redirect::{validate_hop, validate_target};
 use agentnative::web_audit::fetch::trust::{TrustClass, TrustConfig};
 use agentnative::web_audit::fetch::{FetchInit, FetchOptions, Fetcher};
@@ -154,6 +155,39 @@ fn a_name_classified_public_never_connects_to_a_private_second_answer() {
         "the private second answer must never be contacted"
     );
     assert_eq!(script.lookups("rebind.example"), 1);
+}
+
+// The www/apex sibling is a host the operator did not name, classed and then
+// requested on its own thread; the same lookup has to carry from one to the other.
+#[test]
+fn a_sibling_classified_public_never_connects_to_a_private_second_answer() {
+    let rebound = std::net::TcpListener::bind((LOOPBACK, 0)).expect("bind loopback");
+    rebound.set_nonblocking(true).unwrap();
+    let port = rebound.local_addr().unwrap().port();
+    let (script, resolver) = audit(
+        Script::default()
+            .answering("apex.example", &[&[PUBLIC]])
+            .answering("www.apex.example", &[&[PUBLIC], &[LOOPBACK]]),
+    );
+    let fetch = FetchHandle::over_ureq(transport(&resolver), UA);
+    let domain = format!("apex.example:{port}");
+    resolve_site(&ResolveSite {
+        fetch: &fetch,
+        scheme: "https",
+        domain: &domain,
+        timeout: Duration::from_millis(300),
+        sibling_wait: Duration::from_secs(2),
+        target_locality: Some(Locality::Public),
+    });
+    let settled = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < settled {
+        assert!(
+            rebound.accept().is_err(),
+            "the sibling's private second answer must never be contacted"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(script.lookups("www.apex.example"), 1);
 }
 
 #[test]

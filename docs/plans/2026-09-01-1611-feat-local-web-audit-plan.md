@@ -389,9 +389,11 @@ merges after C2, whose gate it needs, and U20's port never holds it.
 | C4    | cli  | U19   | #296, on `dev`       | ureq's `brotli` off, so brotli responses stop losing their connections                                           |
 | C4    | cli  | U19   | #297, on #296        | The idle pool sized for what the engine runs at once                                                             |
 | C4    | cli  | U19   | #298, on #297        | One lookup per name per audit, connecting to the classified address, the `www` sibling included                  |
-| C4    | cli  | U19   | #305, on `dev`       | A rejected certificate is named, not reported as an unreachable target                                           |
+| C4    | cli  | U19   | #303, on #298        | Cloud metadata refused beyond AWS's, and non-global IPv6 classed Local with the site's reasons                   |
+| C4    | cli  | U19   | #305, on #303        | A rejected certificate is named, not reported as an unreachable target                                           |
+| C4    | cli  | U21   | #304, on #305        | Web-only crates at `opt-level = "s"`                                                                             |
+| C4    | cli  | —     | new, on #304         | `site_block_reason` refuses the pinned site's 16 IPv4 ranges, where it reads 7                                   |
 | C5    | cli  | KTD20 | #295, on `dev`       | Release builds keep a handler panic to one error row                                                             |
-| C5    | cli  | U21   | not opened, with C4  | Web-only crates at `opt-level = "s"`                                                                             |
 | C8    | cli  | KD16  | #291, on `dev`       | `feat(web): ship anc web in the default build`, with `--no-external-dns` and U13's README changes                |
 | C9    | cli  | U14   | #306, on #291        | `ANC_WEB_TOKEN` goes only to the host `--token-host` names (R18); blocks the release and site #509               |
 | C6    | cli  | U20   | #302, on #301        | Out of this go-live: the port's mirror of ranks 1–4, re-planned with S3                                          |
@@ -442,6 +444,9 @@ The landing order, as the owner merges them:
 - A credentialed run whose token-less pass panics ends at exit 3 with no scorecard, short of AE14's "every other check
   still reports" for that one path. Covering it needs an auth-unknown state in `settle_mcp_auth`, which is engine work;
   it ships after the go-live.
+- The site's `BLOCKED_IPV4_RANGES` (`src/worker/audit-web/ssrf.ts`) is a site constant the contract does not carry, so
+  the port's copy drifted to 7 of its 16 ranges with no ledger entry to show it. Exporting the list with the contract's
+  constants lets the port read it and the bump catch a change; it is site work after the freeze lifts.
 
 ### Dependencies / Assumptions
 
@@ -2925,6 +2930,20 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   an `InvalidFilename` path error, fixed in #291. macOS failed two of `dev`'s engine deadline tests, which need a probe
   issued in the audit's last 200 ms; #291 adds that job, so the tests are root-caused and fixed in #291, and an engine
   defect would stop it.
+- 2026-12-12: C4 #303 `/compound-engineering:ce-code-review` round 1 ended (Opus) at 1a7d0ab: 4 P2, 2 P3, 0 P0/P1.
+  ISATAP is read on its own, as the site's mask does; OCI's `fd00:c1::a9fe:a9fe` and EKS Pod Identity's `fd00:ec2::23`
+  join the metadata refusal; non-global IPv6 refusals carry the pinned site's reasons, with `2001:db8::/32` and
+  `3fff::/20` classed Local; a target that resolves to metadata at connect ends as a refusal, not a retry; the metadata
+  and answer-outside-its-class refusals get hints of their own. Pre-existing and fixed in its own PR on #304:
+  `site_block_reason` holds 7 of the pinned site's 16 IPv4 ranges, `168.63.129.16` among the missing.
+- 2026-12-12: C4 #303 `/cso` round 1 ended partial (Opus): no supported findings; every spelling the invariant lists was
+  confirmed. The helper rejected its coverage records twice, so the saved report lists the domains as not assessed. Its
+  residual, ISATAP under a non-global prefix, is the P2 above.
+- 2026-12-12: C4 #305 round 1 ended (Opus) at fb007c0. `/compound-engineering:ce-code-review`: ready with fixes, 2 P2, 1
+  P3: `invalid-certificate` dropped the sibling that answered, no test covered the sibling's `fix-target` keeping
+  `--ca-cert`, and a failed handshake's hint still said to check the server is running. `/devex-review` ran the binary
+  against live servers: error messages 6/10, 8/10 with the fixes; a stale root's `untrusted-certificate` message carries
+  no evidence, the `retry` doc overstates `--verbose`, and the README exit-code paragraph omits `invalid-certificate`.
 
 ## GSTACK REVIEW REPORT
 

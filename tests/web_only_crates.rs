@@ -5,12 +5,17 @@
 use std::collections::BTreeSet;
 use std::process::Command;
 
+/// Every crate `[profile.release.package]` names, written as dotted keys or as a
+/// table of its own.
 fn listed() -> BTreeSet<String> {
-    include_str!("../Cargo.toml")
-        .lines()
-        .filter_map(|line| line.strip_suffix(".opt-level = \"s\""))
-        .map(str::to_string)
-        .collect()
+    let manifest: toml::Table =
+        toml::from_str(include_str!("../Cargo.toml")).expect("the manifest");
+    let packages = manifest["profile"]["release"]["package"]
+        .as_table()
+        .expect("[profile.release.package]");
+    let listed: BTreeSet<String> = packages.keys().cloned().collect();
+    assert!(!listed.is_empty(), "no crate is built for size");
+    listed
 }
 
 fn graph(edges: &str, features: &[&str]) -> BTreeSet<String> {

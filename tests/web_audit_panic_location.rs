@@ -29,6 +29,9 @@ fn a_panic_reports_where_it_was_raised_whatever_panicked_since() {
         .unwrap();
     let same_message = describe(&*here);
     let (first, _) = panic_through_the_memo(Arc::new(Panics));
+    std::thread::spawn(|| catch_unwind(|| panic!("transport bug")).unwrap_err())
+        .join()
+        .unwrap();
     let second = catch_unwind(|| panic!("a later bug")).unwrap_err();
     let (first, second) = (describe(&*first), describe(&*second));
     drop(std::panic::take_hook());
@@ -46,4 +49,34 @@ fn a_panic_reports_where_it_was_raised_whatever_panicked_since() {
         second.starts_with("a later bug (tests/web_audit_panic_location.rs:"),
         "{second}"
     );
+}
+
+/// Set in the copy of this binary that the test below runs, which prints a panic.
+const PRINTING_COPY: &str = "ANC_TEST_PRINTED_PANIC";
+
+/// A panic in the standard library carries an absolute path, as a dependency's
+/// does and this crate's in a `cargo install`. The hook prints on stderr for the
+/// whole process, so a copy of this binary prints the panic and this one reads it.
+#[test]
+fn a_printed_panic_names_no_absolute_path() {
+    if std::env::var_os(PRINTING_COPY).is_some() {
+        keep_locations(true);
+        catch_unwind(|| std::time::Duration::from_secs_f64(-1.0)).unwrap_err();
+        return;
+    }
+    let copy = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+        .args([
+            "--exact",
+            "a_printed_panic_names_no_absolute_path",
+            "--nocapture",
+        ])
+        .env(PRINTING_COPY, "1")
+        .env_remove("RUST_BACKTRACE")
+        .env_remove("RUST_LIB_BACKTRACE")
+        .output()
+        .expect("run this test binary again");
+    let stderr = String::from_utf8_lossy(&copy.stderr);
+    assert!(copy.status.success(), "{stderr}");
+    assert!(stderr.contains("panicked at core/src/time.rs:"), "{stderr}");
+    assert!(!stderr.contains("/rustc/"), "{stderr}");
 }

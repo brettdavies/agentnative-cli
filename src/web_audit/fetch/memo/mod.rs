@@ -56,7 +56,7 @@ use std::thread;
 use std::time::Instant;
 
 use super::hop::{self, HopContext, HopRecord};
-use crate::panics::panic_message;
+use crate::panics::describe;
 use crate::web_audit::transport::{Request, Transport};
 use key::Key;
 pub use retention::{MEMO_BODY_MAX_BYTES, MEMO_TOTAL_MAX_BYTES};
@@ -246,7 +246,7 @@ impl RequestMemo {
                 thread::spawn(move || {
                     let hop = AssertUnwindSafe(|| run_hop(&shared, &sent, &*transport, &request));
                     if let Err(panic) = catch_unwind(hop) {
-                        sent.settle_panic(&shared, panic_message(&*panic));
+                        sent.settle_panic(&shared, describe(&*panic));
                     }
                 });
                 return entry.wait_sender(&self.shared, &ctx);

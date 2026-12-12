@@ -185,8 +185,8 @@ lto = true
 codegen-units = 1
 # A web-audit handler that panics becomes that check's error row through
 # `catch_unwind`, which catches nothing under `panic = "abort"`; the run would
-# end at exit 134 with no scorecard. tests/release_profile.rs holds this line
-# to the crate's `catch_unwind` sites.
+# end at exit 134 with no scorecard. tests/release_profile.rs fails if this
+# line says abort.
 panic = "unwind"
 
 # aws-lc-sys compiles its C library with OPENSSL_SMALL when its own package

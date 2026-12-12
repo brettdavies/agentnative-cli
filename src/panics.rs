@@ -1,6 +1,7 @@
 //! What a panic says, and the test-only way to cause one.
 
 use std::any::Any;
+use std::backtrace::{Backtrace, BacktraceStatus};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::path::Path;
@@ -10,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Each panic's message and where it was raised, newest last.
 static LOCATIONS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
-/// Whether the hook also runs the default one, which prints.
+/// Whether the hook also prints each panic as it happens.
 static PRINT: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
@@ -41,25 +42,39 @@ fn reported(file: &str) -> Cow<'_, str> {
     }
 }
 
-/// Keep each panic's location for [`describe`]. `print` also runs the default hook;
-/// without it, stderr can carry a JSON envelope alone.
+/// Keep each panic's location for [`describe`]. `print` also prints each panic as
+/// it happens; without it, stderr can carry a JSON envelope alone.
 pub fn keep_locations(print: bool) {
     PRINT.store(print, Ordering::Relaxed);
-    let default = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        if let Some(at) = info.location() {
-            let location = format!("{}:{}", reported(at.file()), at.line());
-            let message = panic_message(info.payload());
+    std::panic::set_hook(Box::new(|info| {
+        let message = panic_message(info.payload());
+        let location = info
+            .location()
+            .map(|at| format!("{}:{}", reported(at.file()), at.line()));
+        if let Some(location) = &location {
             RAISED_HERE.set(Some((message.clone(), location.clone())));
             LOCATIONS
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .push((message, location));
+                .push((message.clone(), location.clone()));
         }
         if PRINT.load(Ordering::Relaxed) {
-            default(info);
+            print_panic(&message, location.as_deref());
         }
     }));
+}
+
+/// The default hook's report, from the location [`reported`] trimmed: the default
+/// hook prints the raw one, and this output is what a bug report asks for.
+fn print_panic(message: &str, location: Option<&str>) {
+    let thread = std::thread::current();
+    let name = thread.name().unwrap_or("<unnamed>");
+    let at = location.map(|at| format!(" at {at}")).unwrap_or_default();
+    eprintln!("thread '{name}' panicked{at}:\n{message}");
+    let backtrace = Backtrace::capture();
+    if backtrace.status() == BacktraceStatus::Captured {
+        eprintln!("stack backtrace:\n{backtrace}");
+    }
 }
 
 /// Have the hook [`keep_locations`] set print each panic as it happens.

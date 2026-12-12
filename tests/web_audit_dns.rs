@@ -75,6 +75,15 @@ fn transport(resolver: &Arc<AuditResolver>) -> UreqTransport {
     UreqTransport::with_resolver(UA, None, TrustConfig::default(), Arc::clone(resolver))
 }
 
+/// The request production sends for a host classed local: it goes through the
+/// transport's local agent.
+fn local_get(url: String, timeout: Duration) -> Request {
+    Request {
+        trust: TrustClass::Local,
+        ..plain_get(url, timeout)
+    }
+}
+
 fn plain_get(url: String, timeout: Duration) -> Request {
     Request {
         method: "GET".to_string(),
@@ -111,7 +120,7 @@ fn a_connection_goes_to_the_address_its_name_was_classified_by() {
     );
     let url = format!("http://pinned.example:{}/", origin.addr.port());
     let response = transport(&resolver)
-        .send(&plain_get(url, Duration::from_secs(5)))
+        .send(&local_get(url, Duration::from_secs(5)))
         .expect("the classified address answers");
     assert_eq!(response.status, 200);
     assert_eq!(origin.hits().len(), 1);
@@ -269,7 +278,7 @@ fn a_name_classed_by_shape_never_connects_to_a_metadata_address() {
         Locality::Local
     );
     let error = transport(&resolver)
-        .send(&plain_get(
+        .send(&local_get(
             "http://metadata/".to_string(),
             Duration::from_secs(2),
         ))

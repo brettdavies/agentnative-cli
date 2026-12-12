@@ -161,20 +161,12 @@ pub fn check_by_id(id: &str) -> Option<&'static WebCheck> {
     CHECKS.iter().find(|c| c.id == id)
 }
 
-/// The fix catalog entry for a check id, if any. A retired id with no entry
-/// of its own answers with its successor's, as anc.dev's `/fix/` page for it
-/// redirects to the successor's.
+/// The fix catalog entry for a check id, if any.
 pub fn remediation_for(id: &str) -> Option<&'static WebRemediation> {
-    let own = |id: &str| {
-        REMEDIATION
-            .binary_search_by(|r| r.id.cmp(id))
-            .ok()
-            .map(|i| &REMEDIATION[i])
-    };
-    own(id).or_else(|| {
-        let (_, successor) = RETIRED_CHECKS.iter().find(|(retired, _)| *retired == id)?;
-        own(successor)
-    })
+    REMEDIATION
+        .binary_search_by(|r| r.id.cmp(id))
+        .ok()
+        .map(|i| &REMEDIATION[i])
 }
 
 /// The protocol lane a check groups under, if any.
@@ -298,27 +290,17 @@ mod tests {
 
     #[test]
     fn remediation_is_one_to_one_and_sorted() {
-        let own = |id: &str| REMEDIATION.iter().any(|r| r.id == id);
-        let paged = RETIRED_CHECKS.iter().filter(|(id, _)| own(id)).count();
-        assert_eq!(REMEDIATION.len(), CHECKS.len() + paged);
-        for (id, _) in RETIRED_CHECKS {
-            assert!(remediation_for(id).is_some(), "{id}: no remediation");
-        }
+        assert!(
+            remediation_for("well-known-mcp-card").is_some()
+                && remediation_for("ai-catalog").is_none(),
+            "a retired id keeps its own entry unless anc.dev redirects its fix page to its successor's"
+        );
+        assert_eq!(REMEDIATION.len(), CHECKS.len() + 1);
         for c in CHECKS {
             let r = remediation_for(c.id).unwrap_or_else(|| panic!("{}: no remediation", c.id));
             assert!(!r.goal.is_empty() && !r.fix.is_empty());
         }
         assert!(REMEDIATION.windows(2).all(|w| w[0].id < w[1].id));
-    }
-
-    #[test]
-    fn a_retired_id_without_its_own_fix_reads_its_successors() {
-        assert_eq!(remediation_for("ai-catalog").map(|r| r.id), Some("ard"));
-        assert_eq!(
-            remediation_for("well-known-mcp-card").map(|r| r.id),
-            Some("well-known-mcp-card")
-        );
-        assert_eq!(remediation_for("no-such-check"), None);
     }
 
     #[test]

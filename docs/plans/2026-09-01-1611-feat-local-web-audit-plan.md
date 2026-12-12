@@ -364,10 +364,10 @@ committed in `agentnative-site`, planned here, with no separate site plan).
 ### Delivery
 
 **On `dev`.** The engine and its verb, gated behind the cargo feature `web`: U1–U7, U10, U11, U14, U17 and U13's docs
-standard (#97–#106, #202, #204, #207–#230), with U8 on site `dev`. `src/web_audit/vendored/SITE_SHA` pins raw vendored
-files at site `dev` `d5772289`, #289 moves that pin to `031ec6e`, and U16 re-pins to the contract at #504's head once it
-is stable. The divergence ledger holds no entry, so the engine reproduces every scenario of the vendored corpus. No
-release carries `anc web`: v0.7.0's release branch strips the web code (#241), and the go-live stack ends that.
+standard (#97–#106, #202, #204, #207–#230), with U8 on site `dev`. #360 and #361 keep the engine level with the site's
+released audit: `src/web_audit/vendored/SITE_SHA` pins raw vendored files at site `dev` `579791a6`, and U16 re-pins to the
+contract at #504's head. The divergence ledger holds no entry, so the engine reproduces every scenario of the vendored
+corpus. No release carries `anc web`: each release branch strips the web code (#241), and the go-live stack ends that.
 
 **The go-live stack.** Every PR below stays open and unmerged until the owner merges it. On the site, #504 stacks
 on #503, and U18 and U20 each sit on #504. The CLI's PRs stack where they touch the same files. #291 sits on `dev` and
@@ -377,22 +377,24 @@ merges after C2, whose gate it needs, and U20's port never holds it.
 | ----- | ---- | ----- | -------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | S1    | site | U9    | #503, on `dev`       | `GET /api/web-audit/version`, the served signal                                                                  |
 | S2    | site | U15   | #504, on #503        | `src/data/web-audit/contract/`, `build/FINGERPRINT`, and `contract_fingerprint` on the signal                    |
-| S4    | site | U18   | not opened, on #504  | The informational CLI-parity report on contract-changing PRs                                                     |
-| S3    | site | U20   | #507, on #504        | Ranks 1–4 of the fan-out design, regenerating `requests.json` wherever a set moves                               |
+| S4    | site | U18   | #508, on #504        | The informational CLI-parity report on contract-changing PRs                                                     |
+| S3    | site | U20   | #507, on #504        | Out of this go-live: ranks 1–4 of the fan-out design, re-planned after it (KD18)                                 |
 | —     | site | U13   | not opened, on `dev` | The local-target pointer and `ANC_WEB_RELEASED = true`; merges only after the anc release that carries `anc web` |
 | —     | site | —     | #506, on `dev`       | Postflight reads page bodies without a pipe that SIGPIPEs, so the site's release checks hold                     |
-| C1    | cli  | U12   | #289, on `dev`       | Re-pin to site `dev` `031ec6e`: an empty ledger holds at any pin, and site-owned counts read the vendored data   |
+| C1    | cli  | U12   | #289, on `dev`       | An empty ledger holds at any pin, and site-owned counts read the vendored data; #361's pin supersedes its re-pin |
 | C2    | cli  | U12   | #293, on #289        | `scripts/web-audit-bump.sh`, its workflow, the release gate, and `ported` on `anc emit web-checks`               |
 | C3    | cli  | U16   | #300, on #293        | Re-pin to the contract at #504's head SHA; `ts_consts.rs` and the normalizer mirror deleted                      |
+| C3b   | cli  | U16   | new, on #300         | Site #639's evidence caps and `declared_hosts_omitted`, which empty the ledger #300's pin leaves                 |
 | C7    | cli  | U12   | #301, on #300        | The staleness note consuming U9                                                                                  |
 | C4    | cli  | U19   | #296, on `dev`       | ureq's `brotli` off, so brotli responses stop losing their connections                                           |
 | C4    | cli  | U19   | #297, on #296        | The idle pool sized for what the engine runs at once                                                             |
-| C4    | cli  | U19   | #298, on #297        | One lookup per name per audit, connecting to the classified address                                              |
+| C4    | cli  | U19   | #298, on #297        | One lookup per name per audit, connecting to the classified address, the `www` sibling included                  |
+| C4    | cli  | U19   | #305, on `dev`       | A rejected certificate is named, not reported as an unreachable target                                           |
 | C5    | cli  | KTD20 | #295, on `dev`       | Release builds keep a handler panic to one error row                                                             |
 | C5    | cli  | U21   | not opened, with C4  | Web-only crates at `opt-level = "s"`                                                                             |
 | C8    | cli  | KD16  | #291, on `dev`       | `feat(web): ship anc web in the default build`, with `--no-external-dns` and U13's README changes                |
 | C9    | cli  | U14   | #306, on #291        | `ANC_WEB_TOKEN` goes only to the host `--token-host` names (R18); blocks the release and site #509               |
-| C6    | cli  | U20   | #302, on #301        | The port's mirror of ranks 1–4                                                                                   |
+| C6    | cli  | U20   | #302, on #301        | Out of this go-live: the port's mirror of ranks 1–4, re-planned with S3                                          |
 
 The landing order, as the owner merges them:
 
@@ -403,13 +405,13 @@ The landing order, as the owner merges them:
 2. S1 and S2 merge to site `dev`. The squash gives the contract a new SHA with the same bytes.
 3. The next CLI `dev` push runs the bump, which opens the re-pin to that site `dev` SHA even though no vendored file
    changed (U12). Until the workflow file reaches `main`, `scripts/web-audit-bump.sh` run by hand covers a quiet `dev`.
+   C3b merges with it, so the ledger is empty again.
 4. C7, C4 and C5 merge, with #291 after C2 and C9 on #291. Whichever of C7 and #291 lands second makes
    `--no-external-dns` withhold the version read (KTD10), and whichever of C7 and #298 lands second hands the check the
    transport's shared resolver, so its classification is the audit's. S4 merges once CLI `dev` reads the contract, and
    it holds nothing else.
-5. If U20 is ready, S3 merges once C6 is green against S3's head SHA (KTD3 lets a stack pin it), the bump brings its
-   request sets, and C6 merges and deletes any `requests` entries (KTD19). If it is not, S3 stays open and the release
-   pins site `dev` as it stands (KD18).
+5. S3 and C6 stay open: U20 is out of this go-live and is re-planned after it, and the release pins site `dev` as it
+   stands (KD18).
 6. The next anc release carries `anc web`. Preflight refuses to tag while the ledger has entries, a vendored check binds
    an unported kind, or the pin is off site `dev`, and the release PR shows the same verdict (U12).
 7. The site merges U13 after that release ships.

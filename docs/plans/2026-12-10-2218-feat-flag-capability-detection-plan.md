@@ -1239,6 +1239,10 @@ From the eng review:
 - 2026-12-12: A2a #362 `/compound-engineering:ce-code-review` round 2 started (Opus) at 7865ec8, base 93de4e6: the P1
   fix (a two-command path validates with `--help` only; gh still scores 71 with `skip`, at 99 calls) and the
   plan-directed evidence ending, with the P3 fixes checked for regressions only.
+- 2026-12-12: A2a #362 `/compound-engineering:ce-code-review` round 2 ended (Opus) at 7865ec8: ready to merge; the P1 is
+  closed, with the new test failing (`left: Pass`) when the guard is removed, and no regression in the P3 fixes. Left as
+  is: when the walk is cut and every help below the groups fails, the evidence drops the "first 256 of N" wording while
+  the unanswered count still reads 256. #362 is out of draft with CI green.
 
 ## GSTACK REVIEW REPORT
 

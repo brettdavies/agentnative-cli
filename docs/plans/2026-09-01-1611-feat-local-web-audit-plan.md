@@ -2951,6 +2951,11 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 - 2026-12-12: C8 #291 `/cso` ended partial in both passes (Opus): no supported findings; dependencies and `ci.yml` were
   not assessed, because the helper caps a code-only run at 600 s and the completion pass ran out. Two scoped passes on
   the pushed head cover them: `--supply-chain` (Cargo.toml, Cargo.lock, deny.toml) and `--infra` (`ci.yml`).
+- 2026-12-12: C9 #306 round 1 started (Opus) at 2ab0e5e, on #291 at 1a98274: `/compound-engineering:ce-code-review`,
+  `/devex-review` (`--token-host`, `ANC_WEB_TOKEN_HOST`, `token-not-sent`, `invalid-token-host`, the README sign-in
+  section), and `/cso --diff --base 1a98274` against three invariants: the token goes only to its channel's host and an
+  endpoint of record there, never across a redirect, to a declared host, or to a sibling; the token never reaches a
+  child's environment; a target's userinfo goes to no host but the target's own.
 
 ## GSTACK REVIEW REPORT
 

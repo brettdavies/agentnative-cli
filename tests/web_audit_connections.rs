@@ -258,9 +258,8 @@ fn a_retry_spends_what_is_left_of_the_requests_deadline() {
         thread::sleep(Duration::from_millis(1500));
         drop(first);
         // The second attempt connects and hears nothing.
-        let held = listener.accept();
+        let _held = listener.accept();
         let _ = retried.send(());
-        drop(held);
         thread::sleep(Duration::from_secs(10));
     });
     let request = Request {

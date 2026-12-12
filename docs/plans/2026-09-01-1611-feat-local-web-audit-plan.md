@@ -2911,6 +2911,16 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   The size guard read the package list line by line, so a table-form entry escaped it; it now parses
   `[profile.release.package]` and fails on an empty list. The binary size is recorded in the PR body with the ceiling
   unchanged, in place of `check-binary-size.sh`.
+- 2026-12-12: C5 #295 `/compound-engineering:ce-code-review` round 1 ended (Opus) at 2321847: ready with fixes, 0 P0/P1,
+  2 P2 and 4 P3. Under PRINT the hook printed std's raw panic location, so the rerun output `report-bug` asks people to
+  post carried `$HOME`; three joined-thread raise sites had no test of a panic reaching the caller; docs, a stale
+  `Cargo.toml` comment, the rerun template for an `ANC_WEB_TOKEN` run, and a hop panic settled without its location.
+  Advisory: a credentialed run whose token-less pass panics still ends at exit 3 with no scorecard (AE14 partial), and
+  the verbose and quiet environment-override rule is not in this plan.
+- 2026-12-12: C8 #291's first macOS and Windows `Web tests` runs at 1a98274: Windows found a target password printed in
+  an `InvalidFilename` path error, fixed in #291. macOS failed two of `dev`'s engine deadline tests, which need a probe
+  issued in the audit's last 200 ms; #291 adds that job, so the tests are root-caused and fixed in #291, and an engine
+  defect would stop it.
 
 ## GSTACK REVIEW REPORT
 

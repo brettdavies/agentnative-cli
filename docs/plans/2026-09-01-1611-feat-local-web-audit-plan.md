@@ -439,6 +439,9 @@ The landing order, as the owner merges them:
 - The issue tracker offers a blank form, so a report that `report-bug` (#295) sends there carries whatever the user
   pastes. A bug template that asks for the `--verbose` output and `anc --version` completes that loop; it is a
   `.github/ISSUE_TEMPLATE/` file, outside the go-live PRs.
+- A credentialed run whose token-less pass panics ends at exit 3 with no scorecard, short of AE14's "every other check
+  still reports" for that one path. Covering it needs an auth-unknown state in `settle_mcp_auth`, which is engine work;
+  it ships after the go-live.
 
 ### Dependencies / Assumptions
 
@@ -1296,14 +1299,15 @@ stateDiagram-v2
      `NO_COLOR` or a pipe, so a twenty-five second run never reads as a hang. The report opens with a verdict line, then
      failing rows each carrying KTD13's goal, fix and doc links, then passing checks as a count that `--verbose`
      expands. `--quiet`, `AGENTNATIVE_QUIET` and `NO_COLOR` behave exactly as they do on the audit path, which is also
-     what `p7-quiet` and `p6-no-color-behavioral` audit in other tools. JSON mode puts nothing but the scorecard on
-     stdout. 3b. Failure contract (DX review D10). Every path that ends without a scorecard — connection refused, name
-     not resolved, handshake failed, proxy failure, invalid target, every selected check inapplicable — emits the repo's
-     existing envelope (`src/json_error.rs`) in JSON mode with its coarse `kind`, precise `reason`, `message` and
-     `next_step`, and in text mode names the problem, the cause and the next thing to try, such as whether the server is
-     running or whether the scheme defaulted to https on a dot-bearing name. Exit code is KTD12's could-not-check code.
-     One test per path. 3c. Exit codes per KTD12: the closing line names the code and what earned it; `--help` carries
-     the single table.
+     what `p7-quiet` and `p6-no-color-behavioral` audit in other tools. An explicit `--verbose` overrides
+     `AGENTNATIVE_QUIET` and an explicit `--quiet` overrides `AGENTNATIVE_VERBOSE` (#295); the two flags together are
+     refused. JSON mode puts nothing but the scorecard on stdout. 3b. Failure contract (DX review D10). Every path that
+     ends without a scorecard — connection refused, name not resolved, handshake failed, proxy failure, invalid target,
+     every selected check inapplicable — emits the repo's existing envelope (`src/json_error.rs`) in JSON mode with its
+     coarse `kind`, precise `reason`, `message` and `next_step`, and in text mode names the problem, the cause and the
+     next thing to try, such as whether the server is running or whether the scheme defaulted to https on a dot-bearing
+     name. Exit code is KTD12's could-not-check code. One test per path. 3c. Exit codes per KTD12: the closing line
+     names the code and what earned it; `--help` carries the single table.
   3. Text renderer follows `anc` text conventions through `output::emit`/`color::should_color`; JSON mode prints the U3
      scorecard verbatim on stdout; exit codes per KTD12; the report header names the vendored registry version and the
      pinned site SHA.

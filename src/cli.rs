@@ -72,7 +72,8 @@ pub struct Cli {
     pub command: Option<Commands>,
 
     /// Suppress non-essential output. Default: false (warnings and progress
-    /// notes are written to stderr). `AGENTNATIVE_QUIET` turns it on for any
+    /// notes are written to stderr). Cannot be combined with `--verbose`, and
+    /// overrides `AGENTNATIVE_VERBOSE`. `AGENTNATIVE_QUIET` turns it on for any
     /// value but `0`, `false`, `no`, `off`, or empty.
     #[arg(
         long,
@@ -156,15 +157,20 @@ fn existing_dir(value: &str) -> Result<std::path::PathBuf, String> {
 }
 
 impl Cli {
-    /// Parse `argv`, where an explicit `--verbose` overrides a quiet that only
-    /// `AGENTNATIVE_QUIET` set. clap counts an environment value as given and
-    /// refuses the pair, so for this one case `--quiet` loses its variable.
+    /// Parse `argv`, where an explicit `--verbose` or `--quiet` overrides what only
+    /// the other's variable set. clap counts an environment value as given and
+    /// refuses the pair, so for that case the other flag loses its variable.
     pub fn parse_argv(argv: &[OsString]) -> Result<Self, clap::Error> {
         let mut command = Self::command();
-        if asks_verbose(argv) && !asks_quiet(argv) {
-            command = command.mut_arg("quiet", |quiet| quiet.env(Resettable::Reset));
+        let overridden = match (asks_verbose(argv), asks_quiet(argv)) {
+            (true, false) => Some("quiet"),
+            (false, true) => Some("verbose"),
+            _ => None,
+        };
+        if let Some(flag) = overridden {
+            command = command.mut_arg(flag, |arg| arg.env(Resettable::Reset));
         }
-        let mut matches = command.clone().try_get_matches_from(argv)?;
+        let mut matches = command.try_get_matches_from_mut(argv)?;
         Self::from_arg_matches_mut(&mut matches).map_err(|e| e.format(&mut command))
     }
 }

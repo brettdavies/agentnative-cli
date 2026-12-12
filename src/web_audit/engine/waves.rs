@@ -313,6 +313,11 @@ fn ask_without_token(
         withhold_dns,
     ) {
         incomplete |= probed.incomplete;
+        // These answers have no row of their own to carry a panic, and an empty
+        // one would read as the endpoint having said nothing.
+        if let Some(message) = probed.panicked {
+            std::panic::resume_unwind(Box::new(message));
+        }
         if let Some(outcome) = probed.outcome {
             asked.insert(probed.check.id.to_string(), outcome);
         }
@@ -326,6 +331,7 @@ struct Probed {
     result: EngineResult,
     incomplete: bool,
     unported: Option<&'static str>,
+    panicked: Option<String>,
 }
 
 fn probe_one(
@@ -341,6 +347,7 @@ fn probe_one(
         result,
         incomplete,
         unported: None,
+        panicked: None,
     };
     if Instant::now() >= deadline {
         return done(deadline_skip(check), true);
@@ -369,6 +376,7 @@ fn probe_one(
                 result: to_result(check, outcome.clone()),
                 outcome: Some(outcome),
                 unported: None,
+                panicked: None,
             },
             Dispatch::Unported(kind) => Probed {
                 check,
@@ -376,15 +384,17 @@ fn probe_one(
                 result: unported_skip(check, kind),
                 incomplete: false,
                 unported: Some(kind),
+                panicked: None,
             },
         }
     }));
     dispatched.unwrap_or_else(|panic| {
         let message = describe(&*panic);
-        done(
-            error_result(check, &format!("handler error: {message}")),
-            false,
-        )
+        let result = error_result(check, &format!("handler error: {message}"));
+        Probed {
+            panicked: Some(message),
+            ..done(result, false)
+        }
     })
 }
 
@@ -411,6 +421,7 @@ fn run_wave(
                 result: deadline_skip(check),
                 incomplete: true,
                 unported: None,
+                panicked: None,
             })
         })
         .collect()

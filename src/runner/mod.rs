@@ -320,7 +320,7 @@ impl BinaryRunner {
             *lock.lock().expect("mutex poisoned") = true;
             cvar.notify_one();
         }
-        timeout_thread.join().ok();
+        crate::panics::raise(timeout_thread.join());
 
         let read_deadline = Instant::now() + READ_GRACE;
         let (stdout, stdout_truncated) = capped_text(stdout_reader.take(read_deadline));

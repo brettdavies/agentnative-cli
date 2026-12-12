@@ -19,27 +19,15 @@ fn fixture_path(name: &str) -> String {
     format!("{manifest_dir}/tests/fixtures/{name}")
 }
 
-/// A panic ends a run with a `panic` envelope on stderr, or costs one audit its row
-/// with the message as evidence, and neither leaves an exit code of its own.
+/// A panic ends a run with a `panic` envelope on stderr rather than an exit code of
+/// its own. A debug build, which these tests run, ends the run for a panic in one
+/// audit as well, so no row carries one.
 fn assert_no_panic(output: &std::process::Output) {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        !stderr.contains("panicked") && !stderr.contains("\"error\":\"panic\""),
+        !stderr.contains("\"error\":\"panic\""),
         "anc panicked: {stderr}"
     );
-    let parsed: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("output should be valid JSON");
-    let results = parsed["results"].as_array();
-    let panicked: Vec<_> = results
-        .into_iter()
-        .flatten()
-        .filter(|row| {
-            row["evidence"]
-                .as_str()
-                .is_some_and(|e| e.starts_with("panic: "))
-        })
-        .collect();
-    assert!(panicked.is_empty(), "an audit panicked: {panicked:?}");
 }
 
 // ── Basic CLI tests ────────────────────────────────────────────────
@@ -2171,8 +2159,16 @@ fn an_explicit_verbose_overrides_a_quiet_environment_but_not_a_quiet_flag() {
     let stderr = String::from_utf8_lossy(&both.stderr);
     assert!(stderr.contains("cannot be used with"), "{stderr}");
 
-    let quiet_env_only = source_audit(tmp.path(), &[("AGENTNATIVE_QUIET", "1")], &[]);
     let quiet = source_audit(tmp.path(), &[], &["-q"]);
+    let over_verbose = source_audit(tmp.path(), &[("AGENTNATIVE_VERBOSE", "1")], &["-q"]);
+    assert_eq!(
+        over_verbose.status.code(),
+        quiet.status.code(),
+        "{over_verbose:?}"
+    );
+    assert_eq!(over_verbose.stdout, quiet.stdout, "--quiet beats the env");
+
+    let quiet_env_only = source_audit(tmp.path(), &[("AGENTNATIVE_QUIET", "1")], &[]);
     assert_eq!(
         quiet_env_only.stdout, quiet.stdout,
         "the env still means -q"

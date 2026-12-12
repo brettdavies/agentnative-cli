@@ -279,6 +279,27 @@ if ! grep -q 'panicked at' "$stderr_log"; then
   exit 1
 fi
 printf 'panic in the run, JSON --verbose: exit %s, printed on stderr\n' "$code"
+AGENTNATIVE_VERBOSE=1 probe_run run --output json
+if ! grep -q 'panicked at' "$stderr_log"; then
+  printf 'error: AGENTNATIVE_VERBOSE printed no panic in JSON mode:\n' >&2
+  sed 's/^/  /' "$stderr_log" >&2
+  exit 1
+fi
+printf 'panic in the run, JSON AGENTNATIVE_VERBOSE: exit %s, printed on stderr\n' "$code"
+probe_run run --output json --token-stdin </dev/null
+if ! jaq -e '(.next_step.template | endswith(" --token-stdin < <TOKEN_FILE>")) and (.next_step.command == null)' \
+  "$stderr_log" >/dev/null; then
+  printf 'error: a panic after --token-stdin gave no template:\n' >&2
+  sed 's/^/  /' "$stderr_log" >&2
+  exit 1
+fi
+probe_run run --token-stdin </dev/null
+if ! grep -q -- '--token-stdin < <TOKEN_FILE>' "$stderr_log"; then
+  printf 'error: a panic after --token-stdin in text mode named no template:\n' >&2
+  sed 's/^/  /' "$stderr_log" >&2
+  exit 1
+fi
+printf 'panic after --token-stdin: exit %s, a template in both modes\n' "$code"
 AGENTNATIVE_QUIET=1 probe_run run --output json
 rerun=$(jaq -r '.next_step.command' "$stderr_log")
 case "$rerun" in

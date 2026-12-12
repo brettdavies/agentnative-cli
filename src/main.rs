@@ -84,7 +84,7 @@ fn main() {
     // In JSON mode a panic's message and location reach its row or the envelope
     // below, and raw panic text would break the stderr stream the envelope is
     // written to, unless `--verbose` asked for more than the envelope.
-    agentnative::panics::keep_locations(!json_mode || argv::asks_verbose(&raw_argv));
+    agentnative::panics::keep_locations(!json_mode);
 
     let code = match catch_unwind(AssertUnwindSafe(|| run(raw_argv))) {
         Ok(Ok(code)) => code,
@@ -105,18 +105,20 @@ fn main() {
         }
         Err(panic) => {
             let message = describe(&*panic);
+            let step = json_error::NextStep::report_bug(rerun, token_on_stdin);
             if json_mode {
                 let envelope = json_error::render_error(
                     "runtime",
                     "panic",
                     &message,
                     EXIT_COULD_NOT_CHECK,
-                    &json_error::NextStep::report_bug(rerun, token_on_stdin),
+                    &step,
                 );
                 eprintln!("{envelope}");
             } else {
+                let run_it = step.command.or(step.template).unwrap_or_default();
                 eprintln!(
-                    "error: anc panicked: {message}\nThis is a bug in anc. Run `{rerun}` and report what it prints at {}",
+                    "error: anc panicked: {message}\nThis is a bug in anc. Run `{run_it}` and report what it prints at {}",
                     json_error::ISSUE_TRACKER
                 );
             }
@@ -127,9 +129,6 @@ fn main() {
 }
 
 fn run(raw_argv: Vec<std::ffi::OsString>) -> Result<i32, AppError> {
-    #[cfg(feature = "panic-probe")]
-    agentnative::panics::probe("run");
-
     // Raw argv is captured by `main()` *before* `inject_default_subcommand`
     // rewrites bare paths into `audit <path>`, so the scorecard's
     // `run.invocation` reflects what the user actually typed (R4). The
@@ -146,6 +145,11 @@ fn run(raw_argv: Vec<std::ffi::OsString>) -> Result<i32, AppError> {
         Ok(cli) => cli,
         Err(e) => return Ok(handle_clap_error(e, json_mode, &argv)),
     };
+    if cli.verbose {
+        agentnative::panics::print_panics();
+    }
+    #[cfg(feature = "panic-probe")]
+    agentnative::panics::probe("run");
 
     // --quiet is global (visible in top-level --help for agent discoverability)
     let quiet = cli.quiet;

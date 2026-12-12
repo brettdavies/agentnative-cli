@@ -2,50 +2,84 @@
 
 use std::any::Any;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Each panic's message and where it was raised, newest last.
 static LOCATIONS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
-/// The path a bug report shows, which is public: a dependency's is absolute and
-/// holds the builder's home directory, so it keeps only its file name, and this
-/// crate's own is relative already.
+/// Whether the hook also runs the default one, which prints.
+static PRINT: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// The last panic raised on this thread, so a `catch_unwind` here reads its own
+    /// even when another panic carries the same message, as every `unwrap` on a
+    /// `None` does.
+    static RAISED_HERE: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+}
+
+/// The path a bug report shows, which is public. A dependency's is absolute, and
+/// so is this crate's in a `cargo install`, and those hold the builder's home
+/// directory, so they keep only the crate's directory onward; a checkout's is
+/// relative already.
 fn reported(file: &str) -> Cow<'_, str> {
     let path = Path::new(file);
-    match path.file_name() {
-        Some(name) if path.is_absolute() => name.to_string_lossy(),
-        _ => file.into(),
+    if !path.is_absolute() {
+        return file.into();
+    }
+    let parts: Vec<_> = path
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    match parts.iter().rposition(|part| part == "src") {
+        Some(src) if src >= 2 => parts[src - 1..].join("/").into(),
+        _ => parts
+            .last()
+            .map_or(file.into(), |name| name.to_string().into()),
     }
 }
 
 /// Keep each panic's location for [`describe`]. `print` also runs the default hook;
 /// without it, stderr can carry a JSON envelope alone.
 pub fn keep_locations(print: bool) {
+    PRINT.store(print, Ordering::Relaxed);
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if let Some(at) = info.location() {
             let location = format!("{}:{}", reported(at.file()), at.line());
+            let message = panic_message(info.payload());
+            RAISED_HERE.set(Some((message.clone(), location.clone())));
             LOCATIONS
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .push((panic_message(info.payload()), location));
+                .push((message, location));
         }
-        if print {
+        if PRINT.load(Ordering::Relaxed) {
             default(info);
         }
     }));
 }
 
-/// A panic's message and, when [`keep_locations`] saw it, where it was raised. The
-/// message finds it because other panics can land between the raise and this read,
-/// and a panic re-raised from another thread keeps only its message.
+/// Have the hook [`keep_locations`] set print each panic as it happens.
+pub fn print_panics() {
+    PRINT.store(true, Ordering::Relaxed);
+}
+
+/// A panic's message and, when [`keep_locations`] saw it, where it was raised. This
+/// thread's own last panic comes first; the process-wide list, found by message,
+/// covers a panic re-raised from another thread, which keeps only its message.
 pub fn describe(payload: &(dyn Any + Send)) -> String {
     let message = panic_message(payload);
-    let locations = LOCATIONS.lock().unwrap_or_else(|e| e.into_inner());
-    let location = locations.iter().rev().find(|(said, _)| *said == message);
+    let here = RAISED_HERE.with_borrow_mut(|raised| raised.take_if(|(said, _)| *said == message));
+    let location = here.map(|(_, at)| at).or_else(|| {
+        let locations = LOCATIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let found = locations.iter().rev().find(|(said, _)| *said == message);
+        found.map(|(_, at)| at.clone())
+    });
     match location {
-        Some((_, at)) => format!("{message} ({at})"),
+        Some(at) => format!("{message} ({at})"),
         None => message,
     }
 }
@@ -87,5 +121,24 @@ mod tests {
             .join("flate2")
             .join("gz.rs");
         assert_eq!(reported(&home.to_string_lossy()), "gz.rs");
+    }
+
+    #[test]
+    fn a_report_names_the_crate_of_an_absolute_path_and_no_more_of_it() {
+        let home = std::env::temp_dir();
+        let cases = [
+            ("registry", "index", "ureq-3.5.0", "ureq-3.5.0/src/lib.rs"),
+            (
+                "registry",
+                "index",
+                "agentnative-0.7.0",
+                "agentnative-0.7.0/src/lib.rs",
+            ),
+        ];
+        for (a, b, krate, reports) in cases {
+            let path = home.join(a).join("src").join(b).join(krate).join("src");
+            let path = path.join("lib.rs");
+            assert_eq!(reported(&path.to_string_lossy()), reports, "{path:?}");
+        }
     }
 }

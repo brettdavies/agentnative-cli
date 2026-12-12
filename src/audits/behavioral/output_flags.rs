@@ -4,6 +4,7 @@
 //! error audits share these lookups, so a scorecard answers "does this tool
 //! have a JSON mode" one way.
 
+use crate::audits::behavioral::capability::ByName;
 use crate::audits::behavioral::error_probe::errors_are_json_by_default;
 use crate::audits::behavioral::subcommand_help::{probe_help, should_skip};
 use crate::runner::help_probe::Flag;
@@ -31,6 +32,28 @@ pub(crate) fn accepted() -> Vec<&'static str> {
         .chain(JSON_ALIASES)
         .copied()
         .collect()
+}
+
+/// What declaring `name`, one of [`accepted`], says about `flag`: `--output`
+/// provides JSON output by its name alone, even where it names a file, and
+/// counts as the conventional spelling when its definition names `json`; a
+/// `--format` or `--output-format` does both only when its definition names
+/// `json`; an alias does both only when it takes no value.
+pub(crate) fn by_name(flag: &Flag, name: &str) -> ByName {
+    let json = names_json(flag);
+    if VALUE_FLAGS.contains(&name) {
+        if json {
+            ByName::Spelling
+        } else {
+            ByName::Capability
+        }
+    } else if (NAMED_VALUE_FLAGS.contains(&name) && json)
+        || (JSON_ALIASES.contains(&name) && flag.placeholder().is_none())
+    {
+        ByName::Spelling
+    } else {
+        ByName::Not
+    }
 }
 
 /// The accepted names and the test the named ones meet, as evidence prose.

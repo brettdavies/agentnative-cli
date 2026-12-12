@@ -4,6 +4,8 @@ mod auto_verbosity;
 mod bad_args;
 mod bundle_install;
 mod bundle_update;
+#[cfg_attr(not(test), allow(dead_code))]
+mod capability;
 mod color_flag;
 mod consistent_envelope;
 mod consistent_naming;

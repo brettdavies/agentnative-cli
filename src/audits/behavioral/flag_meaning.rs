@@ -158,11 +158,27 @@ pub(crate) fn first_sentence(definition: &str) -> Cow<'_, str> {
 /// up to [`GAP_WORDS`] words where a phrase has a [`GAP`].
 pub(crate) fn names_any(text: &str, phrases: &[&str]) -> bool {
     let said = words(text);
-    phrases.iter().any(|phrase| {
-        let parts: Vec<Vec<String>> = phrase.split(GAP).map(words).collect();
-        !parts.iter().any(Vec::is_empty)
-            && (0..said.len()).any(|start| starts_with_parts(&said[start..], &parts))
-    })
+    phrases
+        .iter()
+        .filter_map(|phrase| parts(phrase))
+        .any(|parts| (0..said.len()).any(|start| starts_with_parts(&said[start..], &parts)))
+}
+
+/// Whether `text` opens with any of `phrases`, matched as [`names_any`]
+/// matches them.
+pub(crate) fn opens_with_any(text: &str, phrases: &[&str]) -> bool {
+    let said = words(text);
+    phrases
+        .iter()
+        .filter_map(|phrase| parts(phrase))
+        .any(|parts| starts_with_parts(&said, &parts))
+}
+
+/// The words of each part of `phrase` between its [`GAP`]s; `None` when a
+/// part holds no word.
+fn parts(phrase: &str) -> Option<Vec<Vec<String>>> {
+    let parts: Vec<Vec<String>> = phrase.split(GAP).map(words).collect();
+    (!parts.iter().any(Vec::is_empty)).then_some(parts)
 }
 
 /// Whether `said` opens with `parts` in order, each part after the first
@@ -264,6 +280,25 @@ mod tests {
         assert!(!names_any("Print the very current version", phrases));
         assert!(!names_any("version, then print", phrases));
         assert!(!names_any("Print the versions", phrases));
+    }
+
+    #[test]
+    fn an_opening_phrase_matches_only_at_the_start() {
+        let phrases = &["output", "suppress … output"];
+        assert!(opens_with_any(
+            "Output JSON with the specified fields",
+            phrases
+        ));
+        assert!(opens_with_any("suppress all output", phrases));
+        assert!(!opens_with_any(
+            "Filter JSON output using a jq expression",
+            phrases
+        ));
+        assert!(!opens_with_any(
+            "If set, don't output the JSON result",
+            phrases
+        ));
+        assert!(!opens_with_any("Outputs", &["output"]));
     }
 
     #[test]

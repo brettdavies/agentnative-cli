@@ -556,8 +556,8 @@ esac
         assert_eq!(Reach::default().unanswered_note(), "");
     }
 
-    /// A top-level help, and the subcommands P2's own loop probed before the
-    /// tree replaced it: every name the parser reads, minus [`should_skip`].
+    /// A top-level help, and the subcommands the tree reads first: every name
+    /// the parser reads, minus [`should_skip`].
     const DEPTH_ONE: &[(&str, &str, &[&str])] = &[
         (
             "clap's Commands block, with help",
@@ -576,9 +576,9 @@ esac
         ),
     ];
 
-    /// The tree reads the same depth-1 helps P2's loop did, from every
-    /// captured top-level help and the table above, when no subcommand is a
-    /// group.
+    /// The tree's first level is the parsed subcommands minus
+    /// [`should_skip`], in help order, for every captured top-level help and
+    /// the table above, when no subcommand is a group.
     #[test]
     fn the_first_level_is_every_parsed_subcommand_the_skip_list_leaves_in() {
         let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/help");
@@ -609,25 +609,25 @@ printf 'Usage: tool leaf\n'"#,
         for (what, raw, expected) in tops {
             let stem = what.split("__").next().unwrap_or_default();
             let top = HelpOutput::from_raw_for_binary(raw, stem);
-            let loop_read: Vec<String> = top
+            let parsed: Vec<String> = top
                 .subcommands()
                 .iter()
                 .filter(|name| !should_skip(name))
                 .cloned()
                 .collect();
             if let Some(expected) = expected
-                && expected != loop_read
+                && expected != parsed
             {
                 misread.push(format!(
-                    "{what}: the loop read {loop_read:?}, not {expected:?}"
+                    "{what}: the parser read {parsed:?}, not {expected:?}"
                 ));
             }
             let read: Vec<String> = HelpTree::new(&runner, &top)
                 .map(|read| read.path.join(" "))
                 .collect();
-            if read != loop_read {
+            if read != parsed {
                 misread.push(format!(
-                    "{what}: the tree read {read:?}, the loop {loop_read:?}"
+                    "{what}: the tree read {read:?}, the parser {parsed:?}"
                 ));
             }
         }

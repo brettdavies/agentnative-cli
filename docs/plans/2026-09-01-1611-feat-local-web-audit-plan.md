@@ -2832,6 +2832,8 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 - 2026-12-12: C4 #297 `/compound-engineering:ce-code-review` round 1 (Opus) at a5594ba: ready to merge, 0 P0/P1, 2 P3.
   The retry-deadline test drops the retry's connection, so a third attempt proves the deadline (fixed with the stack's
   next pass); U19 did not list the retry #297 ships, now added to its step 3.
+- 2026-12-12: C2 #293 round 1 started (Opus) at 7309735: `/compound-engineering:ce-code-review`, `/devex-review`, and
+  `/cso` on its diff against C1 (budget 1800, the token-reach invariant).
 
 ## GSTACK REVIEW REPORT
 

@@ -431,6 +431,12 @@ The landing order, as the owner merges them:
   URL-path literal `"/docs"` in Rust test fixtures (for example `src/web_audit/engine/retained.rs:62`) to the directory
   `docs`. Every docs-only push here runs the full cargo pre-push, over 8 minutes under load. The script is canon-owned
   and stays as it is; the orchestrator carries it to the owner.
+- Through a proxy, the class check covers the address anc resolves, not the one the proxy connects to. With
+  `HTTPS_PROXY` or another proxy variable set, a public target's requests reach the proxy by host name and the proxy
+  resolves it, so a name that answers anc with a public address and the proxy with a private one reaches what the proxy
+  can reach. #298's `AuditResolver` leaves the proxy outside it, and #291's README says so. The hardening sends the
+  `CONNECT` to the classified address, with the host name kept for SNI and `Host`; it ships after the go-live, once it
+  is checked against proxies that allow by host name.
 
 ### Dependencies / Assumptions
 
@@ -2837,6 +2843,9 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 - 2026-12-12: C4 #298 round 1 started (Opus) at 857dd5b: `/compound-engineering:ce-code-review` and `/cso` on its diff
   (budget 1800; invariant: no connection to an address the class check did not classify, for the target, declared hosts
   and the `www` sibling, across redirects and pooled connections).
+- 2026-12-12: C4 #298 `/cso` pass 1 (Opus) at 857dd5b: partial (the helper caps a static run at 600 s), no findings on
+  the resolver, transport and connect wiring; a completion pass over `site_pair`, `waves`, `follow_refusals` and
+  `fetch/mod.rs` is running. It named the proxy gap that predates #298, now a follow-up above.
 
 ## GSTACK REVIEW REPORT
 

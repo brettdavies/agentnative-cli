@@ -146,21 +146,25 @@ fn redirect_target(response: &ProbeResponse, request_url: &str) -> Option<String
     })
 }
 
+/// Whether the sibling may be contacted: it is a host the operator did not
+/// name, so it must be of the audited host's class, or public when that
+/// host has none. A public target's sibling that resolves to a local
+/// address is never reached, and neither is a local target's public one.
+fn in_class(fetch: &FetchHandle, sibling_name: &str, target: Option<Locality>) -> bool {
+    fetch.classify(sibling_name).ok() == Some(target.unwrap_or(Locality::Public))
+}
+
 /// The sibling's root, requested on its own thread so a stalled sibling
-/// holds the run no longer than the wait. The sibling is a host the
-/// operator did not name, so it is requested only when it is of the
-/// audited host's class, or public when that host has none: a public
-/// target's sibling that resolves to a local address is never reached.
-fn request_sibling(input: &ResolveSite<'_>, sibling_base: &str) -> mpsc::Receiver<ProbeResponse> {
+/// holds the run no longer than the wait, and only when [`in_class`].
+fn request_sibling(
+    input: &ResolveSite<'_>,
+    sibling_name: &str,
+    sibling_base: &str,
+) -> mpsc::Receiver<ProbeResponse> {
     let (send, receive) = mpsc::channel();
-    let Some(host) = Url::parse(sibling_base)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_string))
-    else {
-        return receive;
-    };
-    let class = input.target_locality.unwrap_or(Locality::Public);
+    let target = input.target_locality;
     let fetch = input.fetch.clone();
+    let name = sibling_name.to_string();
     let url = sibling_base.to_string();
     let opts = FetchOptions {
         timeout: input.timeout,
@@ -169,7 +173,7 @@ fn request_sibling(input: &ResolveSite<'_>, sibling_base: &str) -> mpsc::Receive
         ..FetchOptions::default()
     };
     std::thread::spawn(move || {
-        if fetch.classify(&host).ok() == Some(class) {
+        if in_class(&fetch, &name, target) {
             let _ = send.send(fetch.fetch(&url, &FetchInit::default(), &opts));
         }
     });
@@ -209,7 +213,17 @@ pub fn resolve_site(input: &ResolveSite<'_>) -> SiteResolution {
         &pair.www
     };
     let sibling_base = format!("https://{sibling_host}/");
-    let sibling_root = request_sibling(input, &sibling_base);
+    let Some(sibling_name) = Url::parse(&sibling_base)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+    else {
+        return single(
+            input
+                .fetch
+                .fetch(&requested_base, &FetchInit::default(), &opts),
+        );
+    };
+    let sibling_root = request_sibling(input, &sibling_name, &sibling_base);
     // The first hop goes first, so the followed fetch reads that hop from
     // the run's memo and the wire carries one request for the root.
     let first = input.fetch.fetch(
@@ -227,8 +241,9 @@ pub fn resolve_site(input: &ResolveSite<'_>) -> SiteResolution {
         return single(root);
     }
 
-    let requested_lands_on_sibling =
-        redirect_target(&first, &requested_base).as_deref() == Some(sibling_host.as_str());
+    let requested_lands_on_sibling = redirect_target(&first, &requested_base).as_deref()
+        == Some(sibling_host.as_str())
+        && in_class(input.fetch, &sibling_name, input.target_locality);
     let sibling = if requested_lands_on_sibling {
         sibling_root.try_recv().ok()
     } else {

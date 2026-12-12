@@ -813,3 +813,94 @@ fn an_unparseable_target_is_reported_not_panicked() {
         RunOutcome::Complete(_) => panic!("scored an unparseable url"),
     }
 }
+
+/// Resolves `example.com` and `www.example.com` to the addresses given, so
+/// the target and its sibling can sit in different classes. `None` fails
+/// the lookup.
+struct SplitResolver {
+    apex: Option<&'static str>,
+    www: Option<&'static str>,
+}
+
+impl Resolver for SplitResolver {
+    fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        let address = if host == "www.example.com" {
+            self.www
+        } else {
+            self.apex
+        };
+        address
+            .map(|a| vec![a.parse().unwrap()])
+            .ok_or_else(|| format!("{host} does not resolve"))
+    }
+}
+
+const PUBLIC_ADDRESS: &str = "93.184.216.34";
+const PRIVATE_ADDRESS: &str = "10.0.0.5";
+const WWW: &str = "https://www.example.com/";
+
+fn split_run(resolver: SplitResolver, rules: Vec<MockRule>) -> (RunOutcome, Vec<Request>) {
+    let transport = Arc::new(MockTransport::new(rules, MockResponse::ok(404, &[], b"")));
+    let mut input = input(transport.clone(), stand_in_handlers());
+    input.fetch = FetchHandle::new(transport.clone(), Arc::new(resolver), UA);
+    let outcome = run_web_audit(input);
+    (outcome, transport.requests())
+}
+
+fn redirect_to(location: &str) -> MockResponse {
+    MockResponse::ok(301, &[("location", location)], b"")
+}
+
+/// A root that redirects to its sibling folds the pair only when the
+/// sibling is of the target's class: a public site cannot move the audit
+/// onto a sibling that resolves into the operator's network, and a local
+/// one cannot move it out to the internet.
+#[test]
+fn a_root_redirect_to_a_sibling_of_another_class_keeps_the_audit_on_the_target() {
+    for (apex, www) in [
+        (PUBLIC_ADDRESS, PRIVATE_ADDRESS),
+        (PRIVATE_ADDRESS, PUBLIC_ADDRESS),
+    ] {
+        let rules = vec![
+            MockRule::new("GET", BASE).response(redirect_to(WWW)),
+            MockRule::new("GET", WWW).response(html(200)),
+        ];
+        let resolver = SplitResolver {
+            apex: Some(apex),
+            www: Some(www),
+        };
+        let (outcome, requests) = split_run(resolver, rules);
+        let reached: Vec<&str> = requests
+            .iter()
+            .map(|r| r.url.as_str())
+            .filter(|u| u.starts_with(WWW))
+            .collect();
+        assert!(reached.is_empty(), "apex {apex}, www {www}: {reached:?}");
+        let report = complete(outcome);
+        assert_eq!(report.scorecard.site_hosts, None, "apex {apex}");
+        assert_eq!(report.scorecard.target_url, BASE, "apex {apex}");
+    }
+}
+
+/// The sibling's status-only request goes out only when the sibling is of
+/// the target's class, or public when the target's own name does not
+/// resolve.
+#[test]
+fn the_sibling_is_requested_only_in_the_targets_class() {
+    for (apex, www, requested) in [
+        (Some(PUBLIC_ADDRESS), Some(PRIVATE_ADDRESS), false),
+        (Some(PRIVATE_ADDRESS), Some(PUBLIC_ADDRESS), false),
+        (Some(PUBLIC_ADDRESS), Some(PUBLIC_ADDRESS), true),
+        (Some(PRIVATE_ADDRESS), Some(PRIVATE_ADDRESS), true),
+        (None, Some(PUBLIC_ADDRESS), true),
+        (None, Some(PRIVATE_ADDRESS), false),
+    ] {
+        let rules = vec![
+            MockRule::new("GET", BASE).response(html(200)),
+            MockRule::new("GET", WWW).response(html(200)),
+        ];
+        let (_, requests) = split_run(SplitResolver { apex, www }, rules);
+        let sent = requests.iter().filter(|r| r.url == WWW).count();
+        assert_eq!(sent, usize::from(requested), "apex {apex:?}, www {www:?}");
+    }
+}

@@ -418,14 +418,23 @@ pub fn classify_literal(raw_host: &str) -> Result<Option<Locality>, ClassifyErro
 }
 
 /// The ranges anc.dev refuses by shape, with the site's spelling of each.
-const SITE_BLOCKED_IPV4_RANGES: [(Ipv4Addr, u32); 7] = [
+const SITE_BLOCKED_IPV4_RANGES: [(Ipv4Addr, u32); 16] = [
     (Ipv4Addr::new(0, 0, 0, 0), 8),
     (Ipv4Addr::new(10, 0, 0, 0), 8),
     (Ipv4Addr::new(100, 64, 0, 0), 10),
     (Ipv4Addr::new(127, 0, 0, 0), 8),
+    (Ipv4Addr::new(168, 63, 129, 16), 32),
     (Ipv4Addr::new(169, 254, 0, 0), 16),
     (Ipv4Addr::new(172, 16, 0, 0), 12),
+    (Ipv4Addr::new(192, 0, 0, 0), 24),
+    (Ipv4Addr::new(192, 0, 2, 0), 24),
+    (Ipv4Addr::new(192, 88, 99, 0), 24),
     (Ipv4Addr::new(192, 168, 0, 0), 16),
+    (Ipv4Addr::new(198, 18, 0, 0), 15),
+    (Ipv4Addr::new(198, 51, 100, 0), 24),
+    (Ipv4Addr::new(203, 0, 113, 0), 24),
+    (Ipv4Addr::new(224, 0, 0, 0), 4),
+    (Ipv4Addr::new(240, 0, 0, 0), 4),
 ];
 
 fn site_blocked_ipv4_reason(ip: Ipv4Addr) -> Option<String> {
@@ -926,6 +935,48 @@ mod tests {
         assert_eq!(reason("example.com"), None);
         assert_eq!(reason("93.184.216.34"), None);
         assert_eq!(reason("intranet"), None);
+    }
+
+    #[test]
+    fn site_block_reasons_cover_each_site_ipv4_range_to_its_edges() {
+        let site: [(&str, u32); 16] = [
+            ("0.0.0.0", 8),
+            ("10.0.0.0", 8),
+            ("100.64.0.0", 10),
+            ("127.0.0.0", 8),
+            ("168.63.129.16", 32),
+            ("169.254.0.0", 16),
+            ("172.16.0.0", 12),
+            ("192.0.0.0", 24),
+            ("192.0.2.0", 24),
+            ("192.88.99.0", 24),
+            ("192.168.0.0", 16),
+            ("198.18.0.0", 15),
+            ("198.51.100.0", 24),
+            ("203.0.113.0", 24),
+            ("224.0.0.0", 4),
+            ("240.0.0.0", 4),
+        ];
+        for (base, bits) in site {
+            let range = format!("{base}/{bits}");
+            let first = u32::from(base.parse::<Ipv4Addr>().unwrap());
+            let last = first | u32::MAX.checked_shr(bits).unwrap_or(0);
+            for ip in [first, last].map(Ipv4Addr::from) {
+                assert_eq!(
+                    site_block_reason(&ip.to_string()),
+                    Some(format!("ipv4 {ip} is in blocked range {range}")),
+                    "{ip}"
+                );
+            }
+            for ip in [first.checked_sub(1), last.checked_add(1)]
+                .into_iter()
+                .flatten()
+                .map(Ipv4Addr::from)
+            {
+                let outside = site_block_reason(&ip.to_string()).unwrap_or_default();
+                assert!(!outside.ends_with(&format!(" {range}")), "{ip}: {outside}");
+            }
+        }
     }
 
     #[test]

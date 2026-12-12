@@ -1236,6 +1236,9 @@ From the eng review:
   and were not read"; stale test names for the deleted loop and "below them" after one subcommand are fixed; the two
   usage-block readers' disagreement on gh's `USAGE` is a Risks row. Residual risks became Risks rows (dev's depth-1
   `--version` form, `--help` probes at leaves), and A2b moves the tree into `help_tree.rs`.
+- 2026-12-12: A2a #362 `/compound-engineering:ce-code-review` round 2 started (Opus) at 7865ec8, base 93de4e6: the P1
+  fix (a two-command path validates with `--help` only; gh still scores 71 with `skip`, at 99 calls) and the
+  plan-directed evidence ending, with the P3 fixes checked for regressions only.
 
 ## GSTACK REVIEW REPORT
 

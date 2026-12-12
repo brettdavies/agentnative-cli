@@ -238,6 +238,9 @@ pub fn resolve_site(input: &ResolveSite<'_>) -> SiteResolution {
         .fetch
         .fetch(&requested_base, &FetchInit::default(), &opts);
     if root.refused == Some(Refusal::InsecureScheme) {
+        // The site starts the sibling's request before awaiting the root, so
+        // it goes out even when the run ends here.
+        let _ = sibling_root.recv_timeout(input.sibling_wait);
         return single(root);
     }
 

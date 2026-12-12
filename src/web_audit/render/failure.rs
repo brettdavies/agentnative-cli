@@ -11,6 +11,7 @@ use crate::json_error::NextStep;
 use crate::spawn_env::WEB_TOKEN_ENV;
 use crate::web_audit::credential::{TokenError, TokenSource};
 use crate::web_audit::fetch::trust::CaCertError;
+use crate::web_audit::registry::RETIRED_CHECKS;
 
 /// A run that ended without a scorecard, and what to do about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +31,8 @@ pub struct Failure {
     pub argument: &'static str,
     /// The value of [`Failure::argument`] the failure is about.
     pub value: String,
+    /// The check that replaced a retired `--check` id.
+    pub successor: Option<&'static str>,
 }
 
 /// The positional `anc web` audits, as clap names it.
@@ -75,6 +78,7 @@ pub fn unreachable_failure(token: &str, normalized: &str, defaulted_https: bool)
         exit_code: EXIT_COULD_NOT_CHECK,
         argument: TARGET_ARGUMENT,
         value: normalized.to_string(),
+        successor: None,
     }
 }
 
@@ -96,6 +100,7 @@ pub fn untrusted_certificate_failure(token: &str, normalized: &str, evidence: &s
         exit_code: EXIT_COULD_NOT_CHECK,
         argument: TARGET_ARGUMENT,
         value: normalized.to_string(),
+        successor: None,
     }
 }
 
@@ -122,6 +127,7 @@ pub fn insecure_scheme_failure(normalized: &str, reason: &str, redirected: bool)
         exit_code: EXIT_COULD_NOT_CHECK,
         argument: TARGET_ARGUMENT,
         value: normalized.to_string(),
+        successor: None,
     }
 }
 
@@ -141,6 +147,7 @@ pub fn ca_cert_failure(path: &Path, reason: &CaCertError) -> Failure {
         exit_code: EXIT_FAILURES,
         argument: CA_CERT_ARGUMENT,
         value: shown,
+        successor: None,
     }
 }
 
@@ -157,20 +164,31 @@ pub fn invalid_target_failure(token: &str, reason: &str) -> Failure {
         exit_code: EXIT_COULD_NOT_CHECK,
         argument: TARGET_ARGUMENT,
         value: token.to_string(),
+        successor: None,
     }
 }
 
 /// `--check` named an id the compiled registry does not carry, which is a
-/// usage error rather than an unreachable surface.
+/// usage error rather than an unreachable surface. A retired id's failure
+/// names the check that replaced it.
 pub fn unknown_check_failure(id: &str) -> Failure {
+    let successor = RETIRED_CHECKS
+        .iter()
+        .find(|(retired, _)| *retired == id)
+        .map(|(_, successor)| *successor);
+    let message = match successor {
+        Some(successor) => format!("{id} is retired; its successor is {successor}"),
+        None => format!("no such check: {id}"),
+    };
     Failure {
         slug: "unknown-check",
-        message: format!("no such check: {id}"),
+        message,
         hints: vec!["run `anc emit web-checks` for every id this build scores".to_string()],
         next_step: NextStep::list_checks("anc emit web-checks".to_string()),
         exit_code: EXIT_FAILURES,
         argument: CHECK_ARGUMENT,
         value: id.to_string(),
+        successor,
     }
 }
 
@@ -220,6 +238,7 @@ pub fn token_failure(error: &TokenError) -> Failure {
         exit_code: EXIT_FAILURES,
         argument,
         value: value.to_string(),
+        successor: None,
     }
 }
 

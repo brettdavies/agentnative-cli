@@ -920,6 +920,7 @@ echoed beside the reason: `path` for `path-not-found`, `path-not-executable`, an
 `command-not-found`, `bin` for `unknown-bin` and `bin-needs-directory`, and `argument`
 and `value` for parse errors when the parser reports them and for every `anc web` error, where `value` is the target
 (the URL probed, for `target-unreachable` and `untrusted-certificate`), the `--check` id, or the `--ca-cert` file. An
+`unknown-check` for a retired id also carries `successor`, the id of the check that replaced it. An
 `app-error` at one `anc skill` host names that `host`, and the `path` it could not read when there is one. A
 token error names `ANC_WEB_TOKEN` or `--token-stdin` as its `argument`, and its `value` is never the token: empty, or
 `[redacted]` for a token that was read.

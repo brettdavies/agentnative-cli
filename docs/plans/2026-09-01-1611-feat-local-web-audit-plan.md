@@ -2857,6 +2857,9 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   covered (the token only in publish's commit step, publish on the base SHA Decide fixed, one fixed ternary as the only
   `${{ }}` in a `run:` step, every `uses:` SHA-pinned, a data-only artifact handoff); a completion pass covers
   rust-cache poisoning across workflows and whether the bump PR's own CI runs site content as code.
+- 2026-12-12: C1 #289 `/compound-engineering:ce-code-review` round 1 ended (Opus) at c914a70: ready with fixes, 0 P0/P1,
+  1 P2 and 2 P3. Three site-owned literals were still in the tests (the MCP discovery paths in the engine test's 404
+  mocks, the retired-id table, the `run-healthy` scenario name); fixed on #289, with #293 and #300 rebased onto it.
 
 ## GSTACK REVIEW REPORT
 

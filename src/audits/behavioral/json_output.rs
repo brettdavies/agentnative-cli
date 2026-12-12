@@ -158,18 +158,27 @@ fn noting_near_miss(help: &HelpOutput, message: String) -> String {
 ///
 /// Strategy: try `[prefix...] --help --flag json` first (safe, --help always exits
 /// without side effects). If that produces non-JSON (many CLIs ignore --output with
-/// --help), fall back to `[prefix...] --version --flag json`. A JSON alias goes
-/// alone in place of `--flag json`. Never run the binary bare with just
-/// `--flag json`, as that could execute destructive commands.
+/// --help), fall back to `[prefix...] --version --flag json` for a path of at
+/// most one subcommand. A JSON alias goes alone in place of `--flag json`.
+/// Never run the binary bare with just `--flag json`, as that could execute
+/// destructive commands.
 fn validate_json_output(runner: &BinaryRunner, prefix: &[&str], declared: &Declared) -> Detected {
     // Safe suffixes: always probe with --help or --version, never bare invocation.
     // Bare subcommand probing (`&[]`) was removed because it is unsafe in the
     // general case — subcommands may have side effects (kubectl apply, docker rm,
     // terraform plan), and for agentnative itself it caused fork bombs.
     const SAFE_SUFFIXES: &[&str] = &["--help", "--version"];
+    // A command two levels down has just printed its own help, so it parses
+    // `--help`; it may never define `--version`, and a parser that skips
+    // options it does not know would run the command.
+    let suffixes = if prefix.len() >= 2 {
+        &SAFE_SUFFIXES[..1]
+    } else {
+        SAFE_SUFFIXES
+    };
 
     for value in declared.json_selectors() {
-        for suffix in SAFE_SUFFIXES {
+        for suffix in suffixes {
             let args: Vec<&str> = prefix
                 .iter()
                 .copied()
@@ -190,9 +199,14 @@ fn validate_json_output(runner: &BinaryRunner, prefix: &[&str], declared: &Decla
         [] => "--help".to_string(),
         path => format!("`{} --help`", path.join(" ")),
     };
+    let overriding = if suffixes.len() == 1 {
+        "--help overrides"
+    } else {
+        "--help and --version override"
+    };
     Detected::Unverified(format!(
-        "{} {} declared in {place}, but no safe probe printed JSON (--help and --version \
-         override output flags in most CLIs)",
+        "{} {} declared in {place}, but no safe probe printed JSON ({overriding} output flags \
+         in most CLIs)",
         names.join(" and "),
         if names.len() == 1 { "is" } else { "are" },
     ))
@@ -503,6 +517,42 @@ esac
                     .into()
             )
         );
+    }
+
+    /// A leaf two levels down whose parser skips options it does not know,
+    /// so any call without `--help` runs the command and prints JSON.
+    const LEAF_THAT_RUNS_ON_UNKNOWN_OPTIONS: &str = r#"
+printf '%s\n' "$*" >>"$(dirname "$0")/argv.log"
+case "$*" in
+  "project close --help"*)
+    printf 'Usage: tool project close [flags]\n\nFlags:\n      --format string   Output format: text or json\n  -h, --help            Show help\n';;
+  "project --help")
+    printf 'Usage:\n  tool project <command> [flags]\n\nAvailable Commands:\n  close       Close a project\n';;
+  *--help*)
+    printf 'Usage: tool <command> [flags]\n\nCommands:\n  project     Work with projects\n\nOptions:\n  -h, --help    Show help\n';;
+  "project close"*) echo '{"closed":true}';;
+  *) echo "hello";;
+esac
+"#;
+
+    #[test]
+    fn a_flag_two_levels_down_is_checked_only_beside_help() {
+        let project = test_project_with_sh_script(LEAF_THAT_RUNS_ON_UNKNOWN_OPTIONS);
+        let result = JsonOutputAudit.run(&project).expect("audit should run");
+        assert_eq!(
+            result.status,
+            AuditStatus::Skip(
+                "`--format` is declared in `project close --help`, but no safe probe printed \
+                 JSON (--help overrides output flags in most CLIs)"
+                    .into()
+            )
+        );
+        let calls = std::fs::read_to_string(project.path.join("argv.log")).expect("argv.log");
+        let ran: Vec<&str> = calls
+            .lines()
+            .filter(|call| call.starts_with("project close") && !call.contains("--help"))
+            .collect();
+        assert!(ran.is_empty(), "ran the leaf without --help: {ran:?}");
     }
 
     #[test]

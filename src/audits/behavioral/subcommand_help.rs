@@ -135,13 +135,13 @@ impl Reach {
         format!("--help, in {subcommands}, or in {below}")
     }
 
-    /// `; 2 helps did not answer within 5 s and were not read`, or nothing
+    /// `; 2 helps did not answer and were not read`, or nothing
     /// when every help answered.
     pub fn unanswered_note(&self) -> String {
         match self.unanswered {
             0 => String::new(),
-            1 => "; 1 help did not answer within 5 s and was not read".into(),
-            n => format!("; {n} helps did not answer within 5 s and were not read"),
+            1 => "; 1 help did not answer and was not read".into(),
+            n => format!("; {n} helps did not answer and were not read"),
         }
     }
 }
@@ -458,7 +458,7 @@ mod tests {
         assert_eq!(reach.unanswered, 1);
         assert_eq!(
             reach.unanswered_note(),
-            "; 1 help did not answer within 5 s and was not read"
+            "; 1 help did not answer and was not read"
         );
     }
 
@@ -551,7 +551,7 @@ esac
                 ..Reach::default()
             }
             .unanswered_note(),
-            "; 2 helps did not answer within 5 s and were not read"
+            "; 2 helps did not answer and were not read"
         );
         assert_eq!(Reach::default().unanswered_note(), "");
     }

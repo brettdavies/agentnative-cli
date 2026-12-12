@@ -171,8 +171,9 @@ fn first_golden() -> String {
         .expect("a scorecard golden")
 }
 
-/// A golden carrying a field the site added and the mirror does not carry
-/// yet cannot round-trip; the divergence ledger records the field.
+/// Golden fields the site's scorecard carries and the mirror does not. A
+/// golden carrying one cannot round-trip, and the divergence ledger records
+/// it.
 const UNMIRRORED_FIELDS: [&str; 1] = ["site_hosts"];
 
 #[test]

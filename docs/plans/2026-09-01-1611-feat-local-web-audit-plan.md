@@ -2878,6 +2878,19 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 - 2026-12-12: C4 #303 round 1 started (Opus) at 1a7d0ab: `/compound-engineering:ce-code-review` and `/cso` (metadata
   addresses in every spelling, non-global IPv6 from a public target). C4 #305 round 1 started at fb007c0:
   `/compound-engineering:ce-code-review` and `/devex-review`.
+- 2026-12-12: C8 #291 `/devex-review` round 1 ended (Opus) at 1a98274: 6/10, 0 P0/P1. Fixing the misrouted-flag hint,
+  which dropped the flags typed (`--no-external-dns` included), and adding `--no-external-dns` and the build
+  requirements to the changelog; `anc Makefile:12` getting a website hint is accepted. The reviewer ran one
+  `--external-dns` probe, which sent the name `localhost` to the public DoH resolvers; no private name left the machine.
+  #291 already carries the target-password redaction (`redact_userinfo` at every echo, its test seen failing on dev's
+  code), so C9 #306 needs no change for it; whichever rebase first sees #295 on `dev` routes `report-bug` through it.
+- 2026-12-12: C8 #291 `/cso` round 1 pass 1 ended partial (Opus) at 1a98274: no findings in what it covered, and all
+  four invariant checks held. The completion pass covers the handler and engine request paths and the dependency and
+  `ci.yml` changes.
+- 2026-12-12: C2 #293 `/cso` ended (Opus): round 1 plus a `--comprehensive` completion pass for 1800 s, no supported
+  findings, the invariant held on every path checked. It covered the rust-cache key (no token-holding job restores
+  `prepare`'s entry, and publish restores none) and the bump PR's own CI (site files are data only; no `pull_request`
+  workflow reads a repo secret). Not covered: zizmor (no scanner profile); the `@main` reusables were read at d2a43ed.
 
 ## GSTACK REVIEW REPORT
 

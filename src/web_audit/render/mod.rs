@@ -17,8 +17,9 @@ pub use exit::{
 };
 pub use failure::{
     Failure, answer_outside_its_class, ca_cert_failure, format_failure, insecure_scheme_failure,
-    invalid_target_failure, metadata_target_refusal, token_failure, unknown_check_failure,
-    unreachable_failure, untrusted_certificate_failure,
+    invalid_target_failure, metadata_target_failure, metadata_target_refusal,
+    outside_its_class_failure, token_failure, unknown_check_failure, unreachable_failure,
+    untrusted_certificate_failure,
 };
 pub use progress::{StderrProgress, progress_enabled};
 pub use rows::prefix_for;

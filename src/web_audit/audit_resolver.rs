@@ -164,7 +164,7 @@ impl resolver::Resolver for ConnectResolver {
                     .any(|addr| classify_ip(addr.ip()) == Locality::Metadata) =>
             {
                 Err(ureq::Error::Io(io::Error::other(format!(
-                    "{host} resolved to a cloud metadata address"
+                    "{host} {RESOLVED_TO_METADATA}"
                 ))))
             }
             Some(Ok(answer)) => {
@@ -198,6 +198,9 @@ impl std::fmt::Display for OutsideItsClass {
 }
 
 impl std::error::Error for OutsideItsClass {}
+
+/// What the connection says when a name resolves to a cloud metadata address.
+pub const RESOLVED_TO_METADATA: &str = "resolved to a cloud metadata address";
 
 /// What a refusal of a shape-classed name says it is, wherever it is reported.
 pub const OUTSIDE_ITS_CLASS: &str = "by its name and resolved to";

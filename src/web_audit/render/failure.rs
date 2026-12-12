@@ -9,7 +9,7 @@ use super::exit::{EXIT_COULD_NOT_CHECK, EXIT_FAILURES};
 use crate::argv::format_invocation;
 use crate::json_error::NextStep;
 use crate::spawn_env::WEB_TOKEN_ENV;
-use crate::web_audit::audit_resolver::OUTSIDE_ITS_CLASS;
+use crate::web_audit::audit_resolver::{OUTSIDE_ITS_CLASS, RESOLVED_TO_METADATA};
 use crate::web_audit::credential::{TokenError, TokenSource};
 use crate::web_audit::fetch::trust::CaCertError;
 use crate::web_audit::locality::{Locality, METADATA_ENDPOINT, classify_literal};
@@ -204,16 +204,49 @@ pub fn invalid_target_failure(token: &str, reason: &str) -> Failure {
 }
 
 /// The reason the root fetch was refused, when the target is a cloud metadata
-/// endpoint: by shape, or by what its name resolved to. Trying again changes neither.
+/// endpoint: by shape, by what its name resolved to during classification, or by
+/// what a name classed by its shape resolved to at connect. Trying again changes
+/// none of them.
 pub fn metadata_target_refusal<'a>(normalized: &str, root_error: &'a str) -> Option<&'a str> {
-    let reason = root_error.strip_prefix("blocked: ")?;
     let host = url::Url::parse(normalized).ok();
     let host = host
         .as_ref()
         .and_then(url::Url::host_str)
         .unwrap_or_default();
+    if let Some(at_connect) = root_error.strip_prefix("NetworkError: ") {
+        let own = at_connect.strip_prefix(host)?.strip_prefix(' ')? == RESOLVED_TO_METADATA;
+        return own.then_some(at_connect);
+    }
+    let reason = root_error.strip_prefix("blocked: ")?;
     let by_shape = classify_literal(host).is_ok_and(|class| class == Some(Locality::Metadata));
     (by_shape || reason.ends_with(METADATA_ENDPOINT)).then_some(reason)
+}
+
+/// A target that is a cloud metadata endpoint: anc web never requests one.
+pub fn metadata_target_failure(token: &str, reason: &str) -> Failure {
+    refused_target_failure(
+        token,
+        reason,
+        "audit the site's own host: anc web never requests a cloud metadata address",
+    )
+}
+
+/// A target named by a `localhost`, `.internal` or single-label name that resolved
+/// to an address outside the class its name gives it.
+pub fn outside_its_class_failure(token: &str, reason: &str) -> Failure {
+    refused_target_failure(
+        token,
+        reason,
+        "a `localhost`, `.internal` or single-label name is local by its name, so every \
+         address it resolves to has to be local too",
+    )
+}
+
+fn refused_target_failure(token: &str, reason: &str, hint: &str) -> Failure {
+    Failure {
+        hints: vec![hint.to_string()],
+        ..invalid_target_failure(token, reason)
+    }
 }
 
 /// `--check` named an id the compiled registry does not carry, which is a
@@ -352,6 +385,40 @@ mod tests {
             "NetworkError: connection refused",
         ] {
             assert_eq!(answer_outside_its_class(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_target_resolving_to_metadata_at_connect_is_refused_rather_than_retried() {
+        let at_connect = "NetworkError: metadata resolved to a cloud metadata address";
+        assert_eq!(
+            metadata_target_refusal("https://metadata/", at_connect),
+            Some("metadata resolved to a cloud metadata address")
+        );
+        // Another host's refusal on a redirect hop is not the target's.
+        assert_eq!(
+            metadata_target_refusal("https://example.com/", at_connect),
+            None
+        );
+    }
+
+    #[test]
+    fn a_refused_target_says_why_rather_than_how_to_spell_one() {
+        for failure in [
+            metadata_target_failure(
+                "169.254.169.254",
+                "169.254.169.254 is a cloud metadata endpoint",
+            ),
+            outside_its_class_failure(
+                "mcp",
+                "mcp is local by its name and resolved to a public address; name the host by an \
+                 address, or by a name that resolves to local addresses only",
+            ),
+        ] {
+            assert_eq!(failure.slug, "invalid-target");
+            assert_eq!(failure.exit_code, EXIT_COULD_NOT_CHECK);
+            let text = format_failure(&failure);
+            assert!(!text.contains("pass a URL or a host"), "{text}");
         }
     }
 

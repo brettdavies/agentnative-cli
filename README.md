@@ -543,9 +543,9 @@ than wait on a prompt.
 
 A public target trusts the Mozilla roots bundled in the binary and nothing else, so a public site's verdict matches
 anc.dev's and the machine's own trust store never changes it. A local or private target (localhost, a private or
-link-local address, a `.internal` or single-label name, or a name that resolves to one) also trusts the operating
-system's trust store, so a site signed by an internal CA or by a development CA such as mkcert's works with no flags
-once that CA is installed on the machine.
+link-local address, an IPv6 address outside the global unicast range, a `.internal` or single-label name, or a name that
+resolves to one) also trusts the operating system's trust store, so a site signed by an internal CA or by a development
+CA such as mkcert's works with no flags once that CA is installed on the machine.
 
 `--ca-cert <FILE>` adds the root certificates in a PEM file to the trust set for any target, and may be repeated:
 

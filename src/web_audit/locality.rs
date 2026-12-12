@@ -183,7 +183,9 @@ fn classify_ipv4(ip: Ipv4Addr) -> Locality {
 }
 
 fn classify_ipv6(ip: Ipv6Addr) -> Locality {
-    if METADATA_IPV6.contains(&ip) {
+    if METADATA_IPV6.contains(&ip)
+        || embedded_ipv4s(ip).any(|v4| classify_ipv4(v4) == Locality::Metadata)
+    {
         return Locality::Metadata;
     }
     if ip.is_unspecified() || ip.is_loopback() {
@@ -196,22 +198,56 @@ fn classify_ipv6(ip: Ipv6Addr) -> Locality {
     if let Some(v4) = embedded_ipv4(ip) {
         return classify_ipv4(v4);
     }
-    Locality::Public
+    if is_global_ipv6(seg) {
+        Locality::Public
+    } else {
+        Locality::Local
+    }
+}
+
+/// Inside the global unicast range (`2000::/3`, RFC 4291) and outside the IETF
+/// protocol assignments (`2001::/23`, RFC 2928), which hold Teredo and the
+/// benchmarking and ORCHID blocks.
+fn is_global_ipv6(seg: [u16; 8]) -> bool {
+    seg[0] & 0xe000 == 0x2000 && !(seg[0] == 0x2001 && seg[1] < 0x0200)
+}
+
+/// Every IPv4 address an IPv6 spelling may carry, for the metadata check alone: the
+/// address it delivers to, NAT64's local-use prefix (RFC 8215) read at each layout
+/// RFC 6052 allows inside it, since the operator's prefix length is not in the
+/// address, and Teredo's server and client (RFC 4380).
+fn embedded_ipv4s(ip: Ipv6Addr) -> impl Iterator<Item = Ipv4Addr> {
+    let seg = ip.segments();
+    let bits = u128::from(ip);
+    let at = |shift: u32| Ipv4Addr::from((bits >> shift) as u32);
+    let split = |high: u32, high_bits: u32, low: u32| {
+        let low_bits = 32 - high_bits;
+        let high = ((bits >> high) as u32) & ((1 << high_bits) - 1);
+        let low = ((bits >> low) as u32) & ((1 << low_bits) - 1);
+        Ipv4Addr::from((high << low_bits) | low)
+    };
+    let local_use = matches!(seg, [0x64, 0xff9b, 1, ..])
+        .then(|| [split(64, 16, 40), split(64, 8, 32), at(24), at(0)]);
+    let teredo = matches!(seg, [0x2001, 0, ..]).then(|| [at(64), Ipv4Addr::from(!(bits as u32))]);
+    embedded_ipv4(ip)
+        .into_iter()
+        .chain(local_use.into_iter().flatten())
+        .chain(teredo.into_iter().flatten())
 }
 
 /// The IPv4 address an IPv6 spelling delivers to, which is the class it takes:
 /// IPv4-mapped and IPv4-compatible (RFC 4291), IPv4-translated (RFC 2765), NAT64's
-/// well-known prefix (RFC 6052), NAT64's local-use prefix (RFC 8215) read at the /96
-/// layout, and 6to4 (RFC 3056).
+/// well-known prefix (RFC 6052), 6to4 (RFC 3056), and an ISATAP interface
+/// identifier (RFC 5214) under a global prefix.
 fn embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     let seg = ip.segments();
     let v4 = |high: u16, low: u16| Ipv4Addr::from(((high as u32) << 16) | low as u32);
     match seg {
         [0, 0, 0, 0, 0, 0 | 0xffff, ..]
         | [0, 0, 0, 0, 0xffff, 0, ..]
-        | [0x64, 0xff9b, 0, 0, 0, 0, ..]
-        | [0x64, 0xff9b, 1, ..] => Some(v4(seg[6], seg[7])),
+        | [0x64, 0xff9b, 0, 0, 0, 0, ..] => Some(v4(seg[6], seg[7])),
         [0x2002, high, low, ..] => Some(v4(high, low)),
+        [.., 0 | 0x0200, 0x5efe, high, low] if is_global_ipv6(seg) => Some(v4(high, low)),
         _ => None,
     }
 }
@@ -414,8 +450,7 @@ pub const METADATA_ENDPOINT: &str = "is a cloud metadata endpoint";
 pub fn metadata_refusal(host: &str) -> String {
     let named = match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
         Some(inner) => parse_ipv6_literal(inner).is_some_and(|ip| {
-            METADATA_IPV6.contains(&ip)
-                || embedded_ipv4(ip).is_some_and(|v4| METADATA_IPV4.contains(&v4))
+            METADATA_IPV6.contains(&ip) || embedded_ipv4s(ip).any(|v4| METADATA_IPV4.contains(&v4))
         }),
         None => parse_ipv4_literal(host).is_some_and(|ip| METADATA_IPV4.contains(&ip)),
     };
@@ -609,6 +644,34 @@ mod tests {
                 "[2002:a9fe:a9fe:1::5]",
             ),
             ("ipv4-mapped azure wireserver", "[::ffff:168.63.129.16]"),
+            (
+                "local-use nat64 of link-local metadata, /64 layout",
+                "[64:ff9b:1:0:a9:fea9:fe00:0]",
+            ),
+            (
+                "local-use nat64 of link-local metadata, /56 layout",
+                "[64:ff9b:1:a9:fe:a9fe::]",
+            ),
+            (
+                "local-use nat64 of link-local metadata, /48 layout",
+                "[64:ff9b:1:a9fe:a9:fe00::]",
+            ),
+            (
+                "teredo with a link-local metadata client",
+                "[2001:0:4136:e378:8000:63bf:5601:5601]",
+            ),
+            (
+                "teredo with a link-local metadata server",
+                "[2001:0:a9fe:a9fe::]",
+            ),
+            (
+                "isatap of link-local metadata in a global prefix",
+                "[2607:f8b0::5efe:a9fe:a9fe]",
+            ),
+            (
+                "isatap of link-local metadata, universal bit set",
+                "[2607:f8b0::200:5efe:a9fe:a9fe]",
+            ),
         ];
         for (label, host) in rows {
             assert_eq!(shape(host), Locality::Metadata, "{label}: {host}");
@@ -621,18 +684,30 @@ mod tests {
         assert_eq!(shape("168.63.129.17"), Locality::Public);
         for translated in [
             "[64:ff9b::808:808]",
-            "[64:ff9b:1::808:808]",
             "[::ffff:0:808:808]",
             "[2002:808:808::]",
+            "[2003:a9fe:a9fe::]",
+            "[2607:f8b0::5efe:808:808]",
+        ] {
+            assert_eq!(shape(translated), Locality::Public, "{translated}");
+        }
+        // Outside the global unicast range, or inside the IETF protocol block, no
+        // public target's hop may reach one; a local target the operator names can.
+        for non_global in [
+            "[64:ff9b:1::808:808]",
             "[64:ff9a::a9fe:a9fe]",
             "[64:ff9b:0:1::a9fe:a9fe]",
             "[64:ff9b:2::a9fe:a9fe]",
             "[::fffe:0:a9fe:a9fe]",
             "[::ffff:1:a9fe:a9fe]",
-            "[2003:a9fe:a9fe::]",
+            "[2001:0:4136:e378:8000:63bf:3fff:fdd2]",
+            "[2001:1ff::1]",
+            "[5f00::1]",
+            "[ff02::1]",
         ] {
-            assert_eq!(shape(translated), Locality::Public, "{translated}");
+            assert_eq!(shape(non_global), Locality::Local, "{non_global}");
         }
+        assert_eq!(shape("[2001:200::1]"), Locality::Public);
         for private in ["[64:ff9b::a00:1]", "[2002:a00:1::]"] {
             assert_eq!(shape(private), Locality::Local, "{private}");
         }

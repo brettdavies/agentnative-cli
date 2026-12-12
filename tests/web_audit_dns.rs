@@ -23,7 +23,7 @@ use agentnative::web_audit::transport::{Request, Transport, TransportError, Ureq
 use common::RawResponse;
 
 const UA: &str = "anc-web-audit-test/0 (+https://anc.dev/audit)";
-const PUBLIC: &str = "203.0.113.7";
+const PUBLIC: &str = "93.184.216.34";
 const METADATA: &str = "169.254.169.254";
 const LOOPBACK: &str = "127.0.0.1";
 
@@ -157,7 +157,7 @@ fn a_name_classified_public_never_connects_to_a_private_second_answer() {
     let result = transport(&resolver).send(&plain_get(url, Duration::from_millis(300)));
     assert!(
         result.is_err(),
-        "the classified public address is unroutable here"
+        "the classified public address does not answer on this port"
     );
     assert!(
         origin.hits().is_empty(),
@@ -348,13 +348,12 @@ fn a_handler_refuses_a_nested_host_while_the_targets_class_is_unknown() {
 }
 
 #[test]
-fn a_local_run_refuses_a_nested_host_in_a_site_reserved_range_with_the_site_reason() {
+fn a_public_run_refuses_a_nested_host_in_a_site_reserved_range_with_the_site_reason() {
     let transport: Arc<dyn Transport + Send + Sync> = Arc::new(MockTransport::new(
         Vec::new(),
         MockResponse::error("connection refused"),
     ));
     let mut ctx = common::handler_context::context(transport);
-    ctx.target_locality = Some(Locality::Local);
     for (ip, range) in [
         ("192.0.0.8", "192.0.0.0/24"),
         ("192.0.2.1", "192.0.2.0/24"),
@@ -365,10 +364,14 @@ fn a_local_run_refuses_a_nested_host_in_a_site_reserved_range_with_the_site_reas
         ("239.255.255.250", "224.0.0.0/4"),
         ("255.255.255.255", "240.0.0.0/4"),
     ] {
+        let url = format!("https://{ip}/llms.txt");
+        ctx.target_locality = Some(Locality::Public);
         assert_eq!(
-            ctx.validate_nested(&format!("https://{ip}/llms.txt")),
+            ctx.validate_nested(&url),
             Err(format!("blocked: ipv4 {ip} is in blocked range {range}"))
         );
+        ctx.target_locality = Some(Locality::Local);
+        assert_eq!(ctx.validate_nested(&url), Ok(()), "{ip}");
     }
 }
 

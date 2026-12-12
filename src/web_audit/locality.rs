@@ -35,9 +35,12 @@
 //!   `100.100.100.200` (Alibaba Cloud), and `168.63.129.16` (Azure's WireServer, the
 //!   platform endpoint a VM's agent reads its configuration from). An IPv6 address
 //!   is metadata when any IPv4 address it can carry is.
-//! - `Local`: unspecified, loopback, RFC 1918, CGNAT `100.64.0.0/10`, and any IPv6
-//!   address outside the global unicast range (`2000::/3`) or inside the IETF
-//!   protocol or documentation blocks, unique-local and link-local included.
+//! - `Local`: every IPv4 range anc.dev refuses outside the metadata addresses
+//!   (this network `0.0.0.0/8`, loopback, RFC 1918, CGNAT `100.64.0.0/10`, the IETF
+//!   protocol assignments, the documentation and benchmarking blocks, the 6to4 relay
+//!   anycast, multicast and the reserved `240.0.0.0/4`), and any IPv6 address outside
+//!   the global unicast range (`2000::/3`) or inside the IETF protocol or
+//!   documentation blocks, unique-local and link-local included.
 //! - An IPv6 address that delivers to an IPv4 address takes that address's class:
 //!   IPv4-mapped, IPv4-compatible, IPv4-translated, NAT64's well-known prefix, 6to4,
 //!   and an ISATAP interface identifier under a global prefix.
@@ -176,13 +179,7 @@ fn classify_ipv4(ip: Ipv4Addr) -> Locality {
     if (a == 169 && b == 254) || METADATA_IPV4.contains(&ip) {
         return Locality::Metadata;
     }
-    let local = a == 0
-        || a == 10
-        || a == 127
-        || (a == 100 && (64..=127).contains(&b))
-        || (a == 172 && (16..=31).contains(&b))
-        || (a == 192 && b == 168);
-    if local {
+    if site_blocked_ipv4_range(ip).is_some() {
         Locality::Local
     } else {
         Locality::Public
@@ -417,7 +414,8 @@ pub fn classify_literal(raw_host: &str) -> Result<Option<Locality>, ClassifyErro
     Ok(None)
 }
 
-/// The ranges anc.dev refuses by shape, with the site's spelling of each.
+/// The ranges anc.dev refuses by shape, with the site's spelling of each. Outside
+/// the metadata addresses, these are the IPv4 addresses the rules class local.
 const SITE_BLOCKED_IPV4_RANGES: [(Ipv4Addr, u32); 16] = [
     (Ipv4Addr::new(0, 0, 0, 0), 8),
     (Ipv4Addr::new(10, 0, 0, 0), 8),
@@ -437,18 +435,20 @@ const SITE_BLOCKED_IPV4_RANGES: [(Ipv4Addr, u32); 16] = [
     (Ipv4Addr::new(240, 0, 0, 0), 4),
 ];
 
-fn site_blocked_ipv4_reason(ip: Ipv4Addr) -> Option<String> {
+fn site_blocked_ipv4_range(ip: Ipv4Addr) -> Option<&'static (Ipv4Addr, u32)> {
     let value = u32::from(ip);
-    SITE_BLOCKED_IPV4_RANGES
-        .iter()
-        .find(|(base, bits)| {
-            let mask = if *bits == 0 {
-                0
-            } else {
-                u32::MAX << (32 - bits)
-            };
-            value & mask == u32::from(*base)
-        })
+    SITE_BLOCKED_IPV4_RANGES.iter().find(|(base, bits)| {
+        let mask = if *bits == 0 {
+            0
+        } else {
+            u32::MAX << (32 - bits)
+        };
+        value & mask == u32::from(*base)
+    })
+}
+
+fn site_blocked_ipv4_reason(ip: Ipv4Addr) -> Option<String> {
+    site_blocked_ipv4_range(ip)
         .map(|(base, bits)| format!("ipv4 {ip} is in blocked range {base}/{bits}"))
 }
 
@@ -976,6 +976,43 @@ mod tests {
                 let outside = site_block_reason(&ip.to_string()).unwrap_or_default();
                 assert!(!outside.ends_with(&format!(" {range}")), "{ip}: {outside}");
             }
+        }
+    }
+
+    #[test]
+    fn every_site_blocked_ipv4_range_classes_local_unless_it_is_metadata() {
+        let class = |host: &str| classify_host(host, &PanicResolver).unwrap();
+        let metadata = [
+            Ipv4Addr::new(168, 63, 129, 16),
+            Ipv4Addr::new(169, 254, 0, 0),
+        ];
+        for (base, bits) in SITE_BLOCKED_IPV4_RANGES {
+            let expected = if metadata.contains(&base) {
+                Locality::Metadata
+            } else {
+                Locality::Local
+            };
+            let first = u32::from(base);
+            let last = first | u32::MAX.checked_shr(bits).unwrap_or(0);
+            for ip in [first, last].map(Ipv4Addr::from) {
+                assert_eq!(class(&ip.to_string()), expected, "{ip}");
+            }
+            for ip in [first.checked_sub(1), last.checked_add(1)]
+                .into_iter()
+                .flatten()
+                .map(|v| Ipv4Addr::from(v).to_string())
+                .filter(|ip| site_block_reason(ip).is_none())
+            {
+                assert_eq!(class(&ip), Locality::Public, "{ip}");
+            }
+        }
+        for spelling in [
+            "0xcb007109",
+            "[::ffff:203.0.113.9]",
+            "[64:ff9b::cb00:7109]",
+            "[2002:cb00:7109::1]",
+        ] {
+            assert_eq!(class(spelling), Locality::Local, "{spelling}");
         }
     }
 

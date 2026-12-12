@@ -115,7 +115,7 @@ impl Reach {
             self.subcommands,
             plural(self.subcommands)
         );
-        if self.below_listed == 0 {
+        if self.below == 0 {
             return format!("--help, or in {subcommands}");
         }
         let below = if self.cut {
@@ -522,6 +522,16 @@ esac
             two_levels.where_read(),
             "--help, in the --help of the 35 subcommands read, or in the --help of the 185 \
              commands below them"
+        );
+        let none_below_answered = Reach {
+            subcommands: 35,
+            below_listed: 10,
+            unanswered: 10,
+            ..Reach::default()
+        };
+        assert_eq!(
+            none_below_answered.where_read(),
+            "--help, or in the --help of the 35 subcommands read"
         );
         assert_eq!(
             Reach {

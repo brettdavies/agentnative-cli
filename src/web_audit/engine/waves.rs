@@ -163,6 +163,9 @@ pub enum RunOutcome {
         /// words: the line that tells a refused connection from a rejected
         /// certificate chain.
         root_error: Option<String>,
+        /// The target's `www.` or bare sibling, as `host[:port]`, when it
+        /// answered and the target did not.
+        sibling: Option<String>,
     },
     /// The run scored.
     Complete(Box<RunReport>),
@@ -430,6 +433,7 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
             reason: format!("blocked: unparseable url: {}", input.url),
             discovery: Vec::new(),
             root_error: None,
+            sibling: None,
         };
     };
     let deadline = Instant::now() + input.per_audit_deadline;
@@ -475,6 +479,7 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
             reason: format!("{} {how}, and {NO_PLAINTEXT_REQUEST}.", site.requested_base),
             discovery: Vec::new(),
             root_error: root_resp.error,
+            sibling: None,
         };
     }
     let domain = site.name;
@@ -558,21 +563,25 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
                  The site may be down, or it may block requests from datacenter IP ranges such as the auditor’s."
             )
         };
-        let sibling_hint = site
+        let sibling = site
             .sibling
             .as_deref()
             .and_then(|s| Url::parse(s).ok())
             .and_then(|u| {
                 u.host_str().map(|h| match u.port() {
-                    Some(port) => format!(" {h}:{port} answered."),
-                    None => format!(" {h} answered."),
+                    Some(port) => format!("{h}:{port}"),
+                    None => h.to_string(),
                 })
-            })
-            .unwrap_or_default();
+            });
+        let reason = match &sibling {
+            Some(host) => format!("{reason} {host} answered."),
+            None => reason,
+        };
         return RunOutcome::Unreachable {
-            reason: format!("{reason}{sibling_hint}"),
+            reason,
             discovery: discovery.evidence,
             root_error: root_resp.error,
+            sibling,
         };
     }
 

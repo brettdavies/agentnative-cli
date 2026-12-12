@@ -475,8 +475,8 @@ confirm it (a card at `<endpoint>/server-card`, its host's ARD manifest at `/.we
 documents on its own host names that exact endpoint; a POST is never re-sent off the audited site. Following stops at 4
 hosts and 12 requests inside a 6-second window, takes at most one redirect hop per declared URL, and never reaches a
 host of another class than the target's. The scorecard's `declared_hosts` trail records how each declared URL was
-treated. `--no-follow` audits the target alone: rows that depend on a declared host then report `n_a`
-(`follow-disabled`).
+treated. `--no-follow` leaves every declared host unrequested: rows that depend on a declared host then report `n_a`
+(`follow-disabled`). It does not stop the sibling request below, or the fold.
 
 A target whose host is a dotted domain name, over https, has a sibling: `www.example.com` for `example.com`, and
 `example.com` for `www.example.com`. The audit asks the sibling for its root once, with one GET that reads only the

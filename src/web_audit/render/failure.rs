@@ -57,8 +57,14 @@ fn web_command(args: &[&str]) -> String {
 /// The target answered nothing. The engine's reason is the hosted
 /// auditor's wording, which speaks for its own vantage point, so the
 /// local run says what is true here instead: nothing on this machine's
-/// network path answered.
-pub fn unreachable_failure(token: &str, normalized: &str, defaulted_https: bool) -> Failure {
+/// network path answered. When the target's `www.` or bare sibling
+/// answered, the sibling is the host to audit.
+pub fn unreachable_failure(
+    token: &str,
+    normalized: &str,
+    defaulted_https: bool,
+    sibling: Option<&str>,
+) -> Failure {
     let mut hints = vec![format!(
         "no HTTP response from {normalized}, on the root fetch or on any MCP discovery probe"
     )];
@@ -69,12 +75,31 @@ pub fn unreachable_failure(token: &str, normalized: &str, defaulted_https: bool)
                 .to_string(),
         );
     }
-    hints.push("check that the server is running and that this machine can reach it".to_string());
+    let (message, next_step) = match sibling {
+        Some(host) => {
+            hints.push(format!(
+                "{host}, its www. or bare sibling, answered: audit that host instead"
+            ));
+            (
+                format!("{normalized} did not answer any probe; {host} answered"),
+                NextStep::fix_target(web_command(&[host])),
+            )
+        }
+        None => {
+            hints.push(
+                "check that the server is running and that this machine can reach it".to_string(),
+            );
+            (
+                format!("{normalized} did not answer any probe"),
+                NextStep::retry(web_command(&[token, "--verbose"])),
+            )
+        }
+    };
     Failure {
         slug: "target-unreachable",
-        message: format!("{normalized} did not answer any probe"),
+        message,
         hints,
-        next_step: NextStep::retry(web_command(&[token, "--verbose"])),
+        next_step,
         exit_code: EXIT_COULD_NOT_CHECK,
         argument: TARGET_ARGUMENT,
         value: normalized.to_string(),
@@ -292,16 +317,59 @@ mod tests {
             "http://127.0.0.1:9/?a=1&b=2",
             "http://127.0.0.1:9/?a=1&b=2",
             false,
+            None,
         );
         assert_eq!(
             failure.next_step.command.as_deref(),
             Some("anc web 'http://127.0.0.1:9/?a=1&b=2' --verbose")
         );
-        let plain = unreachable_failure("127.0.0.1:9", "http://127.0.0.1:9/", false);
+        let plain = unreachable_failure("127.0.0.1:9", "http://127.0.0.1:9/", false, None);
         assert_eq!(
             plain.next_step.command.as_deref(),
             Some("anc web 127.0.0.1:9 --verbose")
         );
+    }
+
+    #[test]
+    fn an_unreachable_target_whose_sibling_answered_points_at_the_sibling() {
+        let failure = unreachable_failure(
+            "example.com",
+            "https://example.com/",
+            false,
+            Some("www.example.com"),
+        );
+        let json: serde_json::Value = serde_json::from_str(&crate::json_error::render_error_with(
+            failure.kind(),
+            failure.slug,
+            &failure.message,
+            failure.exit_code,
+            &failure.next_step,
+            serde_json::Map::new(),
+        ))
+        .unwrap();
+        assert_eq!(json["error"], "target-unreachable");
+        assert!(
+            json["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("www.example.com answered")),
+            "{json}"
+        );
+        assert_eq!(json["next_step"]["action"], "fix-target", "{json}");
+        assert_eq!(
+            json["next_step"]["command"], "anc web www.example.com",
+            "{json}"
+        );
+
+        let text = format_failure(&failure);
+        assert!(text.contains("www.example.com answered"), "{text}");
+        assert!(text.contains("  next: anc web www.example.com\n"), "{text}");
+
+        let alone = unreachable_failure("example.com", "https://example.com/", false, None);
+        assert_eq!(
+            alone.next_step.command.as_deref(),
+            Some("anc web example.com --verbose")
+        );
+        assert!(!format_failure(&alone).contains("answered"));
     }
 
     #[test]
@@ -312,6 +380,7 @@ mod tests {
             "127.0.0.1:9",
             "http://127.0.0.1:9/",
             false,
+            None,
         ));
         assert!(
             unreachable.ends_with("\nexit 3: could not check\n"),

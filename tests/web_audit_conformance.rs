@@ -199,3 +199,26 @@ fn a_mutated_golden_fails_the_comparison() {
         "the failure must name the field: {diff}"
     );
 }
+
+/// The CLI's unreachable error names the sibling from the run's outcome,
+/// not from the reason text, so the outcome must carry the host that
+/// answered, and nothing when no sibling did.
+#[test]
+fn an_unreachable_run_carries_the_sibling_that_answered() {
+    let cases = load_cases();
+    for (name, want) in [
+        ("pair-apex-unreachable-www-answers", Some("www.example.com")),
+        ("run-unreachable", None),
+    ] {
+        let case = cases
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap_or_else(|| panic!("the corpus lost {name}"));
+        let RunOutcome::Unreachable { sibling, .. } =
+            replay(&case.scenario, Arc::new(default_handlers()))
+        else {
+            panic!("{name}: scored where the site reported unreachable");
+        };
+        assert_eq!(sibling.as_deref(), want, "{name}");
+    }
+}

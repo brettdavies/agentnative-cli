@@ -1276,7 +1276,10 @@ fn run_web(run: WebRun) -> Result<i32, AppError> {
 
     let report = match run_web_audit(input) {
         RunOutcome::Unreachable {
-            reason, root_error, ..
+            reason,
+            root_error,
+            sibling,
+            ..
         } => {
             // A plaintext refusal and a chain no root vouches for are their
             // own dead ends: retrying changes neither, and each names its fix.
@@ -1290,7 +1293,12 @@ fn run_web(run: WebRun) -> Result<i32, AppError> {
             } else if root_error.starts_with(ROOT_REJECTION_PREFIX) {
                 render::untrusted_certificate_failure(&run.target, &normalized, root_error)
             } else {
-                render::unreachable_failure(&run.target, &normalized, defaulted_https)
+                render::unreachable_failure(
+                    &run.target,
+                    &normalized,
+                    defaulted_https,
+                    sibling.as_deref(),
+                )
             };
             return Ok(emit_web_failure(&failure, json));
         }

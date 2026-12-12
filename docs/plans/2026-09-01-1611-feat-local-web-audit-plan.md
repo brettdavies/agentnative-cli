@@ -776,16 +776,17 @@ The landing order, as the owner merges them:
   PR still opens, with a title saying so and the failure listed. Governs R5, R24.
 - KTD18. **One per-audit resolver feeds locality classification and the connect.** `locality::Resolver` and ureq's
   `unversioned::resolver::Resolver` read one cache that lives for one audit, keyed through one normalizer both traits
-  call, lowercased with trailing dots stripped as `classify_host` strips them, and holding the resolved addresses or the
-  failure. Concurrent lookups of one host coalesce into one query, which runs off the callers' threads, so a stalled
-  resolver holds no caller past its own deadline, as ureq's `DefaultResolver` does when it is given a timeout. The
-  connect goes to the address the classifier saw, which closes the resolve-classify-connect gap the site engine
-  documents in `ssrf.ts` and cannot close on Workers. ureq's exact pin covers the `unversioned` API, as it does for
-  `src/web_audit/tls.rs`. A proxied hop still connects to the proxy, and the proxy resolves the target. A target whose
-  class is unknown counts as not public: `local_target` in `engine/waves.rs` reads
-  `target_locality != Some(Locality::Public)`, and the run re-reads the class from the cache once the root settles, so a
-  lookup that answers late still withholds DoH rows and keeps the class-crossing refusal on declared URLs. Governs R12,
-  R23.
+  call, lowercased with trailing dots stripped as `classify_host` strips them, and holding the resolved addresses. A
+  failed lookup is not kept: the next caller asks again, so a transient failure can still classify the target later in
+  the audit, and a dead name costs one lookup per probe. Concurrent lookups of one host coalesce into one query, which
+  runs off the callers' threads, so a stalled resolver holds no caller past its own deadline, as ureq's
+  `DefaultResolver` does when it is given a timeout. The connect goes to the address the classifier saw, which closes
+  the resolve-classify-connect gap the site engine documents in `ssrf.ts` and cannot close on Workers. ureq's exact pin
+  covers the `unversioned` API, as it does for `src/web_audit/tls.rs`. A proxied hop still connects to the proxy, and
+  the proxy resolves the target. A target whose class is unknown counts as not public: `local_target` in
+  `engine/waves.rs` reads `target_locality != Some(Locality::Public)`, and the run re-reads the class from the cache
+  once the root settles, so a lookup that answers late still withholds DoH rows and keeps the class-crossing refusal on
+  declared URLs. Governs R12, R23.
 - KTD19. **A change to which requests go out starts on the site.** R20 holds the port to each scenario's
   `requests.json`, so a change that moves a request set lands on the site engine first, regenerates the contract in that
   PR, reaches the CLI through a bump with `requests` entries in the ledger, and the port PR deletes those entries. A
@@ -1911,7 +1912,8 @@ stateDiagram-v2
     once.
   - Edge: with a proxy configured, a public hop connects to the proxy, and a local hop connects directly to the cached
     address.
-  - Error: a failed lookup answers the rest of that audit from the cache, and the next audit asks again.
+  - Error: a failed lookup is not cached; the next request for that name asks again, and until one answers the target's
+    class reads as not public.
   - Happy path: a local fixture server counts connections, and 6 workers making repeated requests at one host open no
     more than 6, for plain and gzip bodies alike.
   - Edge: a `Content-Encoding: br` response a server sends anyway reaches the handlers as received and costs no panic,
@@ -2233,7 +2235,7 @@ CODE PATHS (planned)                                          USER FLOWS
 [+] staleness note (U12)
   \- note         [***] differs, equal, local target, non-200, missing field, stalled signal
 [+] transport resolver and pool (U19)
-  \- resolver     [***] one lookup per host, coalescing, connect to classified address, proxy path, cached failure
+  \- resolver     [***] one lookup per host, coalescing, connect to classified address, proxy path, uncached failure
   \- pool         [***] connection count at 6 workers, drain bound reuse and close
 [+] scheduling (U20, both engines)
   \- scheduler    [***] antecedent-driven start, fan-out set stable, dead root cut, headers-only expectation
@@ -2898,6 +2900,17 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   green with their guard removed; `RELEASES.md`'s release build omitted `--features web`. Its unconfirmed residual
   (publish not checking the base is on `dev`) was traced by `/cso`: Decide fixes that output before any test runs. With
   no P0 or P1 there is no second round.
+- 2026-12-12: C4 #298 `/compound-engineering:ce-code-review` round 1 ended (Opus) at 857dd5b: ready with fixes, 0 P0/P1.
+  The pinning and metadata-refusal tests sent public requests and so never reached the local agent production uses for
+  those names; they now send local requests and fail when that agent gets a resolver of its own. Its P3 on KTD18 is
+  settled for the code: a failed lookup is not kept, so a transient failure can still classify the target later in the
+  audit and an unknown class stays not public; KTD18, U19's error scenario and the test diagram say so. Residual risks
+  it recorded predate the diff: a mixed local and public answer, the sibling under an unknown class, the fixed 8 s class
+  wait, and the proxy path.
+- 2026-12-12: C4 #304 `/compound-engineering:ce-code-review` round 1 ended (Opus) at 3463315: ready to merge, 0 P0/P1.
+  The size guard read the package list line by line, so a table-form entry escaped it; it now parses
+  `[profile.release.package]` and fails on an empty list. The binary size is recorded in the PR body with the ceiling
+  unchanged, in place of `check-binary-size.sh`.
 
 ## GSTACK REVIEW REPORT
 

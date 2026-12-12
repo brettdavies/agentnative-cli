@@ -12,12 +12,12 @@ use url::Url;
 
 use super::api_catalog::CatalogAnchor;
 use super::api_follow::ApiFollowResult;
-use super::discovery_documents::same_origin;
 use super::follow_requests::Fetched;
 use super::follow_trail::{
     DeclaredHostReason, Kind, Outcome, TrailEntry, declaration_key, declared_host_reason,
 };
 use crate::web_audit::handlers::shared::PlaintextReason;
+use crate::web_audit::site_origins::on_site;
 
 /// How a description the catalog declares is evaluated.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,13 +116,14 @@ pub fn api_targets(
     base: &str,
     anchors: &[CatalogAnchor],
     follow: &ApiFollowResult,
+    site_origins: &[String],
 ) -> Option<ApiTargets> {
     let api: Vec<&CatalogAnchor> = anchors.iter().filter(|a| a.is_api()).collect();
     if api.is_empty() {
         return None;
     }
     let reach = |kind: Kind, url: &str| -> Reach {
-        if same_origin(url, base) {
+        if on_site(url, base, site_origins) {
             return Reach::AuditedOrigin;
         }
         let key = declaration_key(kind, url);
@@ -170,7 +171,7 @@ pub fn api_targets(
         let index = match origins.iter().position(|(o, ..)| *o == origin) {
             Some(index) => index,
             None => {
-                let declared = !same_origin(&anchor.link.url, base);
+                let declared = !on_site(&anchor.link.url, base, site_origins);
                 origins.push((origin, declared, Vec::new(), Vec::new()));
                 origins.len() - 1
             }

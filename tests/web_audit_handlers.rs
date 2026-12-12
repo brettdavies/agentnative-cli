@@ -135,20 +135,17 @@ fn documented_residuals() -> BTreeMap<(String, String), Vec<String>> {
 fn every_registry_pattern_agrees_with_the_site_over_the_probe_table() {
     let raw = fs::read_to_string(corpus_dir().join("regex-parity.json")).unwrap();
     let fixture: ParityFixture = serde_json::from_str(&raw).unwrap();
-    assert_eq!(fixture.probes.len(), 138);
+    assert_eq!(fixture.probes.len(), 175);
     let site: BTreeSet<(String, String)> = fixture
         .patterns
         .iter()
         .map(|p| (p.check_id.clone(), p.field.clone()))
         .collect();
-    // The site's probe table does not list the `u`-flag identifier pattern;
-    // tests/web_audit_ard.rs holds its parity cases.
     let ours: BTreeSet<(String, String)> = agentnative::web_audit::registry::CHECKS
         .iter()
         .flat_map(|c| {
             c.patterns
                 .iter()
-                .filter(|p| p.field != "identifier_pattern")
                 .map(|p| (c.id.to_string(), p.field.to_string()))
         })
         .collect();
@@ -156,7 +153,7 @@ fn every_registry_pattern_agrees_with_the_site_over_the_probe_table() {
         site, ours,
         "the fixture covers exactly the registry's compiled patterns"
     );
-    assert_eq!(site.len(), 29, "pattern count (bump deliberately)");
+    assert_eq!(site.len(), 33, "pattern count (bump deliberately)");
     let residuals = documented_residuals();
     let mut mismatches: Vec<String> = Vec::new();
     for pattern in &fixture.patterns {
@@ -868,7 +865,7 @@ fn a_nested_probe_budget_that_runs_out_marks_the_row_incomplete() {
 fn the_api_probe_url_prefers_a_documented_client_error_then_any_safe_get() {
     let ctx = context(Arc::new(MockTransport::new(vec![], html(404, ""))));
     let allowed = |url: &str| ctx.validate_nested(url).is_ok();
-    let derive = |body: &str| derive_api_probe_url(body, &ctx.base, &allowed);
+    let derive = |body: &str| derive_api_probe_url(body, &ctx.base, &allowed, &[]);
     let probe = |url: &str, source| ProbeUrl {
         url: url.to_string(),
         source,

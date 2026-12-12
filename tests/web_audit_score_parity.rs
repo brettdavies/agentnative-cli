@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 
 use agentnative::web_audit::registry::{CHECKS, WebCheckKeyword};
 use agentnative::web_audit::score::{self, ScoreConfig, ScoreWeights};
-use agentnative::web_audit::scorecard::{NaReason, ScorecardStatus, WebScorecard, to_wire_json};
+use agentnative::web_audit::scorecard::{
+    NaReason, RowAdvisory, ScorecardStatus, WebScorecard, to_wire_json,
+};
 use serde_json::Value;
 
 fn fixtures() -> PathBuf {
@@ -163,6 +165,15 @@ fn golden_paths() -> Vec<PathBuf> {
     paths
 }
 
+fn golden_scorecard(scenario: &str) -> WebScorecard {
+    let path = fixtures()
+        .join("web-audit-conformance/scenarios")
+        .join(scenario)
+        .join("scorecard.json");
+    serde_json::from_str(&fs::read_to_string(&path).unwrap())
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
 fn first_golden() -> String {
     golden_paths()
         .into_iter()
@@ -171,31 +182,12 @@ fn first_golden() -> String {
         .expect("a scorecard golden")
 }
 
-/// Golden fields the site's scorecard carries and the mirror does not. A
-/// golden carrying one cannot round-trip, and the divergence ledger records
-/// it.
-const UNMIRRORED_FIELDS: [&str; 1] = ["site_hosts"];
-
 #[test]
 fn every_corpus_golden_round_trips_byte_for_byte() {
-    let schema: Value = serde_json::from_str(
-        &fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("schema/web-scorecard.schema.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let mirrored = keys(&schema["properties"]);
-    let mut unmirrored: BTreeSet<String> = BTreeSet::new();
     let mut compared = 0;
     for path in golden_paths() {
         let text = fs::read_to_string(&path).unwrap();
         if text.starts_with("{\n  \"unreachable\"") {
-            continue;
-        }
-        let fields = keys(&serde_json::from_str(&text).unwrap());
-        if !fields.is_subset(&mirrored) {
-            unmirrored.extend(fields.difference(&mirrored).cloned());
             continue;
         }
         let scorecard: WebScorecard =
@@ -212,11 +204,6 @@ fn every_corpus_golden_round_trips_byte_for_byte() {
         compared += 1;
     }
     assert!(compared > 50, "compared {compared} goldens");
-    assert_eq!(
-        unmirrored,
-        UNMIRRORED_FIELDS.map(String::from).into(),
-        "golden fields the mirror does not carry (bump deliberately)"
-    );
 }
 
 /// Every number in a scorecard is an integer; a float anywhere is a mirror
@@ -271,11 +258,16 @@ fn the_committed_schema_describes_exactly_what_the_mirror_serializes() {
         .iter()
         .map(|v| v.as_str().unwrap().into())
         .collect();
-    assert_eq!(keys(&emitted), keys(&schema["properties"]));
     assert_eq!(
         keys(&emitted),
         required,
-        "every top-level field is required"
+        "every top-level field but site_hosts is required"
+    );
+    let folded = golden_scorecard("pair-apex-folds-to-www");
+    assert_eq!(
+        keys(&serde_json::to_value(&folded).unwrap()),
+        keys(&schema["properties"]),
+        "a folded scorecard carries every field the schema lists"
     );
     assert_eq!(schema["additionalProperties"], Value::Bool(false));
 
@@ -376,4 +368,44 @@ fn keywords_and_tiers_serialize_under_their_registry_spelling() {
         serde_json::to_value(NaReason::PostureConsistent).unwrap(),
         "posture-consistent"
     );
+}
+
+/// Every advisory the mirror can emit. The match is exhaustive, so a new
+/// variant stops this file compiling until it is listed here.
+fn every_advisory() -> [RowAdvisory; 2] {
+    let all = [RowAdvisory::Superseded, RowAdvisory::RepresentativeQueries];
+    for advisory in all {
+        match advisory {
+            RowAdvisory::Superseded | RowAdvisory::RepresentativeQueries => {}
+        }
+    }
+    all
+}
+
+#[test]
+fn the_schema_advisory_enum_is_the_set_the_mirror_serializes() {
+    let schema: Value = serde_json::from_str(
+        &fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("schema/web-scorecard.schema.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let listed: BTreeSet<String> = schema["$defs"]["ResultRow"]["properties"]["advisory"]["enum"]
+        .as_array()
+        .expect("the schema's advisory enum")
+        .iter()
+        .map(|v| v.as_str().expect("an advisory name").to_string())
+        .collect();
+    let serialized: BTreeSet<String> = every_advisory()
+        .into_iter()
+        .map(|a| {
+            serde_json::to_value(a)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(listed, serialized);
 }

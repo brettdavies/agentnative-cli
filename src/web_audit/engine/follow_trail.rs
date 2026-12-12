@@ -8,8 +8,8 @@
 use serde_json::json;
 use url::Url;
 
-use super::discovery_documents::same_origin;
 use crate::web_audit::scorecard::{EvidenceItem, NaReason};
+use crate::web_audit::site_origins::on_site;
 
 /// What a declaration names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -221,9 +221,10 @@ pub fn declaration_key(kind: Kind, url: &str) -> String {
     format!("{} {}", kind.as_str(), normalized.as_deref().unwrap_or(url))
 }
 
-/// A declaration names a host other than the audited one.
-pub fn declares_host(declaration: &Declaration, base: &str) -> bool {
-    !same_origin(&declaration.url, base)
+/// A declaration names a host outside the audited site: off its origins,
+/// or a template it cannot be placed on.
+pub fn declares_host(declaration: &Declaration, base: &str, site_origins: &[String]) -> bool {
+    !on_site(&declaration.url, base, site_origins)
 }
 
 /// The declarations in order, each URL kept at its first place.

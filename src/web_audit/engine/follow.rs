@@ -166,7 +166,9 @@ impl FollowSession<'_> {
         declarations
             .iter()
             .zip(reads)
-            .map(|(d, read)| card_document_read(self.input.base, d, read))
+            .map(|(d, read)| {
+                card_document_read(self.input.base, input.fetch.site_origins(), d, read)
+            })
             .collect()
     }
 
@@ -226,7 +228,7 @@ impl FollowSession<'_> {
     pub fn settle(&mut self, batch: &[Declaration]) {
         let off_origin: Vec<Declaration> = batch
             .iter()
-            .filter(|d| declares_host(d, self.input.base))
+            .filter(|d| declares_host(d, self.input.base, self.input.fetch.site_origins()))
             .cloned()
             .collect();
         let declared: Vec<Declaration> = unique(&off_origin)
@@ -260,7 +262,12 @@ impl FollowSession<'_> {
             let read = match card_reads.remove(&key) {
                 Some(read) => read,
                 None => match self.without_request(d) {
-                    Some(settled) => card_document_read(self.input.base, d, Err(settled)),
+                    Some(settled) => card_document_read(
+                        self.input.base,
+                        self.input.fetch.site_origins(),
+                        d,
+                        Err(settled),
+                    ),
                     None => self
                         .read_card_documents(std::slice::from_ref(d))
                         .pop()
@@ -289,7 +296,7 @@ impl FollowSession<'_> {
     pub fn settle_api(&mut self, declarations: &[Declaration]) {
         let off_origin: Vec<Declaration> = declarations
             .iter()
-            .filter(|d| declares_host(d, self.input.base))
+            .filter(|d| declares_host(d, self.input.base, self.input.fetch.site_origins()))
             .cloned()
             .collect();
         let declared = unique(&off_origin);

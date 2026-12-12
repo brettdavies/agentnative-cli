@@ -14,7 +14,6 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::discovery::fetch_all;
-use super::discovery_documents::same_origin;
 use super::follow_trail::{Declaration, Kind};
 use super::mcp_wire::{
     legacy_initialize_body, legacy_probe_headers, modern_probe_body, modern_probe_headers,
@@ -25,6 +24,7 @@ use super::types::FetchHandle;
 use crate::web_audit::fetch::redirect::is_redirect;
 use crate::web_audit::fetch::{CrossOriginRedirects, FetchInit, FetchOptions, ProbeResponse};
 use crate::web_audit::scorecard::EvidenceItem;
+use crate::web_audit::site_origins::on_site;
 
 /// A common path and the URL it resolved to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,15 +77,15 @@ fn row(value: Value) -> EvidenceItem {
     value.as_object().cloned().unwrap_or_default()
 }
 
-/// Where a POST answer redirected off the audited origin, as the URL a hop
+/// Where a POST answer redirected off the audited site, as the URL a hop
 /// would request.
-fn off_origin_redirect(url: &str, resp: &ProbeResponse) -> Option<String> {
+fn off_site_redirect(url: &str, resp: &ProbeResponse, site_origins: &[String]) -> Option<String> {
     let location = resp.headers.get("location")?;
     if !resp.status.is_some_and(is_redirect) {
         return None;
     }
     let target = Url::parse(url).ok()?.join(location).ok()?.to_string();
-    (!same_origin(&target, url)).then_some(target)
+    (!on_site(&target, url, site_origins)).then_some(target)
 }
 
 fn miss(
@@ -94,8 +94,9 @@ fn miss(
     probed: &str,
     why: &str,
     redirected: &mut Vec<Declaration>,
+    site_origins: &[String],
 ) -> EvidenceItem {
-    let Some(target) = off_origin_redirect(&candidate.url, resp) else {
+    let Some(target) = off_site_redirect(&candidate.url, resp, site_origins) else {
         return row(json!({
             "source": candidate.path,
             "status": resp.status,
@@ -175,6 +176,7 @@ pub fn probe_common_paths(
             "initialize",
             "no serverInfo",
             &mut redirected,
+            fetch.site_origins(),
         ));
     }
     for (candidate, resp) in candidates.iter().zip(modern) {
@@ -198,6 +200,7 @@ pub fn probe_common_paths(
             "modern-tools-list",
             "no tools",
             &mut redirected,
+            fetch.site_origins(),
         ));
     }
     PostProbing {

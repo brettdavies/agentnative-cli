@@ -8,9 +8,9 @@ use serde_json::json;
 
 use super::discovery::DiscoveryResult;
 use super::discovery_documents::{
-    CardRead, RetainedDocuments, SERVER_CARD_DOCUMENT, card_declarations, card_has_auth_field,
-    card_item, is_card_of_either_generation, preferred_card, retained_card,
-    unparseable_published_card,
+    CardRead, RetainedDocuments, SERVER_CARD_DOCUMENT, card_declarations,
+    card_declares_authentication, card_item, is_card_of_either_generation, preferred_card,
+    retained_card, unparseable_published_card,
 };
 use super::follow_trail::{Declaration, Kind};
 use super::sign_in::SignInEndpoint;
@@ -187,7 +187,7 @@ impl<'a> Walk<'a> {
                 .chain(&well_known)
                 .find(|r| {
                     r.endpoint.as_ref() == Some(endpoint)
-                        && r.card.as_ref().is_some_and(card_has_auth_field)
+                        && r.card.as_ref().is_some_and(card_declares_authentication)
                 })
         });
         let is = |a: Option<&CardRead>, b: &CardRead| a.is_some_and(|a| std::ptr::eq(a, b));

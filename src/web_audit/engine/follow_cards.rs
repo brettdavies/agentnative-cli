@@ -33,6 +33,7 @@ pub(super) struct CardDocumentRead {
 /// endpoint records reciprocity-refused.
 pub(super) fn card_document_read(
     base: &str,
+    site_origins: &[String],
     d: &Declaration,
     read: Result<Fetched, Settled>,
 ) -> CardDocumentRead {
@@ -74,7 +75,7 @@ pub(super) fn card_document_read(
         entry: TrailEntry::of(d, Settled::landed(final_url, Outcome::Followed)),
         named: named
             .into_iter()
-            .filter(|n| declares_host(n, base))
+            .filter(|n| declares_host(n, base, site_origins))
             .collect(),
         card: Some(retained_card(&fetched.url, &fetched.response)),
     }

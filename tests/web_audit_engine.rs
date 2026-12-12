@@ -506,15 +506,23 @@ fn a_dead_root_degrades_the_per_check_timeout_and_errors_root_dependents() {
         Some("https://example.com/mcp")
     );
 
+    // The root and its www sibling's root go out together, before the
+    // root is known to be dead; every later probe takes the degraded timeout.
     let requests = transport.requests();
-    assert_eq!(requests[0].url, BASE);
-    assert_eq!(requests[0].timeout, Duration::from_secs(5));
+    let mut roots: Vec<&str> = requests[..2].iter().map(|r| r.url.as_str()).collect();
+    roots.sort_unstable();
+    assert_eq!(roots, [BASE, "https://www.example.com/"]);
     assert!(
-        requests[1..]
+        requests[..2]
+            .iter()
+            .all(|r| r.timeout == Duration::from_secs(5))
+    );
+    assert!(
+        requests[2..]
             .iter()
             .all(|r| r.timeout <= DEGRADED_PER_CHECK_TIMEOUT),
         "{:?}",
-        requests[1..].iter().map(|r| r.timeout).collect::<Vec<_>>()
+        requests[2..].iter().map(|r| r.timeout).collect::<Vec<_>>()
     );
     for id in ["agent-friendly-404", "webmcp", "markdown-vary"] {
         let r = row(&report, id);

@@ -38,7 +38,7 @@
     },
     "target_url": {
       "type": "string",
-      "description": "The normalized audited URL: scheme, host, and a trailing slash."
+      "description": "The origin the checks ran against: scheme, host, and a trailing slash. On a folded site, the host the www/bare redirect lands on."
     },
     "mcp_endpoint": {
       "type": ["string", "null"],
@@ -53,6 +53,15 @@
     },
     "tool": {
       "$ref": "#/$defs/ToolIdentity"
+    },
+    "site_hosts": {
+      "type": "array",
+      "description": "Present only when one of the bare and www. hosts redirects to the other: both hosts, bare first. Absent means no fold was recorded: the pair did not fold, or the scorecard predates the field. The audited site is every host listed here, or the target_url host alone.",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 2,
+      "maxItems": 2
     },
     "audience": {
       "type": "null",
@@ -128,11 +137,11 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "The audited host."
+          "description": "The site's name: the audited host, or the bare domain when site_hosts is present."
         },
         "url": {
           "type": "string",
-          "description": "The normalized audited URL. Matches target_url."
+          "description": "The site's URL. Equals target_url unless site_hosts is present and the checks ran at the www. host."
         }
       }
     },

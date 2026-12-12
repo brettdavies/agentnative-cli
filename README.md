@@ -481,10 +481,11 @@ treated. `--no-follow` leaves every declared host unrequested: rows that depend 
 A target whose host is a dotted domain name, over https, has a sibling: `www.example.com` for `example.com`, and
 `example.com` for `www.example.com`. The audit asks the sibling for its root once, with one GET that reads only the
 status and takes no redirect, and only when the sibling resolves to the target's class (public when the target's own
-name does not resolve). When either root's first answer redirects over https to the other host, the two hosts are one
-site, as on anc.dev: the checks run at the host the redirect lands on (`target_url`), `tool.name` is the bare host, and
-`site_hosts` lists both hosts, bare first. A redirect between the two hosts of that site stays on the site, and neither
-host counts as declared. When the target gives no answer and its sibling does, the unreachable error names the sibling.
+name does not resolve). When either root's first answer redirects over https to the other host, and the sibling resolves
+to the target's class, the two hosts are one site, as on anc.dev: the checks run at the host the redirect lands on
+(`target_url`), `tool.name` is the bare host, and `site_hosts` lists both hosts, bare first. A redirect between the two
+hosts of that site stays on the site, and neither host counts as declared. When the target gives no answer and its
+sibling does, the unreachable error names the sibling.
 
 An MCP endpoint that answers a token-less request with 401 gets one more read: its RFC 9728 protected-resource metadata,
 on the endpoint's own host and over https, at most once per audit. The read goes to the URL the 401's

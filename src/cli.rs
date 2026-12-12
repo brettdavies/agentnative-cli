@@ -341,7 +341,8 @@ certificate also exits 3, and so does a check the deadline cut short."))]
         /// (`follow-disabled`), and the scorecard records
         /// `follow_declarations: false`. The target's `www.` or bare
         /// sibling is still asked for its root, and the two still audit as
-        /// one site when one redirects to the other.
+        /// one site when one redirects to the other and the sibling
+        /// resolves to the target's address class.
         #[arg(long)]
         no_follow: bool,
 

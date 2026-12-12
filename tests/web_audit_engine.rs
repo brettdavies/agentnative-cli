@@ -676,19 +676,20 @@ fn a_lookup_that_answers_late_still_decides_the_dns_gate() {
     assert_eq!(row(&report, "dns-aid").evidence, EXTERNAL_DNS_WITHHELD);
 }
 
-/// Answers everywhere but the second lookup on the thread that made it: the
-/// run's own thread looks the target up for the root and again for its class.
-struct FailsSecondLookupOnItsThread {
+/// Answers everywhere but on the run's own thread after its first lookup: that
+/// thread classes the target for its sibling, then fetches the root and reads the
+/// class again, while the discovery reads run on other threads.
+struct FailsAfterItsFirstLookupOnItsThread {
     run: thread::ThreadId,
     on_the_run: Mutex<usize>,
 }
 
-impl Resolver for FailsSecondLookupOnItsThread {
+impl Resolver for FailsAfterItsFirstLookupOnItsThread {
     fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>, String> {
         if thread::current().id() == self.run {
             let mut seen = self.on_the_run.lock().unwrap();
             *seen += 1;
-            if *seen == 2 {
+            if *seen >= 2 {
                 return Err("temporary failure".to_string());
             }
         }
@@ -698,7 +699,7 @@ impl Resolver for FailsSecondLookupOnItsThread {
 
 #[test]
 fn a_target_whose_class_is_still_unknown_counts_as_not_public() {
-    let (report, _) = run_with_lookups(Arc::new(FailsSecondLookupOnItsThread {
+    let (report, _) = run_with_lookups(Arc::new(FailsAfterItsFirstLookupOnItsThread {
         run: thread::current().id(),
         on_the_run: Mutex::new(0),
     }));

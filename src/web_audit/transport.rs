@@ -371,7 +371,7 @@ impl Response {
 /// ureq's decoder reads on after a member to look for another, and reports what
 /// it finds as an error even though the body already decoded: out of input on
 /// an empty body or after the member, or no second member after one. The site
-/// engine's runtime reads these as a body. flate2 1.1.10 words a stream cut short
+/// engine's runtime reads these as a body. The locked flate2 words a stream cut short
 /// inside its data differently, so that stays an error.
 ///
 /// Three cases differ from that runtime, because the decoder's error is the same as

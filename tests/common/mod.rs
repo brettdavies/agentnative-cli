@@ -335,9 +335,6 @@ fn tls_server_config(cert_pem: &[u8], key_pem: &[u8]) -> Arc<rustls::ServerConfi
     Arc::new(config)
 }
 
-/// Spawn a TLS server presenting the given PEM certificate and key. It
-/// completes the handshake when the client accepts the chain and otherwise
-/// returns after the client's alert; it never serves HTTP.
 #[cfg(feature = "web")]
 /// A TLS server that answers one request per connection with `head` and then
 /// holds the connection open for `hold`, with no body bytes.
@@ -367,6 +364,9 @@ pub fn spawn_https_holding_body(head: &'static str, hold: Duration) -> SocketAdd
     addr
 }
 
+/// Spawn a TLS server presenting the given PEM certificate and key. It
+/// completes the handshake when the client accepts the chain and otherwise
+/// returns after the client's alert; it never serves HTTP.
 #[cfg(feature = "web")]
 pub fn spawn_tls(cert_pem: &[u8], key_pem: &[u8]) -> SocketAddr {
     let config = tls_server_config(cert_pem, key_pem);

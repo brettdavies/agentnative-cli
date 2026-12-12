@@ -84,9 +84,10 @@ because they read `--help` before they call it.
 - R6. Two runs of the same tool binary read the same helps in the same order and produce the same rows: the read set is
   bounded by a probe count, never by elapsed time.
 - R7. Every probe stays inside `CLAUDE.md` § Dogfooding Safety: a help-tree probe is `<a> [<b>] --help` with `--help`
-  last; a validation probe keeps today's forms, `[path] --help <selector>` and `[path] --version <selector>`
-  (`json_output.rs` `validate_json_output`); no probe runs a bare subcommand, and no probe reaches a child of a command
-  whose usage block names no command placeholder.
+  last; a validation probe keeps today's forms, `[path] --help <selector>` and, for a path at most one command deep,
+  `[path] --version <selector>` (`json_output.rs` `validate_json_output`); a depth-2 path is validated with `--help`
+  only, since a parser that shifts past an unknown option runs the leaf; no probe runs a bare subcommand, and no probe
+  reaches a child of a command whose usage block names no command placeholder.
 
 **Spec agreement**
 
@@ -374,7 +375,7 @@ the MUST looks for a canonical name first (U4).
 | MUST `skip`, a canonical flag (today's wording plus the same pointer) | `` `--format` is declared in `ps --help`, but no safe probe printed JSON (--help and --version override output flags in most CLIs); declare a read-only call that prints JSON in .anc.toml [p2] json_probe for anc to run and check it ``                                                                                                             |
 | MUST `opt_out`, a gh-sized tree with no JSON definition               | `` no option definition in --help, in the --help of the 35 subcommands read, or in the --help of the 185 commands below them outputs JSON: --output, a --format or --output-format whose definition names json, --json or --jsonl, or an option whose definition opens by saying it outputs JSON; a flag named only in a usage line does not count `` |
 | MUST `opt_out`, limit reached                                         | the same, reading `in the --help of the first 256 of the 300 commands below them (anc reads at most 256)`                                                                                                                                                                                                                                             |
-| Any row, helps that did not answer                                    | the evidence above, ending `; 2 helps did not answer within 5 s and were not read`                                                                                                                                                                                                                                                                    |
+| Any row, helps that did not answer                                    | the evidence above, ending `; 2 helps did not answer and were not read`                                                                                                                                                                                                                                                                               |
 | Spelling `pass`                                                       | `` `gh project close --help` declares `--format string  Output format: {json}`, a conventional spelling ``                                                                                                                                                                                                                                            |
 | Spelling `warn`                                                       | `` `gitleaks --help` declares `-f, --report-format`, which outputs JSON under another name; the conventional spellings are `--output json`, a `--format` or `--output-format` whose definition names json, and a boolean `--json` or `--jsonl` ``                                                                                                     |
 | Spelling `n_a`                                                        | `no option definition anc read outputs JSON, so there is no spelling to grade`                                                                                                                                                                                                                                                                        |
@@ -510,6 +511,9 @@ flowchart TB
 | Every depth-2 help hangs: the budget counts helps and never times the walk (R6), so 256 helps at the 5-second probe timeout take about 21 minutes; 10 hung helps measured 50 s on #362                                                                                            | no sampled tool hangs a help; a total time bound would be its own decision, against R6's count-not-time choice                                                                                                                                               |
 | An `opt_out` read from a walk the budget cut, or with helps that did not answer, keeps `high` confidence, as P2's depth-1 `opt_out` does on dev                                                                                                                                   | the evidence names the cut and the unanswered helps; A2b sets `medium` for such an `opt_out`, since U3 reads the same tree                                                                                                                                   |
 | `p2-may-more-formats` reads only the top-level help, so it reports no `--output` or `--format` flag on a tool whose MUST row names one below the top (gh at depth 2; docker, deno, codex, uv and rclone at depth 1 on dev)                                                        | A2b has `p2-may-more-formats` read the same help tree as the MUST                                                                                                                                                                                            |
+| `[path] --version <selector>` runs a depth-1 leaf whose hand-rolled parser shifts past unknown options, as on dev; #362's review reproduced it at depth 2 against a leaf that logged an irreversible action                                                                       | depth-2 validation runs `--help` only (R7); depth 1 keeps dev's form, which cobra, clap, click, argparse, commander, and Go `flag` reject                                                                                                                    |
+| The tree sends up to 256 `--help` probes to depth-2 commands, and a leaf whose parser ignores `--help` runs                                                                                                                                                                       | `--help` is last (R7), and only a command whose usage block names a command placeholder has its children read; dev's depth-1 `--help` probes carry the same exposure                                                                                         |
+| `usage_heading` and `usage_block` read gh's colon-less `USAGE` heading differently from `usage_tool_name`, so two readers of one block disagree                                                                                                                                   | moving `usage_tool_name` onto `usage_block` changes tool-name reading for every audit, so it is its own change after A2a                                                                                                                                     |
 
 ---
 
@@ -554,7 +558,9 @@ Waits on: nothing.
 ### PR A2: anc, P2
 
 U2 ships first as its own PR, A2a (branch `feat/p2-output-depth`): it reads today's name list two levels down, which
-the current spec text allows, and moves gh from 69 to 71 on depth alone. U3 and U4 ship as A2b.
+the current spec text allows, and moves gh from 69 to 71 on depth alone. U3 and U4 ship as A2b, which moves the help
+tree into `src/audits/behavioral/help_tree.rs` as U3 adds its reader, since the tree takes `subcommand_help.rs` past
+the 200-line refactor trigger.
 
 Waits on (A2b): PR A1 merged to spec `dev`.
 
@@ -1222,6 +1228,14 @@ From the eng review:
   disclosed in the body and changelog; one evidence nit fixed in 50b62b4 (its assertion failed first). Three findings
   became Risks rows: the untimed walk over hung helps, `high` confidence on an `opt_out` from an incomplete walk (A2b
   sets `medium`), and `p2-may-more-formats` reading only the top-level help (A2b moves it onto the help tree).
+- 2026-12-12: A2a #362 `/compound-engineering:ce-code-review` round 1 ended (Opus, 21.8 min) at 93de4e6: ready with
+  fixes, one P1 and four P3. P1: validating a depth-2 path with `--version` ran a hand-rolled leaf that shifts past
+  unknown options (reproduced twice: `project close --version --format json` logged an irreversible action and P2 scored
+  `pass` from its JSON); depth-2 validation now runs `--help` only, R7 says so, and a round 2 checks that fix alone.
+  P3s: the "within 5 s" ending was wrong for crashes and spawn failures, so the evidence row now ends "did not answer
+  and were not read"; stale test names for the deleted loop and "below them" after one subcommand are fixed; the two
+  usage-block readers' disagreement on gh's `USAGE` is a Risks row. Residual risks became Risks rows (dev's depth-1
+  `--version` form, `--help` probes at leaves), and A2b moves the tree into `help_tree.rs`.
 
 ## GSTACK REVIEW REPORT
 

@@ -2819,6 +2819,11 @@ handler panic, release    | unexpected | fail | fail | fail     | fail | fail   
 
 The scores describe the plan with its open tasks built. Error Messages reads 6/10 until T26, T27 and T29 land.
 
+## Review log
+
+- 2026-12-12: go-live resumed (Brett). C1 #289 `/compound-engineering:ce-code-review` round 1 started (Opus) at c914a70.
+- 2026-12-12: C4 #296 `/compound-engineering:ce-code-review` round 1 started (Opus) at 6cb9293.
+
 ## GSTACK REVIEW REPORT
 
 | Review         | Trigger                    | Why                             | Runs | Status                                                           | Findings                                     |

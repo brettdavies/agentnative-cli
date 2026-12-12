@@ -132,7 +132,23 @@ pub fn corpus_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/web-audit-conformance")
 }
 
-/// Every scenario, in directory order.
+/// The top-level scorecard fields the mirror carries: the ones
+/// `schema/web-scorecard.schema.json` lists.
+fn mirrored_fields() -> Vec<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("schema/web-scorecard.schema.json");
+    let schema: Value = serde_json::from_str(&fs::read_to_string(path).expect("the web schema"))
+        .expect("the web schema is JSON");
+    schema["properties"]
+        .as_object()
+        .expect("the schema's properties")
+        .keys()
+        .cloned()
+        .collect()
+}
+
+/// Every scenario, in directory order. A golden field the mirror does not
+/// carry is left out of the typed golden; the ledger, which compares raw
+/// JSON, records it as a divergence.
 pub fn load_cases() -> Vec<Case> {
     let root = corpus_dir().join("scenarios");
     let mut names: Vec<String> = fs::read_dir(&root)
@@ -142,6 +158,7 @@ pub fn load_cases() -> Vec<Case> {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
+    let mirrored = mirrored_fields();
     names
         .into_iter()
         .map(|name| {
@@ -155,10 +172,14 @@ pub fn load_cases() -> Vec<Case> {
                 Ok(Value::Object(map)) if map.contains_key("unreachable") => {
                     Golden::Unreachable(map["unreachable"].as_str().unwrap_or_default().to_string())
                 }
-                _ => Golden::Scorecard(Box::new(
-                    serde_json::from_str(&raw)
-                        .unwrap_or_else(|e| panic!("{name}/scorecard.json: {e}")),
-                )),
+                Ok(Value::Object(mut map)) => {
+                    map.retain(|key, _| mirrored.contains(key));
+                    Golden::Scorecard(Box::new(
+                        serde_json::from_value(Value::Object(map))
+                            .unwrap_or_else(|e| panic!("{name}/scorecard.json: {e}")),
+                    ))
+                }
+                _ => panic!("{name}/scorecard.json is not a JSON object"),
             };
             Case {
                 name,

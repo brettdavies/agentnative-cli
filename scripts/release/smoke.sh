@@ -262,7 +262,11 @@ gate_web_parity() {
     case "$verdict" in
       pass) gate_pass "$name" ;;
       fail)
-        gate_fail "$name" "$detail"
+        if [[ $detail == *". Fix: "* ]]; then
+          gate_fail "$name" "${detail%%. Fix: *}." "${detail#*. Fix: }"
+        else
+          gate_fail "$name" "$detail"
+        fi
         refused="yes"
         ;;
       skip) gate_skip "$name" "$detail" ;;
@@ -271,7 +275,8 @@ gate_web_parity() {
   # A gate that died, or printed nothing, has not cleared the release.
   if [[ -z $refused && ($status -ne 0 || -z $out) ]]; then
     gate_fail "web-audit-gate: the parity gate did not finish" \
-      "web-parity-gate.sh exited $status. Fix: run scripts/release/web-parity-gate.sh --bin $BIN and read its error. Docs: RELEASES.md#handling-a-bump-pr"
+      "web-parity-gate.sh exited $status." \
+      "run scripts/release/web-parity-gate.sh --bin $BIN and read its error. Docs: https://github.com/brettdavies/agentnative-cli/blob/dev/RELEASES.md#handling-a-bump-pr"
   fi
 }
 

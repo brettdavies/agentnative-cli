@@ -113,19 +113,35 @@ nothing_to_bump() {
   exit 0
 }
 
+unknown_so_yes() {
+  echo "warning: $1, so the answer is yes and the suites run" >&2
+}
+
 # When GitHub cannot say what changed, the answer that re-runs the suites is the safe one.
 dev_touched_what_the_suites_read() {
   local branch_head branch_base touched
-  branch_head="$(gh api "repos/$REPO/git/ref/heads/$BOT_BRANCH" --jq .object.sha)" || return 0
-  branch_base="$(gh api "repos/$REPO/git/commits/$branch_head" --jq '.parents[0].sha')" || return 0
+  branch_head="$(gh api "repos/$REPO/git/ref/heads/$BOT_BRANCH" --jq .object.sha)" || {
+    unknown_so_yes "GitHub could not read the head of $BOT_BRANCH"
+    return 0
+  }
+  branch_base="$(gh api "repos/$REPO/git/commits/$branch_head" --jq '.parents[0].sha')" || {
+    unknown_so_yes "GitHub could not read the base of $BOT_BRANCH"
+    return 0
+  }
   # GitHub lists at most 300 files, so a longer list may hide the one that matters.
   touched="$(gh api "repos/$REPO/compare/$branch_base...$(git rev-parse HEAD)" \
-    --jq '(if (.files | length) >= 300 then "more than GitHub lists" else empty end), .files[].filename')" || return 0
+    --jq '(if (.files | length) >= 300 then "more than GitHub lists" else empty end), .files[].filename')" || {
+      unknown_so_yes "GitHub could not compare $BOT_BRANCH's base with dev"
+      return 0
+    }
   # Planning docs land on dev directly and no suite reads them, though the classifier
   # counts all of docs/ because a URL literal says "/docs".
   local inputs
   inputs="$({ grep -Ev '^docs/(plans|brainstorms|ideation|research|reviews)/' <<<"$touched" || true; } \
-    | bash scripts/cargo-inputs.sh)" || return 0
+    | bash scripts/cargo-inputs.sh)" || {
+      unknown_so_yes "scripts/cargo-inputs.sh could not classify what dev touched"
+      return 0
+    }
   [[ -n $inputs ]]
 }
 
@@ -135,8 +151,17 @@ pin_file="${vendored[-1]}"
 unset 'vendored[-1]'
 mapfile -t tracked < <(bash scripts/web-audit-bump-publish.sh --paths)
 
-if [[ -n $(git status --porcelain --untracked-files=all -- "${tracked[@]}") ]]; then
-  fail "commit or discard the changes to the vendored paths first: a bump compares them with HEAD"
+mapfile -d '' -t dirty < <(git status --porcelain -z --no-renames --untracked-files=all -- "${tracked[@]}")
+if [[ ${#dirty[@]} -gt 0 ]]; then
+  dirty=("${dirty[@]#???}")
+  {
+    echo "error: commit or discard the changes to the vendored paths first: a bump compares them with HEAD"
+    printf '  %s\n' "${dirty[@]}"
+    printf 'fix: git stash push --include-untracked --'
+    printf ' %q' "${dirty[@]}"
+    printf '\n'
+  } >&2
+  exit 1
 fi
 read -r old <"$pin_file" || [[ -n $old ]]
 
@@ -150,11 +175,16 @@ restore() {
 }
 trap restore EXIT
 
+# hardened_git allows only https, and a local repository stands in for the remote in tests.
+transport=()
+if [[ -d $SITE_REMOTE_URL ]]; then
+  transport=(-c protocol.file.allow=always)
+fi
 # Whole history, single branch: the ledger generator walks old..new, and the
 # clone costs seconds and 13 MB.
 if [[ -z ${WEB_AUDIT_SITE_REPO:-} ]]; then
   WEB_AUDIT_SITE_REPO="$work/site"
-  hardened_git clone --quiet --single-branch --branch dev --no-tags --no-checkout \
+  hardened_git "${transport[@]}" clone --quiet --single-branch --branch dev --no-tags --no-checkout \
     "$SITE_REMOTE_URL" "$WEB_AUDIT_SITE_REPO"
 fi
 export WEB_AUDIT_SITE_REPO
@@ -166,11 +196,12 @@ if [[ $old == "$new" ]]; then
 fi
 
 on_dev=""
+old_unfetched=""
 if hardened_git -C "$WEB_AUDIT_SITE_REPO" merge-base --is-ancestor "$old" "$new" 2>/dev/null; then
   on_dev="yes"
 elif [[ $WEB_AUDIT_SITE_REPO == "$work/site" ]]; then
   # A single-branch clone lacks a PR head; the ledger generator walks from it.
-  hardened_git -C "$WEB_AUDIT_SITE_REPO" fetch --quiet origin "$old" || true
+  hardened_git "${transport[@]}" -C "$WEB_AUDIT_SITE_REPO" fetch --quiet origin "$old" || old_unfetched="yes"
 fi
 
 bash scripts/sync-web-audit.sh --pin "$new" >/dev/null
@@ -188,11 +219,23 @@ if [[ $mode == "decide" ]]; then
     carried="$(gh api "repos/$REPO/contents/$pin_file?ref=$BOT_BRANCH" \
       --header 'Accept: application/vnd.github.raw+json' 2>/dev/null)" || carried=""
     open_pr="$(gh api "repos/$REPO/pulls?head=${REPO%%/*}:$BOT_BRANCH&base=dev&state=open" \
-      --jq '.[0].number // empty' 2>/dev/null)" || open_pr=""
+      --jq '.[0].number // empty' 2>/dev/null)" || {
+        open_pr=""
+        unknown_so_yes "GitHub could not list the open PRs on $BOT_BRANCH"
+      }
     if [[ -n $open_pr && ${carried%$'\n'} == "$new" ]] && ! dev_touched_what_the_suites_read; then
       nothing_to_bump "the open PR on $BOT_BRANCH already carries site dev ${new:0:7}, and dev touched nothing the suites read"
     fi
   fi
+  where="off site dev"
+  if [[ -n $on_dev ]]; then
+    where="on site dev"
+  fi
+  noun="files"
+  if [[ ${#changed[@]} -eq 1 ]]; then
+    noun="file"
+  fi
+  echo "reason: pin ${old:0:7} ($where), site dev ${new:0:7}, ${#changed[@]} vendored $noun changed" >&2
   report_decision yes
   exit 0
 fi
@@ -209,8 +252,13 @@ cargo fetch --locked >"$work/fetch.log" 2>&1 || {
 ledger_status=0
 WEB_AUDIT_UNPORTED_OUT="$work/unported.json" python3 -B scripts/web-audit-divergence-ledger.py --since "$old" \
   >"$work/ledger.log" 2>&1 || ledger_status=$?
+if [[ $ledger_status -ne 0 && -n $old_unfetched ]]; then
+  cat "$work/ledger.log" >&2
+  fail "could not fetch the old pin ${old:0:7} from $SITE_REMOTE_URL, so the ledger could not walk from it, and nothing is published"
+fi
+suite_command=(cargo test --features web --no-fail-fast "${WEB_SUITES[@]}")
 suite_status=0
-cargo test --features web --no-fail-fast "${WEB_SUITES[@]}" >"$work/suite.log" 2>&1 || suite_status=$?
+"${suite_command[@]}" >"$work/suite.log" 2>&1 || suite_status=$?
 
 title="feat(web): re-pin to agentnative-site dev ${new:0:7}"
 if [[ $ledger_status -ne 0 || $suite_status -ne 0 ]]; then
@@ -222,10 +270,15 @@ if [[ ${#changed[@]} -gt 0 ]]; then
 fi
 git -c core.quotePath=false ls-files --deleted -- "${vendored[@]}" >"$work/deleted.txt"
 git -c core.quotePath=false ls-files --others --exclude-standard -- "${vendored[@]}" >"$work/created.txt"
+ledger_moved="no"
+if ! git diff --quiet HEAD -- "${tracked[-1]}"; then
+  ledger_moved="yes"
+fi
+printf -v reproduce '%q ' "${suite_command[@]}"
 python3 -B scripts/web-audit-bump-body.py \
   --old "$old" --new "$new" --changed "$work/changed.txt" --created "$work/created.txt" \
-  --deleted "$work/deleted.txt" --ledger "${tracked[-1]}" \
-  --unported "$work/unported.json" \
+  --deleted "$work/deleted.txt" --ledger "${tracked[-1]}" --ledger-moved "$ledger_moved" \
+  --unported "$work/unported.json" --branch "$BOT_BRANCH" --suite-command "${reproduce% }" \
   --ledger-status "$ledger_status" --ledger-log "$work/ledger.log" \
   --suite-status "$suite_status" --suite-log "$work/suite.log" >"$work/body.md"
 

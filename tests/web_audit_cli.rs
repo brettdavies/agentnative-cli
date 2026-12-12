@@ -12,9 +12,28 @@ use std::process::Command as StdCommand;
 use agentnative::web_audit::registry::CHECKS;
 use agentnative::web_audit::scorecard::WebScorecard;
 use common::web_cli::{
-    anc, api_site, fixture_site, full_run_code, host_of, stderr_of, stdout_of, verdict_is_pinned,
+    FullRun, anc, api_site, fixture_site, host_of, only_unported_checks_skipped, stderr_of,
+    stdout_of, verdict_is_pinned,
 };
 use serde_json::Value;
+
+#[test]
+fn an_exit_3_stands_in_for_a_verdict_only_when_unported_checks_explain_every_skip() {
+    let json = r#"{"results": [{"id": "robots", "status": "skip"}, {"id": "llms-txt", "status": "pass"}]}"#;
+    assert!(only_unported_checks_skipped(json, &["robots"]));
+    assert!(!only_unported_checks_skipped(json, &["openapi"]));
+    assert!(!only_unported_checks_skipped(
+        r#"{"results": [{"id": "robots", "status": "pass"}]}"#,
+        &["robots"]
+    ));
+    let text = "  [SKIP] robots.txt (robots) (should)\n  [WARN] llms.txt (llms-txt) (should)\n";
+    assert!(only_unported_checks_skipped(text, &["robots"]));
+    assert!(!only_unported_checks_skipped(text, &["openapi"]));
+    assert!(!only_unported_checks_skipped(
+        "  [ERR ] robots.txt (robots) (should)\n",
+        &["openapi"]
+    ));
+}
 
 #[test]
 fn a_must_miss_is_a_failure_and_a_clean_run_is_zero() {
@@ -22,11 +41,11 @@ fn a_must_miss_is_a_failure_and_a_clean_run_is_zero() {
     let assert = anc()
         .args(["web", &host_of(&server), "--site-type", "api"])
         .assert()
-        .code(full_run_code(2));
+        .full_run(2);
     let out = stdout_of(assert.get_output());
     assert!(out.contains("Failures ("), "{out}");
     assert!(out.contains("(openapi)"), "{out}");
-    if verdict_is_pinned() {
+    if verdict_is_pinned(assert.get_output().status.code()) {
         assert!(out.contains("Verdict: FAIL"), "{out}");
         assert!(out.contains("MUST miss"), "{out}");
         assert!(out.trim_end().ends_with("MUST miss)"), "{out}");
@@ -228,7 +247,7 @@ fn the_offline_readers_serve_the_compiled_registry() {
     let run = anc()
         .args(["web", &host, "--output", "json"])
         .assert()
-        .code(full_run_code(1));
+        .full_run(1);
     let scorecard: Value = serde_json::from_str(&stdout_of(run.get_output())).unwrap();
     let required = schema_doc["required"].as_array().unwrap();
     for key in required {

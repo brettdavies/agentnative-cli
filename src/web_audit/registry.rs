@@ -205,6 +205,22 @@ mod tests {
     }
 
     #[test]
+    fn a_check_bound_unsupported_by_its_handler_or_its_eval_is_not_ported() {
+        let ported = CHECKS[0];
+        assert!(ported.is_ported(), "{}", ported.id);
+        let handler = WebCheck {
+            handler: HandlerBinding::Unsupported("frobnicate"),
+            ..ported
+        };
+        assert!(!handler.is_ported());
+        let eval = WebCheck {
+            eval: Some(EvalBinding::Unsupported("quux")),
+            ..ported
+        };
+        assert!(!eval.is_ported());
+    }
+
+    #[test]
     fn every_lane_in_the_map_is_distinct_and_says_what_it_covers() {
         let ids: BTreeSet<&str> = MCP_LANES.iter().map(|l| l.id).collect();
         assert_eq!(ids.len(), MCP_LANES.len());

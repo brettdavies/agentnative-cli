@@ -464,10 +464,14 @@ fn a_dirty_vendored_path_refuses_to_start() {
     write(&f.repo.join(REGISTRY), "edited by hand\n");
     let output = f.bump(&["--dry-run"]);
     assert_eq!(output.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("vendored paths"), "{err}");
+    assert!(err.contains(&format!("\n  {REGISTRY}\n")), "{err}");
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("vendored paths"),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        err.contains(&format!(
+            "fix: git stash push --include-untracked -- {REGISTRY}"
+        )),
+        "{err}"
     );
     assert_eq!(
         fs::read_to_string(f.repo.join(REGISTRY)).unwrap(),
@@ -490,7 +494,14 @@ fn decide_answers_without_a_toolchain() {
 
     f.site_commit(SITE_FILES[0], "moved\n", "feat: a registry move (#2)");
     fs::remove_file(&output_file).unwrap();
-    assert!(stdout(&decide(&output_file)).contains("bump=yes"));
+    let yes = decide(&output_file);
+    assert!(stdout(&yes).contains("bump=yes"));
+    let why = String::from_utf8_lossy(&yes.stderr);
+    assert!(
+        why.contains(&format!("pin {} (on site dev)", &f.first_pin[..7])),
+        "{why}"
+    );
+    assert!(why.contains("1 vendored file changed"), "{why}");
     let base = run_git(&f.repo, &["rev-parse", "HEAD"]);
     assert_eq!(
         fs::read_to_string(&output_file).unwrap(),
@@ -574,6 +585,8 @@ fn a_dev_push_leaves_an_open_pr_alone_unless_it_touched_what_the_suites_read() {
         "{}",
         stdout(&unknown)
     );
+    let warned = String::from_utf8_lossy(&unknown.stderr);
+    assert!(warned.contains("warning: "), "{warned}");
 
     let refresh = f.bump(&["--decide"]);
     assert!(
@@ -640,6 +653,8 @@ fn a_classifier_that_fails_reruns_the_suites() {
     commit(&f.repo, "chore: a broken classifier");
     let broken = f.bump(&["--decide", "--on-dev-push"]);
     assert!(stdout(&broken).contains("bump=yes"), "{}", stdout(&broken));
+    let warned = String::from_utf8_lossy(&broken.stderr);
+    assert!(warned.contains("warning: "), "{warned}");
 }
 
 #[test]
@@ -698,8 +713,16 @@ fn a_ledger_the_body_cannot_read_stops_it_rather_than_reading_as_empty() {
             &arg("deleted.txt"),
             "--ledger",
             &arg("ledger.toml"),
+            "--ledger-moved",
+            "no",
         ])
         .args(["--unported", &arg("unported.json")])
+        .args([
+            "--branch",
+            "bot/web-audit-bump",
+            "--suite-command",
+            "cargo test",
+        ])
         .args(["--ledger-status", "0", "--ledger-log", &arg("ledger.log")])
         .args(["--suite-status", "0", "--suite-log", &arg("suite.log")])
         .output()
@@ -777,6 +800,30 @@ fn a_dry_run_reports_the_bump_and_restores_the_tree() {
     assert!(out.contains("None: this build runs every check"), "{out}");
     assert!(out.contains("Passing at this pin"), "{out}");
     assert!(out.contains("## Changelog"), "{out}");
+    assert!(
+        out.contains(&format!("- `{CORPUS}/run-b/scorecard.json` (new)")),
+        "{out}"
+    );
+    assert!(out.contains("entries did not move"), "{out}");
+    let suites = "cargo test --features web --no-fail-fast --lib --test web_audit_\\* --test build_registry --test sync_web_audit";
+    assert!(
+        out.contains(&format!(
+            "Reproduce: `git fetch origin bot/web-audit-bump && git switch --detach FETCH_HEAD && {suites}`"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("All tests passing: `{suites}`")),
+        "{out}"
+    );
+    assert!(
+        out.contains("gh pr edit bot/web-audit-bump --title"),
+        "{out}"
+    );
+    assert!(
+        out.contains("gh pr edit bot/web-audit-bump --body-file body.md"),
+        "{out}"
+    );
 
     let calls = f.calls();
     assert!(
@@ -817,14 +864,14 @@ fn deleted_vendored_files_are_called_out_because_no_test_can_see_a_shrink() {
         list.contains(&format!("- `{CORPUS}/run-a/scorecard.json`")),
         "{out}"
     );
-    for section in ["**Created:**", "**Deleted:**"] {
-        assert!(
-            out.contains(&format!(
-                "{section} 1 vendored file, listed under Vendored files above."
-            )),
-            "{out}"
-        );
-    }
+    assert!(
+        out.contains("**Created:** 1 vendored file, marked (new) under Vendored files above."),
+        "{out}"
+    );
+    assert!(
+        out.contains("**Deleted:** 1 vendored file, listed under Vendored files above."),
+        "{out}"
+    );
     f.assert_tree_clean();
 }
 
@@ -864,6 +911,10 @@ fn the_changelog_says_when_a_bump_changes_more_than_the_pin() {
         ("src/shared/user-agents.ts", "checks, fixes and settings"),
         (
             "tests/fixtures/web-audit-conformance/scenarios/run-c/scorecard.json",
+            "reported site pin",
+        ),
+        (
+            "tests/fixtures/web-audit-conformance/scenarios/registry.json",
             "reported site pin",
         ),
     ] {
@@ -982,6 +1033,7 @@ fn divergences_land_green_as_ledger_entries_grouped_by_owning_site_pr() {
     );
     assert!(out.contains("- handler `frobnicate`: `robots`"), "{out}");
     assert!(out.contains("- eval `quux`: `robots`, `llms-txt`"), "{out}");
+    assert!(out.contains("whose entries moved"), "{out}");
     f.assert_tree_clean();
 }
 
@@ -1014,6 +1066,33 @@ fn a_standing_entry_keeps_its_owner_across_a_later_bump() {
 }
 
 #[test]
+fn an_old_pin_the_clone_cannot_fetch_stops_before_anything_is_published() {
+    let f = Fixture::new();
+    f.site_commit(SITE_FILES[0], "moved\n", "feat: a registry move (#2)");
+    write(
+        &f.repo.join(PIN_FILE),
+        "0123456789abcdef0123456789abcdef01234567\n",
+    );
+    run_git(&f.repo, &["add", "-A"]);
+    commit(&f.repo, "chore: pin a commit the site never had");
+    f.answer("divergences.json", "[[\"run-a\", \"score\"]]");
+    let output = f
+        .bump_command(&["--dry-run"])
+        .env_remove("WEB_AUDIT_SITE_REPO")
+        .env("WEB_AUDIT_SITE_REMOTE_URL", &f.site)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{err}");
+    assert!(err.contains("could not fetch the old pin 0123456"), "{err}");
+    assert!(err.contains("nothing is published"), "{err}");
+    assert!(err.contains("error: git "), "the ledger's own error: {err}");
+    assert!(!err.contains("Traceback"), "{err}");
+    assert!(!stdout(&output).contains("title:"), "{}", stdout(&output));
+    f.assert_tree_clean();
+}
+
+#[test]
 fn a_divergence_with_no_attributable_site_change_fails_visibly() {
     let f = Fixture::new();
     f.site_commit(
@@ -1039,6 +1118,11 @@ fn a_divergence_with_no_attributable_site_change_fails_visibly() {
     );
     assert!(out.contains("The ledger did not regenerate"), "{out}");
     assert!(out.contains("no site PR owns run-a/score"), "{out}");
+    assert!(
+        out.contains("Not regenerated: the ledger run failed (see Web suites), so this pin's divergences are unknown."),
+        "{out}"
+    );
+    assert!(!out.contains("None: the engine reproduces"), "{out}");
 }
 
 #[test]
@@ -1128,9 +1212,17 @@ fn a_body_past_githubs_limit_is_cut_and_keeps_its_template() {
             &arg("deleted.txt"),
             "--ledger",
             &arg("ledger.toml"),
+            "--ledger-moved",
+            "no",
         ])
         .args(["--unported", &arg("unported.json")])
-        .args(["--ledger-status", "1", "--ledger-log", &arg("ledger.log")])
+        .args([
+            "--branch",
+            "bot/web-audit-bump",
+            "--suite-command",
+            "cargo test",
+        ])
+        .args(["--ledger-status", "0", "--ledger-log", &arg("ledger.log")])
         .args(["--suite-status", "1", "--suite-log", &arg("suite.log")])
         .output()
         .unwrap();
@@ -1414,6 +1506,28 @@ fn a_branch_a_merged_pr_left_behind_is_not_port_work() {
         "{}",
         f.calls()
     );
+}
+
+#[test]
+fn port_commits_stand_down_beside_a_merged_pr_on_another_head() {
+    let f = Fixture::new();
+    f.site_commit(SITE_FILES[0], "moved\n", "feat: a registry move (#2)");
+    f.answer("branch-head", "porthead");
+    f.commits_past_dev(1, 1, 0);
+    f.answer(
+        "closed-prs.json",
+        &json!([{"merged_at": "2026-11-04T00:00:00Z", "head": {"sha": "oldhead"}}]).to_string(),
+    );
+    let output = f.bump(&[]);
+    assert_ok(&output);
+    assert!(
+        stdout(&output).contains("standing down"),
+        "{}",
+        stdout(&output)
+    );
+    let calls = f.calls();
+    assert!(!calls.contains("graphql"), "{calls}");
+    assert!(!calls.contains("-X POST"), "{calls}");
 }
 
 #[test]
@@ -1982,6 +2096,17 @@ fn prepare_runs_the_suites_with_no_github_call_and_a_second_job_lands_what_it_le
 }
 
 #[test]
+fn publish_names_a_missing_prepared_directory() {
+    let f = Fixture::new();
+    let checkout = f.second_job_checkout();
+    let output = f.publish_in(&checkout, &f.shims.join("never-prepared"));
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{err}");
+    assert!(err.contains("no prepared directory at"), "{err}");
+    assert!(err.contains("web-audit-bump.sh --prepare"), "{err}");
+}
+
+#[test]
 fn publish_commits_only_the_allowlist_however_the_first_job_filled_the_tree() {
     let f = Fixture::new();
     f.site_commit(SITE_FILES[0], "moved\n", "feat: a registry move (#2)");
@@ -2241,7 +2366,7 @@ impl GateTree {
         cmd.arg(self.tmp.path().join("scripts/release").join(script))
             .arg("--bin")
             .arg(self.tmp.path().join("anc"))
-            .env("WEB_AUDIT_SITE_REPO", &self.site);
+            .env("WEB_AUDIT_SITE_REMOTE_URL", &self.site);
         scrub_repo_env(&mut cmd);
         cmd
     }
@@ -2267,7 +2392,8 @@ impl GateTree {
     }
 }
 
-const HANDLING_DOCS: &str = "RELEASES.md#handling-a-bump-pr";
+const HANDLING_DOCS: &str =
+    "https://github.com/brettdavies/agentnative-cli/blob/dev/RELEASES.md#handling-a-bump-pr";
 const TWO_ENTRIES: &str = "site_sha = \"abc\"\n\n[[divergence]]\nscenario = \"a\"\nelement = \"score\"\nowner = \"#458\"\n\n[[divergence]]\nscenario = \"b\"\nelement = \"score\"\nowner = \"#397\"\n";
 
 #[test]
@@ -2284,8 +2410,37 @@ fn the_gate_passes_an_empty_ledger_and_a_build_that_runs_every_check() {
         "{out}"
     );
     assert!(out.contains("pass\tthe site pin is on site dev"), "{out}");
+    let dev = run_git(&tree.site, &["rev-parse", "dev"]);
+    assert!(out.contains(&dev[..12]), "{out}");
     assert!(
         out.contains("pass\tthe pin carries site dev's vendored inputs"),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_gate_reads_site_dev_from_its_remote_and_not_a_local_checkout() {
+    let tree = GateTree::new(Some("# header only\n"), true, Some(ALL_PORTED));
+    let stale = tree.tmp.path().join("stale-site");
+    run_git(
+        tree.tmp.path(),
+        &[
+            "clone",
+            "--quiet",
+            tree.site.to_str().unwrap(),
+            "stale-site",
+        ],
+    );
+    tree.advance_site_dev(SITE_FILES[0]);
+    let output = tree
+        .command("web-parity-gate.sh")
+        .env("WEB_AUDIT_SITE_REPO", &stale)
+        .output()
+        .expect("run the gate");
+    let out = stdout(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(
+        out.contains("fail\tweb-audit-stale: site dev has moved vendored inputs past the pin"),
         "{out}"
     );
 }
@@ -2306,6 +2461,7 @@ fn the_gate_refuses_a_pin_behind_a_dev_commit_that_moves_a_vendored_input() {
         out.contains("gh workflow run web-audit-bump.yml --ref dev"),
         "{out}"
     );
+    assert!(out.contains("carries port commits"), "{out}");
     assert!(
         out.contains("Fix: ") && out.contains(HANDLING_DOCS),
         "{out}"
@@ -2344,7 +2500,10 @@ fn the_gate_refuses_a_ledger_with_entries_and_names_their_owners() {
         out.contains("fail\tweb-audit-ledger: the divergence ledger holds 2 entries"),
         "{out}"
     );
-    assert!(out.contains("#397") && out.contains("#458"), "{out}");
+    for owner in ["397", "458"] {
+        let link = format!("https://github.com/brettdavies/agentnative-site/pull/{owner} (1)");
+        assert!(out.contains(&link), "{out}");
+    }
     assert!(
         out.contains("Fix: ") && out.contains(HANDLING_DOCS),
         "{out}"
@@ -2366,6 +2525,7 @@ fn the_gate_refuses_an_unported_check_even_with_an_empty_ledger() {
         "{out}"
     );
     assert!(out.contains("robots (handler frobnicate"), "{out}");
+    assert!(out.contains("build_support/web_registry/vocab.rs"), "{out}");
     assert!(
         out.contains("Fix: ") && out.contains(HANDLING_DOCS),
         "{out}"
@@ -2423,6 +2583,7 @@ fn the_gate_refuses_a_pin_off_site_dev_and_says_how_to_move_it() {
         out.contains("gh workflow run web-audit-bump.yml --ref dev"),
         "{out}"
     );
+    assert!(out.contains("carries port commits"), "{out}");
     assert!(out.contains(HANDLING_DOCS), "{out}");
 }
 
@@ -2460,6 +2621,16 @@ fn smoke_reports_the_gates_conditions_with_its_own_marks() {
 }
 
 #[test]
+fn smoke_prints_the_gates_fix_on_its_own_line() {
+    let out = GateTree::new(Some(TWO_ENTRIES), true, Some(ALL_PORTED)).smoke();
+    assert!(
+        out.contains("\n    fix: port those site PRs and delete the entries they close"),
+        "{out}"
+    );
+    assert!(!out.contains(". Fix: "), "{out}");
+}
+
+#[test]
 fn smoke_fails_when_the_gate_dies_or_says_nothing() {
     for gate in [
         "#!/usr/bin/env bash\nexit 7\n",
@@ -2475,6 +2646,10 @@ fn smoke_fails_when_the_gate_dies_or_says_nothing() {
         let out = tree.smoke();
         assert!(
             out.contains("✗ web-audit-gate: the parity gate did not finish"),
+            "{gate}: {out}"
+        );
+        assert!(
+            out.contains("\n    fix: run scripts/release/web-parity-gate.sh"),
             "{gate}: {out}"
         );
     }

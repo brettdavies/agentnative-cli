@@ -24,7 +24,8 @@ PR-to-main merge, so verification of the tag-triggered pipeline is post-flight, 
 
 ## Quick start: run the automated gates
 
-Most of this checklist can run from one script. Build the release binary first (`cargo build --release`), then:
+Most of this checklist can run from one script. Build the release binary first
+(`cargo build --release --features web`), then:
 
 ```bash
 scripts/release/preflight.sh all

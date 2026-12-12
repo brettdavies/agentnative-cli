@@ -2,9 +2,11 @@
 //! test, and the fixture sites it audits.
 
 use std::io::Write as _;
+use std::process::Output;
 
 use agentnative::web_audit::registry::CHECKS;
 use assert_cmd::Command;
+use assert_cmd::assert::Assert;
 
 use super::{RawRequest, RawResponse, Server};
 
@@ -45,31 +47,77 @@ fn stand_down_for_unported(what: &str) {
     );
 }
 
-/// The exit codes a full run may end with: `code`, and 3 as well while a check is
-/// unported.
-pub fn full_run_code(code: i32) -> Vec<i32> {
-    if unported_checks().is_empty() {
-        return vec![code];
-    }
-    stand_down_for_unported(&format!("a full run may exit 3, not {code}"));
-    vec![code, 3]
+/// Whether the run has a row that kept it from a verdict, and every such row belongs
+/// to one of `unported`: a JSON scorecard's `skip` and `error` results, or the text
+/// rows marked SKIP or ERR.
+pub fn only_unported_checks_skipped(stdout: &str, unported: &[&str]) -> bool {
+    let rows: Vec<String> = match serde_json::from_str::<serde_json::Value>(stdout) {
+        Ok(doc) => doc["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| matches!(r["status"].as_str(), Some("skip" | "error")))
+            .map(|r| format!("({})", r["id"].as_str().unwrap_or_default()))
+            .collect(),
+        Err(_) => stdout
+            .lines()
+            .filter(|l| l.contains("[SKIP]") || l.contains("[ERR ]"))
+            .map(str::to_string)
+            .collect(),
+    };
+    !rows.is_empty()
+        && rows
+            .iter()
+            .all(|row| unported.iter().any(|id| row.contains(&format!("({id})"))))
 }
 
-/// Whether a full run's exit code can be a verdict on the site.
-pub fn ended_in_a_verdict(code: Option<i32>) -> bool {
-    if unported_checks().is_empty() {
-        return matches!(code, Some(0..=2));
+/// An exit 3 stands in for a verdict only while a check is unported, and only when
+/// unported checks are all that kept the run from one.
+fn exit_3_is_unported(output: &Output) -> bool {
+    let unported = unported_checks();
+    if output.status.code() != Some(3) || unported.is_empty() {
+        return false;
     }
-    stand_down_for_unported("a full run may exit 3, not a verdict");
-    matches!(code, Some(0..=3))
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        only_unported_checks_skipped(&out, &unported),
+        "exit 3 with a row no unported check explains:\n{out}"
+    );
+    true
 }
 
-/// Whether a full run's verdict and closing lines say what the rows earned.
-pub fn verdict_is_pinned() -> bool {
-    if unported_checks().is_empty() {
+/// A full run's exit code: `code`, or 3 when [`exit_3_is_unported`].
+pub trait FullRun {
+    fn full_run(self, code: i32) -> Self;
+}
+
+impl FullRun for Assert {
+    fn full_run(self, code: i32) -> Self {
+        if exit_3_is_unported(self.get_output()) {
+            stand_down_for_unported(&format!("the run exited 3, not {code}"));
+            return self;
+        }
+        self.code(code)
+    }
+}
+
+/// Whether a full run's exit code is a verdict on the site, or an exit 3 that
+/// [`exit_3_is_unported`].
+pub fn ended_in_a_verdict(output: &Output) -> bool {
+    if exit_3_is_unported(output) {
+        stand_down_for_unported("the run exited 3, not a verdict");
         return true;
     }
-    stand_down_for_unported("the verdict and closing lines may read could not check");
+    matches!(output.status.code(), Some(0..=2))
+}
+
+/// Whether a full run's verdict and closing lines say what the rows earned: they do
+/// unless it exited 3 while a check is unported.
+pub fn verdict_is_pinned(code: Option<i32>) -> bool {
+    if code != Some(3) || unported_checks().is_empty() {
+        return true;
+    }
+    stand_down_for_unported("the verdict and closing lines read could not check");
     false
 }
 
@@ -83,7 +131,11 @@ pub fn scenario_verdict_is_pinned(scenario: &str, ledgered: bool) -> bool {
         );
         return false;
     }
-    verdict_is_pinned()
+    if !unported_checks().is_empty() {
+        stand_down_for_unported("the score is not pinned");
+        return false;
+    }
+    true
 }
 
 /// The binary, with the test CA standing in for the OS trust store:

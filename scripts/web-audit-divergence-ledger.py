@@ -150,4 +150,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except subprocess.CalledProcessError as err:
+        said = (err.stderr or "").strip().splitlines()
+        sys.exit(f"error: {' '.join(map(str, err.cmd))} exited {err.returncode}" + (f": {said[-1]}" if said else ""))

@@ -199,7 +199,7 @@ scripts/release/cut-release-branch.sh 0.2.0
 #    preflight gates against it.
 git add -A
 git commit
-cargo build --release
+cargo build --release --features web
 scripts/release/preflight.sh all
 
 # 4. Push and open the PR. Scrub the body in /tmp/ first. Under its `- Issue:` label, add each
@@ -617,10 +617,19 @@ commits, with or without an open PR, so push port work as new commits. Delete th
 arrives as several commits, each marked `Web-Audit-Bump: part <n>`, because GitHub times out a single large signed
 commit. What counts as the bot's own is a commit GitHub committed that carries the mark, or a merge GitHub committed, so
 an amended commit or a merge pushed from a clone counts as port work. A conflict resolved in GitHub's web editor does
-not, because a conflict there sits in paths the bump regenerates. Once the bot stands down it no longer edits the PR, so
-before merging a bump that carries port commits, retitle it and refresh its body: the squash commit records both. A
-`dev` merge leaves an open PR alone when it already carries the site's head and the merge touched only planning docs or
-nothing `scripts/cargo-inputs.sh` counts as a cargo input, so its CI is not restarted for nothing.
+not, because a conflict there sits in paths the bump regenerates. A `dev` merge leaves an open PR alone when it already
+carries the site's head and the merge touched only planning docs or nothing `scripts/cargo-inputs.sh` counts as a cargo
+input, so its CI is not restarted for nothing.
+
+Once the bot stands down it no longer edits the PR, so before merging a bump that carries port commits, retitle it and
+refresh its body, because the squash commit records both:
+
+```bash
+gh pr edit bot/web-audit-bump --title "feat(web): re-pin to agentnative-site dev <sha> and port <what the port adds>"
+gh pr view bot/web-audit-bump --json body --jq .body > body.md
+# In body.md, rewrite the Divergences, Unported and Web suites sections and the Changelog for the port.
+gh pr edit bot/web-audit-bump --body-file body.md
+```
 
 When the site reverts what an open bump carries, no later run updates that PR, because `dev`'s pin already matches the
 site's head: close it. If it merges anyway, the next run moves the pin, and `web-audit-stale` holds a release until

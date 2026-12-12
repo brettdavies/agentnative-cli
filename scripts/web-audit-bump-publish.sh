@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Land the working tree's changes to the given paths as one signed commit on top
-# of HEAD, move the bump branch onto it, and open or update that branch's PR to
-# dev.
+# Land the working tree's changes to the given paths as signed commits chained on
+# top of HEAD, move the bump branch onto the last of them, and open or update that
+# branch's PR to dev.
 #
 # usage: scripts/web-audit-bump-publish.sh <prepared-dir>
 #        scripts/web-audit-bump-publish.sh --branch   Print the bump branch.
@@ -63,7 +63,10 @@ esac
   echo "usage: $0 <prepared-dir> | --branch | --paths" >&2
   exit 2
 }
-prepared="$(cd "$invoked_from" && cd "$1" && pwd)"
+prepared="$(cd "$invoked_from" && cd "$1" 2>/dev/null && pwd)" || {
+  echo "error: no prepared directory at $1; scripts/web-audit-bump.sh --prepare $1 writes one" >&2
+  exit 1
+}
 
 if [[ -n $(find "$prepared" -type l -print -quit) ]]; then
   echo "error: the prepared directory holds a symlink; refusing to read it" >&2

@@ -194,6 +194,7 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+    use crate::web_audit::registry::{EvalBinding, HandlerBinding};
 
     #[test]
     fn each_entry_says_whether_this_build_runs_the_check() {
@@ -202,12 +203,9 @@ mod tests {
         let entries = parsed["checks"].as_array().unwrap();
         assert_eq!(entries.len(), CHECKS.len());
         for (entry, check) in entries.iter().zip(CHECKS) {
-            assert_eq!(
-                entry["ported"],
-                Value::from(check.is_ported()),
-                "{}",
-                check.id
-            );
+            let ported = !matches!(check.handler, HandlerBinding::Unsupported(_))
+                && !matches!(check.eval, Some(EvalBinding::Unsupported(_)));
+            assert_eq!(entry["ported"], Value::from(ported), "{}", check.id);
         }
     }
 

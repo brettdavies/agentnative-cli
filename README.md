@@ -450,7 +450,7 @@ carries the lane's pass count over the whole report and a line saying what the l
 Three readers serve the compiled data with no network, so an agent has every id and every fix locally:
 
 ```bash
-# Every check id, with its label, tier, keyword, site types and hint
+# Every check id, with its label, tier, keyword, site types, hint, and whether this build runs it (`ported`)
 anc emit web-checks
 
 # The web-scorecard JSON Schema (draft 2020-12), for validating `--output json`

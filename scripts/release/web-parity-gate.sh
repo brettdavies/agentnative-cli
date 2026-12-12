@@ -21,9 +21,8 @@
 # Prints one `<pass|fail|skip><TAB><name><TAB><detail>` line per condition.
 #
 # Env vars:
-#   WEB_AUDIT_SITE_REPO        Local agentnative-site repository whose `dev` branch to
-#                              read instead of cloning.
-#   WEB_AUDIT_SITE_REMOTE_URL  Remote to clone.
+#   WEB_AUDIT_SITE_REMOTE_URL  Remote whose `dev` branch to clone and read; a local
+#                              repository path works too.
 #                              Default: https://github.com/brettdavies/agentnative-site.git
 #
 # Exit codes:
@@ -41,7 +40,7 @@ fi
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WEB_LEDGER="tests/fixtures/web-audit-divergences.toml"
 SITE_REMOTE_URL="${WEB_AUDIT_SITE_REMOTE_URL:-https://github.com/brettdavies/agentnative-site.git}"
-DOCS="RELEASES.md#handling-a-bump-pr"
+DOCS="https://github.com/brettdavies/agentnative-cli/blob/dev/RELEASES.md#handling-a-bump-pr"
 BUMP_PRS="https://github.com/brettdavies/agentnative-cli/pulls?q=is%3Apr+is%3Aopen+head%3Abot%2Fweb-audit-bump"
 
 report() {
@@ -92,8 +91,8 @@ else
   if [[ $count -eq 0 ]]; then
     report pass "the divergence ledger has no entries"
   else
-    owners="$(sed -n 's/^owner = "\(#[0-9]*\)"$/\1/p' "$REPO_ROOT/$WEB_LEDGER" | sort | uniq -c | sort -rn \
-      | awk '{ printf "%s%s (%s)", sep, $2, $1; sep = ", " }')"
+    owners="$(sed -n 's/^owner = "#\([0-9]*\)"$/\1/p' "$REPO_ROOT/$WEB_LEDGER" | sort | uniq -c | sort -rn \
+      | awk '{ printf "%shttps://github.com/brettdavies/agentnative-site/pull/%s (%s)", sep, $2, $1; sep = ", " }')"
     report fail "web-audit-ledger: the divergence ledger holds $count entries" \
       "anc web differs from anc.dev at them, by owning site PR: $owners. Fix: port those site PRs and delete the entries they close, or hold the release. Docs: $DOCS"
   fi
@@ -116,7 +115,7 @@ print("; ".join(
     report pass "every vendored check runs in this build"
   else
     report fail "web-audit-unported: vendored checks bind Unsupported" \
-      "$unported. Fix: port each handler kind or eval rule into src/web_audit/handlers/, or hold the release. Docs: $DOCS"
+      "$unported. Fix: port each handler kind or eval rule into src/web_audit/handlers/ and add its name to HANDLER_KINDS or EVAL_RULES in build_support/web_registry/vocab.rs, or hold the release. Docs: $DOCS"
   fi
 else
   report fail "web-audit-unported: cannot read the checks" \
@@ -125,27 +124,30 @@ fi
 
 pin_file="$(bash "$REPO_ROOT/scripts/sync-web-audit.sh" --list | tail -n 1)"
 read -r pin <"$REPO_ROOT/$pin_file" || [[ -n $pin ]]
-site="${WEB_AUDIT_SITE_REPO:-}"
-if [[ -z $site ]] && hardened_git clone --quiet --single-branch --branch dev --no-tags --no-checkout \
-  "$SITE_REMOTE_URL" "$work/site" 2>/dev/null; then
-  site="$work/site"
+# hardened_git allows only https, and a local repository stands in for the remote in tests.
+transport=()
+if [[ -d $SITE_REMOTE_URL ]]; then
+  transport=(-c protocol.file.allow=always)
 fi
-if [[ -z $site ]]; then
+site="$work/site"
+if ! hardened_git "${transport[@]}" clone --quiet --single-branch --branch dev --no-tags --no-checkout \
+  "$SITE_REMOTE_URL" "$site" 2>/dev/null; then
   report fail "web-audit-pin: cannot read site dev" \
-    "could not clone $SITE_REMOTE_URL to check pin $pin. Fix: rerun with network access, or set WEB_AUDIT_SITE_REPO. Docs: $DOCS"
+    "could not clone $SITE_REMOTE_URL to check pin $pin. Fix: rerun with network access to $SITE_REMOTE_URL. Docs: $DOCS"
 elif hardened_git -C "$site" merge-base --is-ancestor "$pin" refs/heads/dev 2>/dev/null; then
-  report pass "the site pin is on site dev"
+  dev="$(hardened_git -C "$site" rev-parse --verify refs/heads/dev)"
+  report pass "the site pin is on site dev (read at ${dev:0:12})"
   mapfile -t site_paths < <(bash "$REPO_ROOT/scripts/sync-web-audit.sh" --site-paths)
   moved="$(hardened_git -C "$site" diff --name-only "$pin" refs/heads/dev -- "${site_paths[@]}")"
   if [[ -z $moved ]]; then
     report pass "the pin carries site dev's vendored inputs"
   else
     report fail "web-audit-stale: site dev has moved vendored inputs past the pin" \
-      "$(wc -l <<<"$moved" | tr -d ' ') files since $pin, first $(head -n 1 <<<"$moved"). Fix: merge the open bump PR ($BUMP_PRS), or run the bump workflow: gh workflow run web-audit-bump.yml --ref dev. Docs: $DOCS"
+      "$(wc -l <<<"$moved" | tr -d ' ') files since $pin, first $(head -n 1 <<<"$moved"). Fix: merge the open bump PR ($BUMP_PRS), or run the bump workflow: gh workflow run web-audit-bump.yml --ref dev. When that PR carries port commits the workflow stands down, so finish the port and merge the PR, then run the workflow again. Docs: $DOCS"
   fi
 else
   report fail "web-audit-pin: the site pin is not on site dev" \
-    "$pin is not reachable from site dev. Fix: gh workflow run web-audit-bump.yml --ref dev, then merge the PR it opens. Docs: $DOCS"
+    "$pin is not reachable from site dev. Fix: gh workflow run web-audit-bump.yml --ref dev, then merge the PR it opens. When the open bump PR ($BUMP_PRS) carries port commits the workflow stands down, so finish the port and merge that PR, then run the workflow again. Docs: $DOCS"
 fi
 
 if [[ -n $failed ]]; then

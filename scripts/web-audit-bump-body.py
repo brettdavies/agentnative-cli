@@ -14,6 +14,7 @@ from pathlib import Path
 
 SITE = "brettdavies/agentnative-site"
 HANDLING = "[Handling a bump PR](../blob/dev/RELEASES.md#handling-a-bump-pr)"
+VENDORED_DIR = "src/web_audit/vendored/"
 # GitHub refuses a body past 65,536 characters, and a re-pin can touch every
 # scenario. Each capped list points at the file or log that holds the rest, and
 # MAX_BODY bounds what they add up to.
@@ -102,8 +103,12 @@ def suite_section(args):
         gave_up = ["Tests that gave up a verdict:", ""]
         gave_up += capped([f"- `{line}`" for line in stood_down], PROBLEM_LINES, "this run's log")
         gave_up.append("")
+    reproduce = [
+        f"Reproduce: `git fetch origin {args.branch} && git switch --detach FETCH_HEAD && {args.suite_command}`",
+        "",
+    ]
     if args.suite_status == 0 and args.ledger_status == 0:
-        return ["### Web suites", "", "Passing at this pin, with the ledger above.", ""] + gave_up
+        return ["### Web suites", "", "Passing at this pin, with the ledger above.", ""] + gave_up + reproduce
     out = ["### Web suites", ""] + gave_up
     if args.ledger_status != 0:
         ledger_log = Path(args.ledger_log).read_text(errors="replace").splitlines()
@@ -126,7 +131,7 @@ def suite_section(args):
         heading = "The suites failed without naming a test:" if "test result:" in log else "The suites did not build:"
         out += [heading, "", "```text"]
         out += [line[:LINE_CHARS] for line in log.splitlines()[-LOG_LINES:]] + ["```", ""]
-    return out
+    return out + reproduce
 
 
 def fit_the_limit(report, template):
@@ -145,22 +150,22 @@ def fit_the_limit(report, template):
     return f"{text}\n\n{rest}"
 
 
-def count_of_vendored(paths):
+def count_of_vendored(paths, where):
     if not paths:
         return "None."
     noun = "file" if len(paths) == 1 else "files"
-    return f"{len(paths)} vendored {noun}, listed under Vendored files above."
+    return f"{len(paths)} vendored {noun}, {where} under Vendored files above."
 
 
 def changelog_bullet(changed, new):
-    if any(re.search(r"(^|/)(registry|remediation|constants|user-agents|site-url|audit-routes|server-card|ard-entry)\.", f) for f in changed):
+    if any(f.startswith(VENDORED_DIR) for f in changed):
         return f"- Update `anc web`'s checks, fixes and settings to match agentnative-site `{new[:7]}`."
     return f"- Update `anc web`'s reported site pin to agentnative-site `{new[:7]}`."
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    for flag in ("old", "new", "changed", "created", "deleted", "ledger", "unported", "ledger-log", "suite-log"):
+    for flag in ("old", "new", "changed", "created", "deleted", "ledger", "ledger-moved", "unported", "ledger-log", "suite-log", "branch", "suite-command"):
         parser.add_argument(f"--{flag}", required=True)
     for flag in ("ledger-status", "suite-status"):
         parser.add_argument(f"--{flag}", required=True, type=int)
@@ -168,7 +173,10 @@ def main():
 
     changed = Path(args.changed).read_text().splitlines()
     created = Path(args.created).read_text().splitlines()
-    divergences, total = ledger_section(Path(args.ledger).read_text())
+    if args.ledger_status == 0:
+        divergences, total = ledger_section(Path(args.ledger).read_text())
+    else:
+        divergences, total = ["### Divergences", "", "Not regenerated: the ledger run failed (see Web suites), so this pin's divergences are unknown."], 0
     green = args.suite_status == 0 and args.ledger_status == 0
     run_url = ""
     if os.environ.get("GITHUB_RUN_ID"):
@@ -179,13 +187,16 @@ def main():
         "",
         f"Moves the vendored web-audit inputs from agentnative-site {pin_link(args.old)} to {pin_link(args.new)}. `scripts/web-audit-bump.sh` opened this PR and updates it on each run; push port work as new commits on this branch and the bot stands down.",
         "",
+        f"Once it stands down it no longer edits this PR, so before merging a port, retitle the PR with `gh pr edit {args.branch} --title \"<title>\"` and refresh this body: `gh pr view {args.branch} --json body --jq .body > body.md`, edit `body.md`, then `gh pr edit {args.branch} --body-file body.md`.",
+        "",
         f"Site changes: https://github.com/{SITE}/compare/{args.old[:7]}...{args.new[:7]}",
     ]
     if run_url:
         body += ["", f"Run: {run_url}"]
     body += ["", "### Vendored files", ""]
     if changed:
-        body += capped([f"- `{f}`" for f in changed], FILE_LINES, "this PR's Files tab")
+        new_files = set(created)
+        body += capped([f"- `{f}` (new)" if f in new_files else f"- `{f}`" for f in changed], FILE_LINES, "this PR's Files tab")
     else:
         body.append(f"None: the bytes match. `{args.old[:7]}` is not on site dev, so the pin moves onto dev before that commit can vanish from the site's history.")
     deleted = Path(args.deleted).read_text().splitlines()
@@ -217,17 +228,19 @@ def main():
         "",
         "## Testing",
         "",
-        f"- [{'x' if green else ' '}] All tests passing: `cargo test --features web` over the web suites" + (f", with {total} ledgered divergences" if total else ""),
+        f"- [{'x' if green else ' '}] All tests passing: `{args.suite_command}`" + (f", with {total} ledgered divergences" if total else ""),
         "",
         "## Files Modified",
         "",
-        "**Modified:** the vendored files above, `src/web_audit/vendored/SITE_SHA`, and `tests/fixtures/web-audit-divergences.toml` when its entries moved.",
+        f"**Modified:** the vendored files above, `{VENDORED_DIR}SITE_SHA`, and `{args.ledger}`, whose entries moved."
+        if args.ledger_moved == "yes"
+        else f"**Modified:** the vendored files above and `{VENDORED_DIR}SITE_SHA`; the divergence ledger's entries did not move.",
         "",
-        f"**Created:** {count_of_vendored(created)}",
+        f"**Created:** {count_of_vendored(created, 'marked (new)')}",
         "",
         "**Renamed:** None.",
         "",
-        f"**Deleted:** {count_of_vendored(deleted)}",
+        f"**Deleted:** {count_of_vendored(deleted, 'listed')}",
         "",
         "## Breaking Changes",
         "",

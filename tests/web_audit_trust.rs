@@ -85,7 +85,7 @@ fn a_ca_cert_root_lets_the_handshake_through_and_every_check_runs() {
         .output()
         .unwrap();
     assert!(
-        ended_in_a_verdict(output.status.code()),
+        ended_in_a_verdict(&output),
         "expected a verdict: {output:?}"
     );
     let scorecard: Value = serde_json::from_str(&stdout_of(&output)).unwrap();
@@ -112,7 +112,7 @@ fn a_local_target_trusts_a_ca_in_the_os_trust_store() {
         .output()
         .unwrap();
     assert!(
-        ended_in_a_verdict(output.status.code()),
+        ended_in_a_verdict(&output),
         "expected a verdict: {output:?}"
     );
     // A refused handshake also exits 3, so only a scorecard proves the store was read.

@@ -2846,6 +2846,9 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 - 2026-12-12: C4 #298 `/cso` pass 1 (Opus) at 857dd5b: partial (the helper caps a static run at 600 s), no findings on
   the resolver, transport and connect wiring; a completion pass over `site_pair`, `waves`, `follow_refusals` and
   `fetch/mod.rs` is running. It named the proxy gap that predates #298, now a follow-up above.
+- 2026-12-12: C5 #295 round 1 started (Opus) at 2321847: `/compound-engineering:ce-code-review` and `/devex-review`.
+  Round 6's findings, lost at the 2026-11-05 teardown, are re-applied (nine fixed, finding 2 declined) and posted as a
+  PR comment.
 
 ## GSTACK REVIEW REPORT
 

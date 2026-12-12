@@ -228,7 +228,12 @@ fn probe_host(
         };
     }
     let allowed = |url: &str| ctx.validate_nested(url).is_ok();
-    let derived = derive_host_probe_url(target, &ctx.api_description_bodies, &allowed);
+    let derived = derive_host_probe_url(
+        target,
+        &ctx.api_description_bodies,
+        &allowed,
+        ctx.fetch.site_origins(),
+    );
     probe_once(rate_limit, &derived, ctx, |url| {
         ctx.api_host_probes.get(url, || {
             if target.declared {
@@ -250,7 +255,7 @@ pub fn run_api_hygiene(check: &WebCheck, ctx: &HandlerContext) -> ProbeOutcome {
             .get("openapi")
             .map_or("", String::as_str);
         let allowed = |url: &str| ctx.validate_nested(url).is_ok();
-        let derived = derive_api_probe_url(openapi, &ctx.base, &allowed);
+        let derived = derive_api_probe_url(openapi, &ctx.base, &allowed, ctx.fetch.site_origins());
         let opts = FetchOptions {
             max_body_bytes: Some(if rate_limit {
                 STATUS_ONLY_BODY_BYTES

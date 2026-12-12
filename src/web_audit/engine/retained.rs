@@ -9,14 +9,19 @@ use url::Url;
 
 use crate::web_audit::handlers::shared::markdown_hrefs;
 use crate::web_audit::pattern::fixed;
+use crate::web_audit::site_origins::same_site_origin;
 
 static SITEMAP_LOC_RE: LazyLock<Regex> = LazyLock::new(|| fixed(r"(?i)<loc>\s*([^<\s]+)\s*</loc>"));
 
-/// The top-level section directory of a same-origin href with at least two
-/// path segments, or `None`. An off-origin href is dropped, never fetched.
-fn top_level_dir(href: &str, base: &Url) -> Option<String> {
+/// The top-level section directory of a same-site href with at least two
+/// path segments, or `None`. An off-site href is dropped, never fetched.
+fn top_level_dir(href: &str, base: &Url, site_origins: &[String]) -> Option<String> {
     let url = base.join(href).ok()?;
-    if url.origin() != base.origin() {
+    if !same_site_origin(
+        &url.origin().ascii_serialization(),
+        &base.origin().ascii_serialization(),
+        site_origins,
+    ) {
         return None;
     }
     let segments: Vec<&str> = url.path().split('/').filter(|s| !s.is_empty()).collect();
@@ -28,7 +33,12 @@ fn top_level_dir(href: &str, base: &Url) -> Option<String> {
 
 /// The deduplicated union of top-level section directories referenced by
 /// the root llms.txt link index and the sitemap, in encounter order.
-pub fn enumerate_scoped_dirs(llms_body: &str, sitemap_body: &str, base: &str) -> Vec<String> {
+pub fn enumerate_scoped_dirs(
+    llms_body: &str,
+    sitemap_body: &str,
+    base: &str,
+    site_origins: &[String],
+) -> Vec<String> {
     let Ok(base) = Url::parse(base) else {
         return Vec::new();
     };
@@ -41,10 +51,10 @@ pub fn enumerate_scoped_dirs(llms_body: &str, sitemap_body: &str, base: &str) ->
         }
     };
     for href in markdown_hrefs(llms_body) {
-        push(top_level_dir(href, &base));
+        push(top_level_dir(href, &base, site_origins));
     }
     for m in SITEMAP_LOC_RE.captures_iter(sitemap_body) {
-        push(top_level_dir(&m[1], &base));
+        push(top_level_dir(&m[1], &base, site_origins));
     }
     dirs
 }
@@ -58,11 +68,11 @@ mod tests {
         let llms = "# X\n- [Guide](/docs/guide.md)\n- [API](https://example.com/api/v1)\n- [Root](/llms-full.txt)\n- [Other](https://other.test/docs/x)\n- [Private](http://10.0.0.1/docs/x)\n";
         let sitemap = "<urlset><url><loc> https://example.com/blog/post </loc></url><url><LOC>https://example.com/docs/other</LOC></url></urlset>";
         assert_eq!(
-            enumerate_scoped_dirs(llms, sitemap, "https://example.com/"),
+            enumerate_scoped_dirs(llms, sitemap, "https://example.com/", &[]),
             ["/docs", "/api", "/blog"]
         );
-        assert!(enumerate_scoped_dirs(llms, sitemap, "not a url").is_empty());
-        assert!(enumerate_scoped_dirs("", "", "https://example.com/").is_empty());
+        assert!(enumerate_scoped_dirs(llms, sitemap, "not a url", &[]).is_empty());
+        assert!(enumerate_scoped_dirs("", "", "https://example.com/", &[]).is_empty());
     }
 
     #[test]
@@ -70,7 +80,7 @@ mod tests {
         let llms =
             "- [Guide](/guides/start.md \"Start here\")\n- [Ref](</reference/all endpoints.md>)\n";
         assert_eq!(
-            enumerate_scoped_dirs(llms, "", "https://example.com/"),
+            enumerate_scoped_dirs(llms, "", "https://example.com/", &[]),
             ["/guides", "/reference"]
         );
     }

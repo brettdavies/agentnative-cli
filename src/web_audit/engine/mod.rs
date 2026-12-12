@@ -29,6 +29,7 @@ pub mod reciprocity;
 pub mod reciprocity_metadata;
 pub mod retained;
 pub mod sign_in;
+pub mod site_pair;
 pub mod summary;
 pub mod types;
 pub mod waves;

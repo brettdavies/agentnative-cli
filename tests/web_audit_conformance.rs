@@ -66,7 +66,7 @@ fn golden_text(name: &str) -> String {
 #[test]
 fn every_corpus_scenario_reproduces_the_site_scorecard_or_is_ledgered() {
     let cases = load_cases();
-    assert_eq!(cases.len(), 149, "corpus scenarios (bump deliberately)");
+    assert_eq!(cases.len(), 151, "corpus scenarios (bump deliberately)");
     let unreachable = cases
         .iter()
         .filter(|c| matches!(c.golden, Golden::Unreachable(_)))
@@ -198,4 +198,27 @@ fn a_mutated_golden_fails_the_comparison() {
         diff.contains("spec_version"),
         "the failure must name the field: {diff}"
     );
+}
+
+/// The CLI's unreachable error names the sibling from the run's outcome,
+/// not from the reason text, so the outcome must carry the host that
+/// answered, and nothing when no sibling did.
+#[test]
+fn an_unreachable_run_carries_the_sibling_that_answered() {
+    let cases = load_cases();
+    for (name, want) in [
+        ("pair-apex-unreachable-www-answers", Some("www.example.com")),
+        ("run-unreachable", None),
+    ] {
+        let case = cases
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap_or_else(|| panic!("the corpus lost {name}"));
+        let RunOutcome::Unreachable { sibling, .. } =
+            replay(&case.scenario, Arc::new(default_handlers()))
+        else {
+            panic!("{name}: scored where the site reported unreachable");
+        };
+        assert_eq!(sibling.as_deref(), want, "{name}");
+    }
 }

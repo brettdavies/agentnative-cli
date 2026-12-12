@@ -39,6 +39,7 @@ use super::proxy;
 use super::trust::TrustClass;
 use crate::web_audit::credential::AUTHORIZATION;
 use crate::web_audit::locality::{Locality, Resolver, classify_host};
+use crate::web_audit::site_origins::same_site_origin;
 use crate::web_audit::transport::{Request, Transport};
 
 /// The shortest timeout a hop is sent with, however little budget is left.
@@ -156,8 +157,11 @@ pub struct ChainRequest<'a> {
     pub follow_redirects: bool,
     /// Whether a 3xx is a failure naming its target.
     pub refuse_redirects: bool,
-    /// What a hop to another origin does, when hops are kept on the origin.
+    /// What a hop off the site does, when hops are kept on the origin.
     pub cross_origin_redirects: Option<CrossOriginRedirects>,
+    /// The origins that make up the audited site: a hop between two of them
+    /// keeps the origin for `cross_origin_redirects`.
+    pub site_origins: &'a [String],
     /// Hops followed before the chain is abandoned.
     pub max_redirects: usize,
 }
@@ -172,6 +176,7 @@ impl std::fmt::Debug for ChainRequest<'_> {
             .field("follow_redirects", &self.follow_redirects)
             .field("refuse_redirects", &self.refuse_redirects)
             .field("cross_origin_redirects", &self.cross_origin_redirects)
+            .field("site_origins", &self.site_origins)
             .field("max_redirects", &self.max_redirects)
             .finish_non_exhaustive()
     }
@@ -252,7 +257,13 @@ pub fn follow(chain: &ChainRequest<'_>, target: Validated) -> Result<ChainEnd, S
             let joined = current
                 .join(location)
                 .map_err(|_| format!("blocked: unparseable redirect target {location}"))?;
-            if chain.cross_origin_redirects.is_some() && joined.origin() != origin {
+            if chain.cross_origin_redirects.is_some()
+                && !same_site_origin(
+                    &joined.origin().ascii_serialization(),
+                    &origin.ascii_serialization(),
+                    chain.site_origins,
+                )
+            {
                 if chain.cross_origin_redirects == Some(CrossOriginRedirects::Refuse) {
                     return Err(refused(answer.status, location));
                 }

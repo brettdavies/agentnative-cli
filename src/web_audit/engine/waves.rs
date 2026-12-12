@@ -23,12 +23,11 @@ use super::mcp_wire::{
 use super::pool::run_bounded;
 use super::retained::enumerate_scoped_dirs;
 use super::sign_in::{DirectSource, SignInResolver, is_wire_probe, settle_mcp_auth};
+use super::site_pair::{ResolveSite, resolve_site};
 use super::summary::summarize_evidence;
 use super::types::{FetchHandle, HandlerContext, McpLaneEvidence, ProbeOutcome, why_item};
 use crate::web_audit::fetch::memo::RequestMemo;
-use crate::web_audit::fetch::{
-    FetchInit, FetchOptions, NO_PLAINTEXT_REQUEST, ProbeResponse, Refusal,
-};
+use crate::web_audit::fetch::{NO_PLAINTEXT_REQUEST, ProbeResponse, Refusal};
 use crate::web_audit::handlers::api_description::api_description_bodies;
 use crate::web_audit::handlers::api_hygiene::HostProbes;
 use crate::web_audit::handlers::mcp::ops::McpOp;
@@ -164,13 +163,16 @@ pub enum RunOutcome {
         /// words: the line that tells a refused connection from a rejected
         /// certificate chain.
         root_error: Option<String>,
+        /// The target's `www.` or bare sibling, as `host[:port]`, when it
+        /// answered and the target did not.
+        sibling: Option<String>,
     },
     /// The run scored.
     Complete(Box<RunReport>),
 }
 
 struct Base {
-    base: String,
+    scheme: String,
     host: String,
     domain: String,
 }
@@ -183,7 +185,7 @@ fn normalize_base(raw: &str) -> Option<Base> {
         None => host.clone(),
     };
     Some(Base {
-        base: format!("{}://{domain}/", url.scheme()),
+        scheme: url.scheme().to_string(),
         host,
         domain,
     })
@@ -426,11 +428,12 @@ impl Drop for CloseOnDrop {
 
 /// Run the audit.
 pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
-    let Some(Base { base, host, domain }) = normalize_base(&input.url) else {
+    let Some(requested) = normalize_base(&input.url) else {
         return RunOutcome::Unreachable {
             reason: format!("blocked: unparseable url: {}", input.url),
             discovery: Vec::new(),
             root_error: None,
+            sibling: None,
         };
     };
     let deadline = Instant::now() + input.per_audit_deadline;
@@ -439,22 +442,30 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
     let memo = RequestMemo::new();
     let _close_memo = CloseOnDrop(memo.clone());
     input.fetch = input.fetch.with_memo(memo);
-    let target_locality = input.fetch.classify(&host).ok();
+    let target_locality = input.fetch.classify(&requested.host).ok();
     let local_target = target_locality == Some(Locality::Local);
 
     // The single canonical root fetch every root-HTML check and several
     // antecedents read. It runs before discovery because it doubles as the
     // reachability probe: a network-dead root drops every later probe to
     // the degraded timeout so a tarpitting target cannot spend the whole
-    // deadline on a handful of fetches.
-    let root_resp = input.fetch.fetch(
-        &base,
-        &FetchInit::default(),
-        &FetchOptions {
-            timeout: input.per_check_timeout,
-            ..FetchOptions::default()
-        },
-    );
+    // deadline on a handful of fetches. The pair resolution rides on it:
+    // the audited host's first hop and its sibling's root decide which
+    // origin the checks probe.
+    let site = resolve_site(&ResolveSite {
+        fetch: &input.fetch,
+        scheme: &requested.scheme,
+        domain: &requested.domain,
+        timeout: input.per_check_timeout,
+        sibling_wait: DEGRADED_PER_CHECK_TIMEOUT,
+        target_locality,
+    });
+    if let Some(hosts) = &site.site_hosts {
+        let origins = hosts.iter().map(|h| format!("https://{h}")).collect();
+        input.fetch = input.fetch.with_site_origins(origins);
+    }
+    let root_resp = site.root;
+    let base = site.base;
     // A root that is not https, or that redirects to http, ends the run
     // before discovery: nothing it serves is readable without a plaintext
     // request, and the site engine ends the same way.
@@ -465,11 +476,20 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
             "redirects to http"
         };
         return RunOutcome::Unreachable {
-            reason: format!("{base} {how}, and {NO_PLAINTEXT_REQUEST}."),
+            reason: format!("{} {how}, and {NO_PLAINTEXT_REQUEST}.", site.requested_base),
             discovery: Vec::new(),
             root_error: root_resp.error,
+            sibling: None,
         };
     }
+    let domain = site.name;
+    let host = match &site.site_hosts {
+        Some(_) => Url::parse(&format!("https://{domain}/"))
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            .unwrap_or_else(|| requested.host.clone()),
+        None => requested.host.clone(),
+    };
     let root: Option<Arc<ProbeResponse>> = root_resp.status.map(|_| Arc::new(root_resp.clone()));
     let per_check_timeout = if root.is_none() {
         input.per_check_timeout.min(DEGRADED_PER_CHECK_TIMEOUT)
@@ -543,14 +563,29 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
                  The site may be down, or it may block requests from datacenter IP ranges such as the auditor’s."
             )
         };
+        let sibling = site
+            .sibling
+            .as_deref()
+            .and_then(|s| Url::parse(s).ok())
+            .and_then(|u| {
+                u.host_str().map(|h| match u.port() {
+                    Some(port) => format!("{h}:{port}"),
+                    None => h.to_string(),
+                })
+            });
+        let reason = match &sibling {
+            Some(host) => format!("{reason} {host} answered."),
+            None => reason,
+        };
         return RunOutcome::Unreachable {
             reason,
             discovery: discovery.evidence,
             root_error: root_resp.error,
+            sibling,
         };
     }
 
-    let api = api_targets(&base, &anchors, &declared.api).map(Arc::new);
+    let api = api_targets(&base, &anchors, &declared.api, input.fetch.site_origins()).map(Arc::new);
     let host_probes = Arc::new(HostProbes::default());
 
     let mut incomplete = false;
@@ -677,7 +712,12 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
     let llms_txt_body = retained_body("llms-txt");
     let sitemap_body = retained_body("sitemap");
     let openapi_body = retained_body("openapi");
-    let scoped_dirs = Arc::new(enumerate_scoped_dirs(&llms_txt_body, &sitemap_body, &base));
+    let scoped_dirs = Arc::new(enumerate_scoped_dirs(
+        &llms_txt_body,
+        &sitemap_body,
+        &base,
+        input.fetch.site_origins(),
+    ));
     let mut retained: HashMap<String, String> = HashMap::new();
     if !llms_txt_body.is_empty() {
         retained.insert("llms-txt".to_string(), llms_txt_body);
@@ -851,6 +891,7 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
     let meta = ScorecardMeta {
         target_url: base.clone(),
         domain,
+        site_hosts: site.site_hosts.map(Vec::from),
         mcp_endpoint: declared.endpoint.clone(),
         discovery_evidence: discovery.evidence.clone(),
         spec_version: input.spec_version.clone(),

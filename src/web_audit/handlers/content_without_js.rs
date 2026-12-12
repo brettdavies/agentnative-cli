@@ -20,6 +20,7 @@ use crate::web_audit::fetch::{FetchInit, FetchOptions};
 use crate::web_audit::pattern::fixed;
 use crate::web_audit::registry::WebCheck;
 use crate::web_audit::scorecard::EvidenceItem;
+use crate::web_audit::site_origins::same_site_origin;
 
 const MIN_VISIBLE_CHARS: usize = 200;
 const MAX_TWIN_PROBES: usize = 3;
@@ -72,9 +73,9 @@ fn floor_met(html: &str) -> (bool, Vec<String>) {
     (has_h1 && length >= MIN_VISIBLE_CHARS, why)
 }
 
-/// Same-origin content links from the llms.txt body, index files and the
+/// Same-site content links from the llms.txt body, index files and the
 /// root excluded, deduplicated.
-pub fn content_hrefs(llms_body: &str, base: &str) -> Vec<String> {
+pub fn content_hrefs(llms_body: &str, base: &str, site_origins: &[String]) -> Vec<String> {
     let Ok(base_url) = Url::parse(base) else {
         return Vec::new();
     };
@@ -84,7 +85,11 @@ pub fn content_hrefs(llms_body: &str, base: &str) -> Vec<String> {
         let Ok(url) = base_url.join(raw) else {
             continue;
         };
-        if url.origin() != base_url.origin() {
+        if !same_site_origin(
+            &url.origin().ascii_serialization(),
+            &base_url.origin().ascii_serialization(),
+            site_origins,
+        ) {
             continue;
         }
         let pathname = url.path();
@@ -149,7 +154,7 @@ pub fn run_content_without_js(check: &WebCheck, ctx: &HandlerContext) -> ProbeOu
         return ProbeOutcome::new(ProbeStatus::Absent, vec![root_row(false, &lines)]);
     }
 
-    let hrefs: Vec<String> = content_hrefs(llms_body, &ctx.base)
+    let hrefs: Vec<String> = content_hrefs(llms_body, &ctx.base, ctx.fetch.site_origins())
         .into_iter()
         .take(MAX_TWIN_PROBES)
         .collect();
@@ -226,7 +231,7 @@ mod tests {
     fn content_hrefs_keep_same_origin_content_pages_only() {
         let body = "[a](/docs/a) [b](/llms.txt) [c](/) [d](/docs/) [e](https://o.test/x) [f](/docs/a) [g](/sitemap.xml/)";
         assert_eq!(
-            content_hrefs(body, "https://example.com/"),
+            content_hrefs(body, "https://example.com/", &[]),
             ["https://example.com/docs/a", "https://example.com/docs/"]
         );
     }

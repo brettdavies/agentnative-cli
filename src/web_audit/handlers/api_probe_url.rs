@@ -16,6 +16,7 @@ use url::Url;
 use crate::web_audit::engine::api_targets::ApiHostTarget;
 use crate::web_audit::engine::discovery_documents::is_templated_url;
 use crate::web_audit::pattern::fixed;
+use crate::web_audit::site_origins::{on_site, same_site_origin};
 
 /// The path probed when no OpenAPI operation can be derived.
 pub const API_HYGIENE_FALLBACK_PATH: &str = "/anc-web-audit-no-such-api";
@@ -92,6 +93,7 @@ fn probe_under(
     spec: Option<&Map<String, Value>>,
     base: &str,
     allowed: &dyn Fn(&str) -> bool,
+    site_origins: &[String],
 ) -> ProbeUrl {
     let fallback = || ProbeUrl {
         url: under_base(base, API_HYGIENE_FALLBACK_PATH),
@@ -110,11 +112,7 @@ fn probe_under(
         return fallback();
     };
     let url = under_base(base, chosen.path);
-    let same_origin = match (Url::parse(&url), Url::parse(base)) {
-        (Ok(u), Ok(b)) => u.origin() == b.origin(),
-        _ => false,
-    };
-    if !allowed(&url) || !same_origin {
+    if !allowed(&url) || !on_site(&url, base, site_origins) {
         return fallback();
     }
     ProbeUrl {
@@ -127,21 +125,28 @@ fn probe_under(
     }
 }
 
-/// The single GET URL both hygiene checks share on the audited origin.
+/// The single GET URL both hygiene checks share on the audited site.
 pub fn derive_api_probe_url(
     openapi_body: &str,
     base: &str,
     allowed: &dyn Fn(&str) -> bool,
+    site_origins: &[String],
 ) -> ProbeUrl {
-    probe_under(parse_spec(openapi_body).as_ref(), base, allowed)
+    probe_under(
+        parse_spec(openapi_body).as_ref(),
+        base,
+        allowed,
+        site_origins,
+    )
 }
 
 /// The description's first server URL, resolved against where it is
-/// served, when it is a plain URL on `origin`.
+/// served, when it is a plain URL on `origin` or on the same site.
 fn server_base(
     spec: Option<&Map<String, Value>>,
     description: &str,
     origin: &str,
+    site_origins: &[String],
 ) -> Option<String> {
     let url = spec?
         .get("servers")?
@@ -153,7 +158,12 @@ fn server_base(
         return None;
     }
     let resolved = Url::parse(description).ok()?.join(url).ok()?;
-    (resolved.origin().ascii_serialization() == origin).then(|| resolved.to_string())
+    same_site_origin(
+        &resolved.origin().ascii_serialization(),
+        origin,
+        site_origins,
+    )
+    .then(|| resolved.to_string())
 }
 
 /// The first probe URL an anchor's description on the host yields, else
@@ -162,6 +172,7 @@ pub fn derive_host_probe_url(
     target: &ApiHostTarget,
     bodies: &HashMap<String, String>,
     allowed: &dyn Fn(&str) -> bool,
+    site_origins: &[String],
 ) -> ProbeUrl {
     let mut fallback: Option<ProbeUrl> = None;
     for anchor in &target.anchors {
@@ -171,15 +182,22 @@ pub fn derive_host_probe_url(
         } else {
             anchor.url.clone()
         };
-        let base =
-            server_base(spec.as_ref(), &anchor.description, &target.origin).unwrap_or(anchor_base);
-        let derived = probe_under(spec.as_ref(), &base, allowed);
+        let base = server_base(
+            spec.as_ref(),
+            &anchor.description,
+            &target.origin,
+            site_origins,
+        )
+        .unwrap_or(anchor_base);
+        let derived = probe_under(spec.as_ref(), &base, allowed, site_origins);
         if derived.source != "fallback" {
             return derived;
         }
         fallback.get_or_insert(derived);
     }
-    fallback.unwrap_or_else(|| derive_api_probe_url("", &format!("{}/", target.origin), allowed))
+    fallback.unwrap_or_else(|| {
+        derive_api_probe_url("", &format!("{}/", target.origin), allowed, site_origins)
+    })
 }
 
 #[cfg(test)]
@@ -245,7 +263,8 @@ mod tests {
             derive_host_probe_url(
                 &host(&[("https://api.test/", "https://api.test/openapi.json")]),
                 &bodies,
-                &allow
+                &allow,
+                &[]
             ),
             ProbeUrl {
                 url: "https://api.test/v2/items/anc-web-audit-no-such".into(),
@@ -256,7 +275,8 @@ mod tests {
             derive_host_probe_url(
                 &host(&[("https://api.test/base/", "https://api.test/off.json")]),
                 &bodies,
-                &allow
+                &allow,
+                &[]
             )
             .url,
             "https://api.test/base/x"
@@ -265,7 +285,8 @@ mod tests {
             derive_host_probe_url(
                 &host(&[("https://api.test/v1", "https://api.test/none.yaml")]),
                 &bodies,
-                &allow
+                &allow,
+                &[]
             ),
             ProbeUrl {
                 url: "https://api.test/v1/anc-web-audit-no-such-api".into(),
@@ -278,12 +299,12 @@ mod tests {
     fn a_path_naming_another_authority_or_a_refused_url_falls_back() {
         let spec = r#"{"paths":{"//evil.test/x":{"get":{}}}}"#;
         assert_eq!(
-            derive_api_probe_url(spec, "https://example.com/", &allow).source,
+            derive_api_probe_url(spec, "https://example.com/", &allow, &[]).source,
             "fallback"
         );
         let ok = r#"{"paths":{"/x":{"get":{}}}}"#;
         assert_eq!(
-            derive_api_probe_url(ok, "https://example.com/", &|_| false),
+            derive_api_probe_url(ok, "https://example.com/", &|_| false, &[]),
             ProbeUrl {
                 url: "https://example.com/anc-web-audit-no-such-api".into(),
                 source: "fallback"

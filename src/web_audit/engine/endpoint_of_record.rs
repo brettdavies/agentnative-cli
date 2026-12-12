@@ -71,6 +71,7 @@ pub fn endpoint_of_record(
     base: &str,
     discovery: &DiscoveryResult,
     follow: &FollowResult,
+    site_origins: &[String],
 ) -> EndpointOfRecord {
     let own = discovery.endpoint.as_ref();
     let mut trail: Vec<TrailEntry> = Vec::new();
@@ -89,7 +90,10 @@ pub fn endpoint_of_record(
         });
     };
     let record_mcp = |declarations: &[Declaration], record: &mut dyn FnMut(&TrailEntry)| {
-        for d in declarations.iter().filter(|d| declares_host(d, base)) {
+        for d in declarations
+            .iter()
+            .filter(|d| declares_host(d, base, site_origins))
+        {
             // Only a card read after the POSTs (one at the audited site's own
             // endpoint) declares what the slice never saw.
             match follow.entries.get(&declaration_key(d.kind, &d.url)) {
@@ -198,7 +202,7 @@ pub fn settle_endpoint_of_record(
         session.settle_api(&api_declarations(anchors));
     }
     let followed = session.result();
-    let record = endpoint_of_record(opts.base, &discovery, &followed);
+    let record = endpoint_of_record(opts.base, &discovery, &followed, opts.fetch.site_origins());
     let discovery = if record.followed {
         with_endpoint_card(discovery, followed.endpoint_card)
     } else {

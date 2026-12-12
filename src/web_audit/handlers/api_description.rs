@@ -24,13 +24,13 @@ use super::http::{HttpWith, assess_response, classify_miss, run_http};
 use super::shared::{JS_SPACE, item, plaintext_item, worst};
 use super::targets::{TargetOutcome, aggregate_targets};
 use crate::web_audit::engine::api_targets::{ApiDescriptionTarget, DescriptionReach};
-use crate::web_audit::engine::discovery_documents::same_origin;
 use crate::web_audit::engine::{HandlerContext, ProbeOutcome, ProbeStatus};
 use crate::web_audit::fetch::body::OPENAPI_MAX_BODY_BYTES;
 use crate::web_audit::fetch::{FetchInit, FetchOptions, ProbeResponse};
 use crate::web_audit::pattern::fixed;
 use crate::web_audit::registry::WebCheck;
 use crate::web_audit::scorecard::EvidenceItem;
+use crate::web_audit::site_origins::on_site;
 
 static DESCRIPTION_TYPE_RE: LazyLock<Regex> =
     LazyLock::new(|| fixed(r"(?i)json|yaml|vnd\.oai\.openapi"));
@@ -71,9 +71,10 @@ fn assess_description(
     resp: &ProbeResponse,
     w: &HttpWith,
     base: &str,
+    site_origins: &[String],
 ) -> (bool, EvidenceItem) {
     let expect = w.expect.clone().unwrap_or_default();
-    let whole = assess_response(check, url, resp, w, &expect, base);
+    let whole = assess_response(check, url, resp, w, &expect, base, site_origins);
     if whole.0 || !resp.truncated || !description_shaped(resp) {
         return whole;
     }
@@ -81,7 +82,7 @@ fn assess_description(
         body_regex: None,
         ..expect
     };
-    let (ok, mut row) = assess_response(check, url, resp, w, &unmarked, base);
+    let (ok, mut row) = assess_response(check, url, resp, w, &unmarked, base, site_origins);
     if !ok {
         return whole;
     }
@@ -134,9 +135,10 @@ fn describe(
             (target.url.as_str(), &fetched)
         }
     };
-    let (ok, mut row) = assess_description(check, url, resp, w, &ctx.base);
+    let site_origins = ctx.fetch.site_origins();
+    let (ok, mut row) = assess_description(check, url, resp, w, &ctx.base, site_origins);
     row.insert("description".into(), json!(target.url));
-    if !same_origin(url, &ctx.base) {
+    if !on_site(url, &ctx.base, site_origins) {
         row.insert("off_origin".into(), json!(true));
     }
     let expect = w.expect.clone().unwrap_or_default();

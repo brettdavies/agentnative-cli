@@ -168,6 +168,7 @@ pub struct FetchHandle {
     user_agent: Arc<str>,
     memo: Option<RequestMemo>,
     credential: Option<Credential>,
+    site_origins: Arc<[String]>,
 }
 
 impl std::fmt::Debug for FetchHandle {
@@ -176,6 +177,7 @@ impl std::fmt::Debug for FetchHandle {
             .field("user_agent", &self.user_agent)
             .field("memo", &self.memo)
             .field("credential", &self.credential)
+            .field("site_origins", &self.site_origins)
             .finish_non_exhaustive()
     }
 }
@@ -193,6 +195,7 @@ impl FetchHandle {
             user_agent: Arc::from(user_agent),
             memo: None,
             credential: None,
+            site_origins: Arc::from([]),
         }
     }
 
@@ -231,6 +234,20 @@ impl FetchHandle {
         }
     }
 
+    /// This handle with the origins of a folded site: both hosts of a `www.`
+    /// and bare pair that redirect to each other.
+    pub fn with_site_origins(&self, site_origins: Vec<String>) -> Self {
+        FetchHandle {
+            site_origins: Arc::from(site_origins),
+            ..self.clone()
+        }
+    }
+
+    /// The origins of a folded site, empty when the site is one origin.
+    pub fn site_origins(&self) -> &[String] {
+        &self.site_origins
+    }
+
     /// Fetch through the guard. Never fails; failures come back as a
     /// response with `status: None`.
     pub fn fetch(&self, url: &str, init: &FetchInit, opts: &FetchOptions) -> ProbeResponse {
@@ -240,7 +257,9 @@ impl FetchHandle {
             }
             None => Fetcher::new(&*self.transport, &*self.resolver, &self.user_agent),
         };
-        fetcher.fetch(url, init, opts)
+        fetcher
+            .with_site_origins(&self.site_origins)
+            .fetch(url, init, opts)
     }
 
     /// Classify a host with the run's resolver.

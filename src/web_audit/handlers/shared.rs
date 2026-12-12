@@ -16,6 +16,7 @@ use crate::web_audit::fetch::{
 };
 use crate::web_audit::pattern::fixed;
 use crate::web_audit::scorecard::EvidenceItem;
+use crate::web_audit::site_origins::same_site_origin;
 
 pub use crate::web_audit::engine::discovery::resolve_url;
 
@@ -256,8 +257,12 @@ fn is_recovery_path(pathname: &str) -> bool {
 }
 
 /// Whether markdown contains at least one href that resolves to a
-/// same-origin sitemap.xml, llms.txt, or /docs recovery surface.
-pub fn same_origin_recovery_link(body: &str, base: &str) -> (bool, String) {
+/// same-site sitemap.xml, llms.txt, or /docs recovery surface.
+pub fn same_origin_recovery_link(
+    body: &str,
+    base: &str,
+    site_origins: &[String],
+) -> (bool, String) {
     let Ok(base_url) = Url::parse(base) else {
         return (false, "unparseable audit origin".to_string());
     };
@@ -265,7 +270,11 @@ pub fn same_origin_recovery_link(body: &str, base: &str) -> (bool, String) {
         let Ok(url) = base_url.join(href) else {
             continue;
         };
-        if url.origin() != base_url.origin() {
+        if !same_site_origin(
+            &url.origin().ascii_serialization(),
+            &base_url.origin().ascii_serialization(),
+            site_origins,
+        ) {
             continue;
         }
         if is_recovery_path(url.path()) {
@@ -331,26 +340,26 @@ mod tests {
     fn recovery_links_are_same_origin_only() {
         let base = "https://example.com/";
         assert_eq!(
-            same_origin_recovery_link("see [map](/sitemap.xml)", base),
+            same_origin_recovery_link("see [map](/sitemap.xml)", base, &[]),
             (true, "same-origin recovery /sitemap.xml".to_string())
         );
-        assert!(same_origin_recovery_link("[docs](/docs/start \"Start\")", base).0);
+        assert!(same_origin_recovery_link("[docs](/docs/start \"Start\")", base, &[]).0);
         assert_eq!(
-            same_origin_recovery_link("[start](</docs/getting started.md>)", base),
+            same_origin_recovery_link("[start](</docs/getting started.md>)", base, &[]),
             (
                 true,
                 "same-origin recovery /docs/getting%20started.md".to_string()
             )
         );
         assert_eq!(
-            same_origin_recovery_link("[x](https://evil.test/llms.txt)", base),
+            same_origin_recovery_link("[x](https://evil.test/llms.txt)", base, &[]),
             (
                 false,
                 "no same-origin sitemap.xml, llms.txt, or /docs link".to_string()
             )
         );
         assert_eq!(
-            same_origin_recovery_link("[x](/llms.txt)", "nope").1,
+            same_origin_recovery_link("[x](/llms.txt)", "nope", &[]).1,
             "unparseable audit origin"
         );
     }

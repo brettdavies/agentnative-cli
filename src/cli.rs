@@ -260,9 +260,11 @@ A missing path, a command not on PATH, or a non-executable file also exits 2."))
     /// Audit a website for agent-readiness
     ///
     /// Runs the anc.dev web-audit registry against a target from this
-    /// machine, so a localhost, private or internal site the hosted
-    /// auditor cannot reach is auditable where it runs. Every probe is
-    /// issued from here. Besides the target, it contacts the hosts the
+    /// machine, so a localhost, private or internal site the hosted auditor
+    /// cannot reach is auditable where it runs. Every probe is issued from
+    /// here. Besides the target, it contacts the target's `www.` or bare
+    /// sibling, with one request that reads only the status and only when
+    /// the sibling resolves to the target's address class; the hosts the
     /// target declares (an MCP endpoint a server card names, wire-probed
     /// only after that host publishes a document naming it; an API host the
     /// api-catalog anchors), at most 4 hosts and 12 follow requests in a
@@ -334,10 +336,13 @@ certificate also exits 3, and so does a check the deadline cut short."))]
         #[arg(long)]
         external_dns: bool,
 
-        /// Audit only the target: leave unrequested every host its
-        /// discovery documents declare. Rows that depend on a declared
-        /// host report `n_a` (`follow-disabled`), and the scorecard records
-        /// `follow_declarations: false`.
+        /// Leave unrequested every host the target's discovery documents
+        /// declare. Rows that depend on a declared host report `n_a`
+        /// (`follow-disabled`), and the scorecard records
+        /// `follow_declarations: false`. The target's `www.` or bare
+        /// sibling is still asked for its root, and the two still audit as
+        /// one site when one redirects to the other and the sibling
+        /// resolves to the target's address class.
         #[arg(long)]
         no_follow: bool,
 

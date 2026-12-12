@@ -952,7 +952,8 @@ checks:
     handler: http
     with:
       path: /robots.txt
-      expect: { status: [200] }
+      # RFC 9309 allows an empty or comment-only file, so no directive is required: only an HTML document fails.
+      expect: { status: [200], body_not_regex: "^[ \\t]*<(!doctype\\s+html|html[\\s>])" }
     hint: Publish robots.txt; declare content-signal / AI-usage policy explicitly rather than by omission.
 
   - id: sitemap
@@ -968,7 +969,13 @@ checks:
     with:
       path: /sitemap.xml
       retain_body: true
-      expect: { status: [200] }
+      # The forms sitemaps.org allows: an XML urlset or sitemapindex, an RSS or Atom feed, or a text file of URLs.
+      # `<html[\s>]` rather than `<html\b`, which would reject a urlset that prefixes its XHTML alternates `html:`.
+      # Line anchors take `[ \t]*`: `^\s*` rescans a run of blank lines from every line, and the body has no size cap.
+      expect:
+        status: [200]
+        body_regex: "<([a-z_][a-z0-9_.-]*:)?(urlset|sitemapindex|rss|feed)[\\s/>]|^[ \\t]*https?://\\S+[ \\t]*$"
+        body_not_regex: "^[ \\t]*<(!doctype\\s+html|html[\\s>])"
     hint: Publish sitemap.xml so crawlers and agents can enumerate content URLs.
 
   - id: agent-friendly-404
@@ -1079,7 +1086,8 @@ checks:
     handler: http
     with:
       path: /robots.txt
-      expect: { body_regex: "^\\s*Content-Signal:\\s*(ai-train|search|ai-input)" }
+      # contentsignals.org lets a line apply to one path, written before the signals: `Content-Signal: /blog/ ai-train=no`.
+      expect: { body_regex: "^\\s*Content-Signal:\\s*(/\\S*[ \\t]+)?(ai-train|search|ai-input)" }
     hint: 'Add Content-Signal directives to robots.txt: ai-train / search / ai-input = yes|no (contentsignals.org).'
 
   - id: web-bot-auth

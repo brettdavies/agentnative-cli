@@ -466,17 +466,26 @@ Every probe identifies itself with the same `anc-web-audit/…` User-Agent the h
 checks whose question *is* how a site treats a named client (a bare `curl`, an AI fetcher), which send that client's
 User-Agent because that is what they measure.
 
-The audit contacts the target, the hosts the target declares, and nothing else. A declared host is one the target's
-discovery documents name off its own origin: an MCP endpoint a server card or the ARD manifest names, a card document the
-manifest lists by URL, an API host or description the api-catalog anchors, or where the target's MCP path redirects its
-POSTs. An MCP endpoint on a declared host gets GETs for the documents that could confirm it (a card at
-`<endpoint>/server-card`, its host's ARD manifest at `/.well-known/ard.json` or the legacy `/.well-known/ai-catalog.json`,
-RFC 9728 protected-resource metadata) and receives
-wire probes only after one of those documents on its own host names that exact endpoint; a POST is never re-sent to
-another origin. Following stops at 4 hosts and 12 requests inside a 6-second window, takes at most one redirect hop per
-declared URL, and never reaches a host of another class than the target's. The scorecard's `declared_hosts` trail
-records how each declared URL was treated. `--no-follow` audits the target alone: rows that depend on a declared host
-then report `n_a` (`follow-disabled`).
+The audit contacts the target, its `www.` or bare sibling, the hosts the target declares, and nothing else. A declared
+host is one the target's discovery documents name off the audited site: an MCP endpoint a server card or the ARD
+manifest names, a card document the manifest lists by URL, an API host or description the api-catalog anchors, or where
+the target's MCP path redirects its POSTs. An MCP endpoint on a declared host gets GETs for the documents that could
+confirm it (a card at `<endpoint>/server-card`, its host's ARD manifest at `/.well-known/ard.json` or the legacy
+`/.well-known/ai-catalog.json`, RFC 9728 protected-resource metadata) and receives wire probes only after one of those
+documents on its own host names that exact endpoint; a POST is never re-sent off the audited site. Following stops at 4
+hosts and 12 requests inside a 6-second window, takes at most one redirect hop per declared URL, and never reaches a
+host of another class than the target's. The scorecard's `declared_hosts` trail records how each declared URL was
+treated. `--no-follow` leaves every declared host unrequested: rows that depend on a declared host then report `n_a`
+(`follow-disabled`). It does not stop the sibling request below, or the fold.
+
+A target whose host is a dotted domain name, over https, has a sibling: `www.example.com` for `example.com`, and
+`example.com` for `www.example.com`. The audit asks the sibling for its root once, with one GET that reads only the
+status and takes no redirect, and only when the sibling resolves to the target's class (public when the target's own
+name does not resolve). When either root's first answer redirects over https to the other host, and the sibling resolves
+to the target's class, the two hosts are one site, as on anc.dev: the checks run at the host the redirect lands on
+(`target_url`), `tool.name` is the bare host, and `site_hosts` lists both hosts, bare first. A redirect between the two
+hosts of that site stays on the site, and neither host counts as declared. When the target gives no answer and its
+sibling does, the unreachable error names the sibling.
 
 An MCP endpoint that answers a token-less request with 401 gets one more read: its RFC 9728 protected-resource metadata,
 on the endpoint's own host and over https, at most once per audit. The read goes to the URL the 401's

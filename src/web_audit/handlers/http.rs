@@ -89,6 +89,7 @@ pub(crate) fn assess_response(
     w: &HttpWith,
     expect: &ExpectBlock,
     base: &str,
+    site_origins: &[String],
 ) -> (bool, EvidenceItem) {
     if redirects_to_http(resp) {
         let mut row = redirects_to_http_item(url, resp.status);
@@ -99,7 +100,7 @@ pub(crate) fn assess_response(
     let asserted = assert_http(check, expect, resp);
     let (recovery_ok, recovery_why) =
         if asserted.ok && expect.same_origin_recovery_link == Some(true) {
-            same_origin_recovery_link(&resp.body, base)
+            same_origin_recovery_link(&resp.body, base, site_origins)
         } else {
             (true, String::new())
         };
@@ -191,7 +192,15 @@ pub fn run_http(check: &WebCheck, ctx: &HandlerContext) -> ProbeOutcome {
             misses.push(Miss::Error);
             continue;
         }
-        let (ok, row) = assess_response(check, &url, resp, &w, &expect, &ctx.base);
+        let (ok, row) = assess_response(
+            check,
+            &url,
+            resp,
+            &w,
+            &expect,
+            &ctx.base,
+            ctx.fetch.site_origins(),
+        );
         evidence.push(row);
         if ok {
             return ProbeOutcome::new(ProbeStatus::Pass, evidence);
@@ -221,7 +230,15 @@ pub fn run_retained_document(check: &WebCheck, ctx: &HandlerContext) -> ProbeOut
         );
     };
     let expect = w.expect.clone().unwrap_or_default();
-    let (ok, mut row) = assess_response(check, &doc.url, &doc.response, &w, &expect, &ctx.base);
+    let (ok, mut row) = assess_response(
+        check,
+        &doc.url,
+        &doc.response,
+        &w,
+        &expect,
+        &ctx.base,
+        ctx.fetch.site_origins(),
+    );
     row.insert("retained".to_string(), json!(key));
     if ok {
         return ProbeOutcome::new(ProbeStatus::Pass, vec![row]);

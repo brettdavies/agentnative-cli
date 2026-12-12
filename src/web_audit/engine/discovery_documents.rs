@@ -16,6 +16,7 @@ use super::follow_trail::{Declaration, Kind};
 use crate::web_audit::fetch::ProbeResponse;
 use crate::web_audit::pattern::fixed;
 use crate::web_audit::scorecard::EvidenceItem;
+use crate::web_audit::site_origins::on_site;
 
 /// The media type an ARD manifest entry names a server card by, and the
 /// `Accept` a card read sends (the site's `MCP_SERVER_CARD_TYPE`).
@@ -320,9 +321,27 @@ pub fn other_remotes(card: &JsonObject, source: &str, base: &str) -> Vec<Declara
         .collect()
 }
 
-/// A card declares authentication the way SEP-1649 cards spell it.
-pub fn card_has_auth_field(card: &JsonObject) -> bool {
-    card.contains_key("authentication") || card.contains_key("auth")
+/// A SEP-1649 `authentication` object that says sign-in is required or
+/// lists at least one scheme.
+fn declares_authentication(value: Option<&Value>) -> bool {
+    let Some(object) = value.and_then(Value::as_object) else {
+        return false;
+    };
+    object.get("required") == Some(&Value::Bool(true))
+        || object
+            .get("schemes")
+            .and_then(Value::as_array)
+            .is_some_and(|schemes| {
+                schemes
+                    .iter()
+                    .any(|scheme| scheme.as_str().is_some_and(|s| !s.is_empty()))
+            })
+}
+
+/// A card declares authentication the way SEP-1649 cards spell it. A card
+/// saying `required: false` with no scheme documents an open server.
+pub fn card_declares_authentication(card: &JsonObject) -> bool {
+    declares_authentication(card.get("authentication")) || declares_authentication(card.get("auth"))
 }
 
 /// A URL carrying a `{variable}` needs values the auditor does not have,
@@ -402,14 +421,6 @@ pub fn catalog_card_entries(catalog: &JsonObject) -> Vec<CatalogCardEntry> {
     out
 }
 
-/// Whether two URLs share an origin; false when either does not parse.
-pub fn same_origin(candidate: &str, base: &str) -> bool {
-    match (Url::parse(candidate), Url::parse(base)) {
-        (Ok(c), Ok(b)) => c.origin() == b.origin(),
-        _ => false,
-    }
-}
-
 /// The endpoint a card declares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeclaredEndpoint {
@@ -437,7 +448,7 @@ pub struct CardRead {
     pub shape: Option<CardShape>,
     /// The endpoint the card declares, wherever it is.
     pub declaration: Option<DeclaredEndpoint>,
-    /// The declared endpoint when it is on the audited origin and not a template.
+    /// The declared endpoint when it is on the audited site and not a template.
     pub endpoint: Option<String>,
 }
 
@@ -448,6 +459,7 @@ pub fn read_card(
     response: ProbeResponse,
     inline: bool,
     base: &str,
+    site_origins: &[String],
 ) -> CardRead {
     let answered = inline || response.status == Some(200);
     let card = if answered {
@@ -468,7 +480,7 @@ pub fn read_card(
         ),
         Some(written) => {
             let resolved = resolve_url(base, &written);
-            let endpoint = same_origin(&resolved, base).then(|| resolved.clone());
+            let endpoint = on_site(&resolved, base, site_origins).then(|| resolved.clone());
             (
                 Some(DeclaredEndpoint {
                     url: resolved,
@@ -674,6 +686,33 @@ mod tests {
     }
 
     #[test]
+    fn a_card_declares_auth_only_when_sign_in_is_required_or_a_scheme_is_listed() {
+        for declaring in [
+            r#"{"authentication":{"required":true}}"#,
+            r#"{"authentication":{"schemes":["oauth2"]}}"#,
+            r#"{"auth":{"required":false,"schemes":["bearer"]}}"#,
+            r#"{"authentication":{},"auth":{"required":true}}"#,
+        ] {
+            assert!(
+                card_declares_authentication(&object(declaring)),
+                "{declaring}"
+            );
+        }
+        for open in [
+            r#"{"authentication":{"required":false,"schemes":[]}}"#,
+            r#"{"authentication":{"required":false}}"#,
+            r#"{"authentication":{}}"#,
+            r#"{"auth":{"required":false,"schemes":[]}}"#,
+            r#"{"authentication":{"type":"oauth2"}}"#,
+            r#"{"authentication":{"required":"true","schemes":["",1]}}"#,
+            r#"{"authentication":true}"#,
+            r#"{"name":"x"}"#,
+        ] {
+            assert!(!card_declares_authentication(&object(open)), "{open}");
+        }
+    }
+
+    #[test]
     fn a_card_declares_its_first_streamable_remote_or_a_sep_1649_field() {
         let card = object(
             r#"{"remotes":[{"type":"sse","url":"/sse"},{"type":"streamable-http","url":"/rpc"}]}"#,
@@ -699,6 +738,7 @@ mod tests {
             ),
             false,
             BASE,
+            &[],
         );
         assert_eq!(read.endpoint, None);
         assert_eq!(
@@ -715,6 +755,7 @@ mod tests {
             ),
             false,
             BASE,
+            &[],
         );
         assert_eq!(read.endpoint, None);
         assert_eq!(
@@ -727,6 +768,7 @@ mod tests {
             response(404, "text/html", "{}"),
             false,
             BASE,
+            &[],
         );
         assert_eq!((read.card.is_none(), read.shape), (true, None));
     }
@@ -767,6 +809,7 @@ mod tests {
             response(200, "application/json", r#"{"name":"x"}"#),
             false,
             BASE,
+            &[],
         );
         let legacy = read_card(
             "/b",
@@ -774,6 +817,7 @@ mod tests {
             response(200, "application/json", r#"{"url":"https://other.test/"}"#),
             false,
             BASE,
+            &[],
         );
         assert_eq!(
             preferred_card(&[&unrecognized, &legacy]).map(|r| r.source.as_str()),
@@ -785,6 +829,7 @@ mod tests {
             response(200, "application/json; charset=utf-8", "{"),
             false,
             BASE,
+            &[],
         );
         assert_eq!(preferred_card(&[&broken]), None);
         assert_eq!(

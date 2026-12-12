@@ -56,6 +56,7 @@ export const API_SCORE_PATH = '/api/score';
  */
 export const REDIRECTED_FIX_IDS: Readonly<Record<string, string>> = {
   'ai-catalog': 'ard',
+  'well-known-mcp-card': 'mcp-server-card',
 };
 
 /**

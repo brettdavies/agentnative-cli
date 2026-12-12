@@ -208,9 +208,11 @@ pub type EvidenceItem = serde_json::Map<String, serde_json::Value>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolIdentity {
-    /// The audited host.
+    /// The site's name: the audited host, or the bare host when
+    /// `site_hosts` is present.
     pub name: String,
-    /// The normalized audited URL.
+    /// The site's URL: `target_url`, unless `site_hosts` is present and the
+    /// checks ran at the `www.` host.
     pub url: String,
 }
 
@@ -352,6 +354,10 @@ pub struct WebScorecard {
     pub mcp_discovery: Vec<EvidenceItem>,
     /// Web identity.
     pub tool: ToolIdentity,
+    /// Both hosts of a site whose bare or `www.` host redirects to the
+    /// other, bare first; absent when no fold was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_hosts: Option<Vec<String>>,
     /// Always null on a web scorecard.
     pub audience: Null,
     /// Always null on a web scorecard.
@@ -402,10 +408,13 @@ pub struct EngineResult {
 /// Run-level facts the scorecard carries beside the rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScorecardMeta {
-    /// Normalized audited URL.
+    /// The origin the checks ran at.
     pub target_url: String,
-    /// The audited host.
+    /// The site's name: the audited host, or the bare host of a folded pair.
     pub domain: String,
+    /// Both hosts of a folded pair, bare first; the site's URL is then built
+    /// from `domain`.
+    pub site_hosts: Option<Vec<String>>,
     /// Discovered MCP endpoint, if any.
     pub mcp_endpoint: Option<String>,
     /// The discovery trail.
@@ -503,8 +512,15 @@ pub fn build_web_scorecard(
         mcp_discovery: meta.discovery_evidence.clone(),
         tool: ToolIdentity {
             name: meta.domain.clone(),
-            url: meta.target_url.clone(),
+            url: match &meta.site_hosts {
+                Some(_) => {
+                    let scheme = meta.target_url.split("//").next().unwrap_or("https:");
+                    format!("{scheme}//{}/", meta.domain)
+                }
+                None => meta.target_url.clone(),
+            },
         },
+        site_hosts: meta.site_hosts.clone(),
         audience: Null,
         audit_profile: Null,
         site_type: meta.site_type,

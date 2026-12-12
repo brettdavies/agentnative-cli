@@ -116,3 +116,44 @@ fn a_probe_of_a_confirmed_endpoint_takes_no_redirect() {
         initialize.raw_evidence
     );
 }
+
+/// On a folded pair both hosts are the audited site: a card read at `www.`
+/// that names an MCP endpoint on the bare host names the site's own
+/// endpoint, which is probed as the target rather than followed as a
+/// declared host.
+#[test]
+fn a_folded_pair_takes_an_endpoint_on_its_other_host_as_its_own() {
+    let mut case = case("pair-apex-folds-to-www");
+    let www = "https://www.example.com/mcp";
+    let bare = "https://example.com/mcp";
+    for exchange in &mut case.scenario.exchanges {
+        if exchange.request.url == www {
+            exchange.request.url = bare.to_string();
+        }
+        if let Recorded::Response { body, .. } = &mut exchange.response {
+            *body = body.replace(&format!("\"{www}\""), &format!("\"{bare}\""));
+        }
+    }
+    let transport = transport_for(&case.scenario);
+    let report = complete(replay_on(
+        &case.scenario,
+        Arc::new(default_handlers()),
+        transport.clone(),
+    ));
+    assert_eq!(
+        report.scorecard.site_hosts.as_deref(),
+        Some(["example.com".to_string(), "www.example.com".to_string()].as_slice())
+    );
+    assert_eq!(report.scorecard.mcp_endpoint.as_deref(), Some(bare));
+    assert!(
+        report.scorecard.declared_hosts.is_empty(),
+        "{:?}",
+        report.scorecard.declared_hosts
+    );
+    let initialize = report
+        .results
+        .iter()
+        .find(|r| r.check.id == "mcp-initialize")
+        .expect("an mcp-initialize row");
+    assert_eq!(initialize.status, ScorecardStatus::Pass, "{initialize:?}");
+}

@@ -236,7 +236,7 @@ fn the_offline_readers_serve_the_compiled_registry() {
     let fixes = anc().args(["emit", "web-remediation"]).assert().code(0);
     let catalog: Value = serde_json::from_str(&stdout_of(fixes.get_output())).unwrap();
     let entries = catalog["remediation"].as_array().unwrap();
-    assert_eq!(entries.len(), 69, "68 checks and one retired id");
+    assert_eq!(entries.len(), 68, "one entry per check");
     assert!(
         entries
             .iter()

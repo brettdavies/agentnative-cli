@@ -36,7 +36,7 @@ use super::discovery_documents::{
     API_CATALOG_DOCUMENT, ARD_DOCUMENT, ArdRead, CatalogCardEntry, MCP_SERVER_CARD_TYPE,
     RetainedDocument, RetainedDocuments, api_catalog_shape, ard_manifest_of_record,
     ard_manifest_of_row, ard_shape, card_suffix_url, catalog_card_entries, document_item,
-    parse_json_object, preferred_card, read_card, retained_ard, same_origin,
+    parse_json_object, preferred_card, read_card, retained_ard,
 };
 use super::discovery_posts::{Candidate, probe_common_paths};
 use super::discovery_walk::{CatalogSlot, Walk};
@@ -49,6 +49,7 @@ use crate::web_audit::fetch::body::DOCUMENT_MAX_BODY_BYTES;
 use crate::web_audit::fetch::{FetchInit, FetchOptions, ProbeResponse};
 use crate::web_audit::registry::McpDiscovery;
 use crate::web_audit::scorecard::EvidenceItem;
+use crate::web_audit::site_origins::on_site;
 
 /// Hard wall-clock cap on the whole discovery phase, so it never starves
 /// the check waves.
@@ -204,6 +205,7 @@ pub fn read_discovery_documents<'a>(
         spent,
     };
     let mut walk = Walk::new(cfg, base);
+    let site_origins = fetch.site_origins();
 
     // Document reads: the SEP-1649 cards, the ARD manifest's two locations, the API catalog.
     let well_known: Vec<(&str, String)> = cfg
@@ -232,7 +234,7 @@ pub fn read_discovery_documents<'a>(
     walk.well_known = well_known
         .iter()
         .zip(responses)
-        .map(|((path, url), resp)| read_card(path, url, resp, false, base))
+        .map(|((path, url), resp)| read_card(path, url, resp, false, base, site_origins))
         .collect();
     let ard_reads = [
         ArdRead {
@@ -308,7 +310,7 @@ pub fn read_discovery_documents<'a>(
         .collect();
     let fetched: Vec<&String> = entries
         .iter()
-        .filter_map(|(_, url)| url.as_ref().filter(|u| same_origin(u, base)))
+        .filter_map(|(_, url)| url.as_ref().filter(|u| on_site(u, base, site_origins)))
         .collect();
     let mut card_responses = if fetched.is_empty() {
         Vec::new()
@@ -337,9 +339,12 @@ pub fn read_discovery_documents<'a>(
                     response,
                     true,
                     base,
+                    site_origins,
                 )))
             }
-            (CatalogCardEntry::Url { index, .. }, Some(url)) if !same_origin(&url, base) => {
+            (CatalogCardEntry::Url { index, .. }, Some(url))
+                if !on_site(&url, base, site_origins) =>
+            {
                 CatalogSlot::Declaration { index, url }
             }
             (CatalogCardEntry::Url { .. }, Some(url)) => {
@@ -350,6 +355,7 @@ pub fn read_discovery_documents<'a>(
                     response,
                     false,
                     base,
+                    site_origins,
                 )))
             }
             (CatalogCardEntry::Url { index, .. }, None)
@@ -452,7 +458,14 @@ impl DiscoveryDocuments<'_> {
             )
             .pop()
             .unwrap_or_else(unanswered);
-            walk.suffix = Some(read_card(&path_of(&url), &url, response, false, base));
+            walk.suffix = Some(read_card(
+                &path_of(&url),
+                &url,
+                response,
+                false,
+                base,
+                fetch.site_origins(),
+            ));
         }
         walk.finish()
     }
@@ -650,7 +663,7 @@ mod tests {
         let run = run(vec![
             get(
                 "https://example.com/.well-known/mcp/server-card.json",
-                r#"{"transport":{"endpoint":"/rpc/"},"auth":{}}"#,
+                r#"{"transport":{"endpoint":"/rpc/"},"auth":{"required":true}}"#,
             ),
             get(
                 "https://example.com/rpc/server-card",

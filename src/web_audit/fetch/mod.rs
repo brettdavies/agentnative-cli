@@ -75,8 +75,9 @@ pub struct FetchOptions {
     /// is taken: a URL pinned by proof of control must not hand the auditor
     /// to a location nothing confirmed.
     pub refuse_redirects: bool,
-    /// When set, only hops that keep the scheme, host and port are taken,
-    /// so the method and body are never re-sent to another origin.
+    /// When set, only hops that keep the scheme, host and port, or move
+    /// between the two origins of a folded site, are taken, so the method
+    /// and body are never re-sent off the audited site.
     pub cross_origin_redirects: Option<CrossOriginRedirects>,
 }
 
@@ -157,6 +158,7 @@ pub struct Fetcher<'a> {
     sender: HopSender<'a>,
     resolver: &'a dyn Resolver,
     user_agent: &'a str,
+    site_origins: &'a [String],
 }
 
 impl std::fmt::Debug for Fetcher<'_> {
@@ -179,6 +181,7 @@ impl<'a> Fetcher<'a> {
             sender: HopSender::Direct(transport),
             resolver,
             user_agent,
+            site_origins: &[],
         }
     }
 
@@ -194,6 +197,16 @@ impl<'a> Fetcher<'a> {
             sender: HopSender::Memo(memo, transport),
             resolver,
             user_agent,
+            site_origins: &[],
+        }
+    }
+
+    /// This fetch treating a hop between two of `site_origins` as staying
+    /// on the origin, for a call that keeps its hops on the origin.
+    pub fn with_site_origins(self, site_origins: &'a [String]) -> Self {
+        Fetcher {
+            site_origins,
+            ..self
         }
     }
 
@@ -240,6 +253,7 @@ impl<'a> Fetcher<'a> {
             follow_redirects: opts.follow_redirects,
             refuse_redirects: opts.refuse_redirects,
             cross_origin_redirects: opts.cross_origin_redirects,
+            site_origins: self.site_origins,
             max_redirects: opts.max_redirects,
         };
         let answer = match redirect::follow(&chain, target) {

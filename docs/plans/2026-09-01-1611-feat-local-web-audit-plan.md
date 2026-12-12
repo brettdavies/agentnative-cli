@@ -2823,6 +2823,9 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 
 - 2026-12-12: go-live resumed (Brett). C1 #289 `/compound-engineering:ce-code-review` round 1 started (Opus) at c914a70.
 - 2026-12-12: C4 #296 `/compound-engineering:ce-code-review` round 1 started (Opus) at 6cb9293.
+- 2026-12-12: C4 #296 `/compound-engineering:ce-code-review` round 1 ended (Opus, lite) at 6cb9293: ready to merge, 0
+  P0/P1, 2 P3 (a test helper placed between `spawn_tls` and its doc comment; a doc naming flate2 1.1.10 where the lock
+  holds 1.1.11), both fixed with the stack's next pass.
 
 ## GSTACK REVIEW REPORT
 

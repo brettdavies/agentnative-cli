@@ -507,6 +507,9 @@ flowchart TB
 | A spelling `warn` turns `anc audit`'s exit 0 into exit 1 for a tool with no other warning, which flips a CI gate on exit 0                                                                                                                                                        | the anc PR's changelog says so; in the sample every tool with a spelling `warn` already exits 1 on other warnings, and anc's own spelling row passes                                                                                                         |
 | A help that times out on one machine and not on another changes the read set, so two runs differ                                                                                                                                                                                  | the 5-second timeout is today's; evidence counts the helps that did not answer (U2), so the two scorecards show why                                                                                                                                          |
 | Audit time on gh grows from 2.7 s to about 7 s, and a tool with no JSON and a gh-sized tree pays about 16 s; the worst case is 256 helps at the tool's own per-help cost, about 135 s for a Python CLI at sqlite-utils' 0.53 s per help (no sampled slow tool has a depth-2 tree) | measured in U4 and reported in its PR; the 256-help budget caps the worst case                                                                                                                                                                               |
+| Every depth-2 help hangs: the budget counts helps and never times the walk (R6), so 256 helps at the 5-second probe timeout take about 21 minutes; 10 hung helps measured 50 s on #362                                                                                            | no sampled tool hangs a help; a total time bound would be its own decision, against R6's count-not-time choice                                                                                                                                               |
+| An `opt_out` read from a walk the budget cut, or with helps that did not answer, keeps `high` confidence, as P2's depth-1 `opt_out` does on dev                                                                                                                                   | the evidence names the cut and the unanswered helps; A2b sets `medium` for such an `opt_out`, since U3 reads the same tree                                                                                                                                   |
+| `p2-may-more-formats` reads only the top-level help, so it reports no `--output` or `--format` flag on a tool whose MUST row names one below the top (gh at depth 2; docker, deno, codex, uv and rclone at depth 1 on dev)                                                        | A2b has `p2-may-more-formats` read the same help tree as the MUST                                                                                                                                                                                            |
 
 ---
 
@@ -1215,6 +1218,10 @@ From the eng review:
   `/devex-review`. Measured on 93de4e6 merged with dev: gh 2.106.1 69 to 71 (`p2-must-output-flag` opt_out to skip;
   `p2-must-schema-print` n_a to skip), no other tool in the sample moves, gh probe calls 43 to 101, gh median 2.07 s to
   5.27 s.
+- 2026-12-12: A2a #362 `/devex-review` round 1 ended (Opus) at 93de4e6: 0 P0/P1. gh crossing the badge floor is now
+  disclosed in the body and changelog; one evidence nit fixed in 50b62b4 (its assertion failed first). Three findings
+  became Risks rows: the untimed walk over hung helps, `high` confidence on an `opt_out` from an incomplete walk (A2b
+  sets `medium`), and `p2-may-more-formats` reading only the top-level help (A2b moves it onto the help tree).
 
 ## GSTACK REVIEW REPORT
 

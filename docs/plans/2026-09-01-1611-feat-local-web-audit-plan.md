@@ -383,8 +383,8 @@ merges after C2, whose gate it needs, and U20's port never holds it.
 | —     | site | —     | #506, on `dev`       | Postflight reads page bodies without a pipe that SIGPIPEs, so the site's release checks hold                     |
 | C1    | cli  | U12   | #289, on `dev`       | An empty ledger holds at any pin, and site-owned counts read the vendored data; #361's pin supersedes its re-pin |
 | C2    | cli  | U12   | #293, on #289        | `scripts/web-audit-bump.sh`, its workflow, the release gate, and `ported` on `anc emit web-checks`               |
-| C3    | cli  | U16   | #300, on #293        | Re-pin to the contract at #504's head SHA; `ts_consts.rs` and the normalizer mirror deleted                      |
-| C3b   | cli  | U16   | new, on #300         | Site #639's evidence caps and `declared_hosts_omitted`, which empty the ledger #300's pin leaves                 |
+| C3b   | cli  | U16   | new, on #293         | Site #639's evidence caps and `declared_hosts_omitted`, so #300's pin reproduces `evidence-caps` with no entry   |
+| C3    | cli  | U16   | #300, on C3b         | Re-pin to the contract at #504's head SHA; `ts_consts.rs` and the normalizer mirror deleted                      |
 | C7    | cli  | U12   | #301, on #300        | The staleness note consuming U9                                                                                  |
 | C4    | cli  | U19   | #296, on `dev`       | ureq's `brotli` off, so brotli responses stop losing their connections                                           |
 | C4    | cli  | U19   | #297, on #296        | The idle pool sized for what the engine runs at once                                                             |
@@ -398,14 +398,13 @@ merges after C2, whose gate it needs, and U20's port never holds it.
 
 The landing order, as the owner merges them:
 
-1. C1, C2 and C3 merge to CLI `dev`, so its sync script reads the contract layout before site `dev` carries it. An
+1. C1, C2, C3b and C3 merge to CLI `dev`, so its sync script reads the contract layout before site `dev` carries it. An
    old-layout script fails hard on every `dev` push once the corpus moves. C3 still pins #504's head SHA, which stays
    fetchable through the PR's ref. A bump run between this step and the next fails the same way in reverse, and that red
    run blocks nothing: it opens no PR and is not a required check.
 2. S1 and S2 merge to site `dev`. The squash gives the contract a new SHA with the same bytes.
 3. The next CLI `dev` push runs the bump, which opens the re-pin to that site `dev` SHA even though no vendored file
    changed (U12). Until the workflow file reaches `main`, `scripts/web-audit-bump.sh` run by hand covers a quiet `dev`.
-   C3b merges with it, so the ledger is empty again.
 4. C7, C4 and C5 merge, with #291 after C2 and C9 on #291. Whichever of C7 and #291 lands second makes
    `--no-external-dns` withhold the version read (KTD10), and whichever of C7 and #298 lands second hands the check the
    transport's shared resolver, so its classification is the audit's. S4 merges once CLI `dev` reads the contract, and
@@ -2873,6 +2872,12 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   message's version fixed, two declined (the site's catch wording, std's backtrace note). It found a target URL's
   password echoed in plain text on dev (`message`, `value`, `retry.command`, `run.invocation`, and #295's `report-bug`);
   C9 #306 takes one redaction at every echo, and the issue template is a follow-up above.
+- 2026-12-12: C3b moves below C3. At #504's head the corpus first appears under `contract/` in a commit that names no
+  PR, so the ledger generator cannot attribute `evidence-caps`' five divergent elements, and #504 merges only after C3.
+  Porting #639 first lets C3's pin reproduce the corpus with an empty ledger.
+- 2026-12-12: C4 #303 round 1 started (Opus) at 1a7d0ab: `/compound-engineering:ce-code-review` and `/cso` (metadata
+  addresses in every spelling, non-global IPv6 from a public target). C4 #305 round 1 started at fb007c0:
+  `/compound-engineering:ce-code-review` and `/devex-review`.
 
 ## GSTACK REVIEW REPORT
 

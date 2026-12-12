@@ -1,7 +1,7 @@
 ---
 title: Flag Capability Detection - Plan
 type: feat
-status: proposed
+status: active
 date: 2026-12-10
 artifact_contract: ce-unified-plan/v1
 product_contract_source: ce-plan-bootstrap
@@ -20,17 +20,16 @@ paths are in this repo; `spec:` paths are in the spec repo; `site:` paths are in
   that also uses the conventional spelling gets credit for that separately, and two runs of the same tool still produce
   the same scorecard.
 - **Means:** P2's capability MUST reads option definitions over a bounded two-level help tree, quiet's and no-pager's
-  read the depth D3 sets, and a conditional SHOULD row grades each conventional spelling (KTD1 to KTD6).
-- **Authority:** Brett's direction of 2026-12-10 (Key Decisions K1 to K3) and his answers to D1 to D4 outrank this plan.
-  The spec repo's `CONTRIBUTING.md` and `RELEASES.md` govern spec PRs. This repo's `CLAUDE.md` § Dogfooding Safety and §
-  Principle Registry govern anc work. This plan governs scope and sequencing.
+  read the top level (D3), and a conditional SHOULD row grades each conventional spelling (KTD1 to KTD6).
+- **Authority:** Brett's direction of 2026-12-10 (Key Decisions K1 to K3) outranks this plan, and D1 to D4 (Open
+  Questions) settle what it left open. The spec repo's `CONTRIBUTING.md` and `RELEASES.md` govern spec PRs. This repo's
+  `CLAUDE.md` § Dogfooding Safety and § Principle Registry govern anc work. This plan governs scope and sequencing.
 - **Execution profile:** PR pairs, each a spec PR to spec `dev` followed by an anc PR to anc `dev`, cut as `feat/`
   branches in standalone clones. Group A (P2) ships first. Groups B (P7 quiet) and C (P6 no-pager) wait on A's anc PR,
   and group D (the U20 guard) waits on A.
 - **Stop conditions:**
   - gh 2.106.1 audited with group A's build scores anything other than 72, or `p2-must-output-flag` is anything other
     than `skip`: stop and report the scorecard before opening the anc PR.
-  - D1 to D4 are unanswered: skip the units they block (listed under Open Questions) and keep going on the rest.
   - Any merge, tag, release, or site rescore: stop. Those are the maintainer's and the site session's acts.
 - **Who finishes:** Brett merges each PR pair and cuts the spec and anc releases. agentnative-site-prime re-vendors the
   spec, refreshes the coverage matrix, and rescores the registry with the released anc (U10).
@@ -106,7 +105,7 @@ because they read `--help` before they call it.
 
 ### Scope Boundaries
 
-- Split now, pending D2: `p2-must-output-flag` (group A), `p7-must-quiet` (group B), `p6-must-no-pager` (group C).
+- Split now (D2): `p2-must-output-flag` (group A), `p7-must-quiet` (group B), `p6-must-no-pager` (group C).
 - Left alone: every other row in the inventory (KTD1 gives the rule and the per-row reasons).
 - anc's subcommand parser is out of scope. It reads 7 of bun's 27 subcommands and 1 of wrangler's, so
   `bun audit --json  Output in JSON format` stays unread at any depth.
@@ -127,31 +126,31 @@ because they read `--help` before they call it.
 
 ### Open Questions
 
-These go to Brett in one message; each lists what it blocks.
+None. Each of D1 to D4 is decided on the evidence it cites.
 
-- D1. **Spelling-row ids and tier.** Recommended: one SHOULD per split MUST, named `p2-should-output-flag-spelling`,
-  `p7-should-quiet-spelling`, `p6-should-no-pager-spelling`. Alternatives: the same rows at MAY; or one aggregate
-  `p6-may-standard-flag-names` carved out of `p6-may-standard-names`, whose summary already says flag spellings MAY
-  follow `--force`, `--yes`, `--limit`, `--quiet`, `--verbose`. Under flat tier weights the tier does not change a
-  score, but the row count does. A spelling `warn` is half a row, so it lowers any tool scoring above 50. It is a net
-  gain only when the MUST also moves up from `opt_out`; where the MUST already counted a canonical name, it is a net
-  loss: git-cliff 79 → 78 and sqlite-utils 69 → 68, and a tool at 70 can lose its badge on that `warn` alone. P2's row
-  overlaps `p2-should-json-aliases`, which already warns on every sampled tool without a boolean `--json`, so such a
-  tool takes two spelling warns in P2. Per-MUST rows can put three spelling warns on one tool; the aggregate alternative
-  puts at most one. Blocks U1, U4, U5 to U8.
-- D2. **Which MUSTs split now.** Recommended: P2, P7 quiet, and P6 no-pager, as groups A to C; each of B and C moves one
-  sampled tool (curl, bat). Alternative: P2 only. Blocks U5 to U8.
-- D3. **Quiet's and no-pager's read depth.** Recommended: top level only for both, which narrows K2 for these two rows.
-  Reading subcommands for quiet credits docker's `history -q, --quiet  Only show image IDs` and
-  `container ls -q, --quiet  Only display container IDs`, a subcommand's own `--quiet` that selects IDs rather than
-  suppressing noise, while `p6-must-global-flags` asks for a `--quiet` that propagates from the top level. No-pager's
-  gate (#341) reads only the top-level help, and reading the tree for its credit would make every tool whose gate fires
-  without a top-level `--no-pager` pay its whole tree. The alternative follows K2 literally and moves docker 70 to 73.
-  Blocks U5 to U8.
-- D4. **Versions.** Recommended: spec 0.9.0, because a MUST's text changes (spec `CONTRIBUTING.md` § Versioning policy:
-  "MINOR: MUST changes"); anc's next minor; scorecard `schema_version` stays `0.10`, because no field changes shape. The
-  alternative bumps to `0.11` to flag the regrade, as `0.7` did for PR #79 with an unchanged shape, at the cost of a
-  site `SUPPORTED_SCHEMA_VERSIONS` change. Blocks U4's changelog and the release order.
+- D1. **Spelling rows: one SHOULD per split MUST**, named `p2-should-output-flag-spelling`, `p7-should-quiet-spelling`,
+  and `p6-should-no-pager-spelling`. One row per capability states one canonical list, the list U9's guard reads through
+  that capability's constant. The aggregate `p6-may-standard-flag-names` would put three lists in one summary and tie
+  the row to `p6-may-standard-names`, whose audit grades only subcommand verbs. The tier is SHOULD because the
+  non-canonical outcome is `warn`, "behavior present, partially correct" (spec `principles/scoring.md`), which is how an
+  unmet SHOULD reads; under flat tier weights the tier does not change a score. The cost is accepted: a spelling `warn`
+  lowers any tool above 50, so git-cliff goes 79 → 78 (`-x, --context`) and sqlite-utils 69 → 68 (`--nl`), each for a
+  JSON flag an agent has to read to find, which is what K3's row measures. No sampled tool crosses the floor downward,
+  and U10 checks the registry tools at 70 (btm, fzf, vhs). The overlap with `p2-should-json-aliases` stays: that row
+  asks for a boolean `--json` alias and this one for a conventional name on the flag that gives JSON, so a tool with
+  neither misses two conventions.
+- D2. **P2, P7 quiet, and P6 no-pager split now**, as groups A to C. B and C each move one sampled tool, both up (curl
+  75 → 76, bat 82 → 83), and no sampled tool moves down. One spec minor and one registry rescore cover all three, where
+  P2 alone would need a second of each.
+- D3. **Quiet and no-pager read the top level only**, which narrows K2 for these two rows. A subcommand `--quiet` such
+  as docker's `history -q, --quiet  Only show image IDs` selects IDs rather than suppressing noise, so it is a different
+  capability, and `p6-must-global-flags` asks for a `--quiet` that propagates from the top level. No-pager's gate (#341)
+  reads only the top-level help, and reading the tree for its credit would make every gated tool without a top-level
+  `--no-pager` pay its whole tree. docker stays at 70.
+- D4. **Spec 0.9.0, anc's next minor, and scorecard `schema_version` `0.10`.** A MUST's text changes, which the spec's
+  `CONTRIBUTING.md` § Versioning policy makes a minor ("MINOR: MUST changes"). No scorecard field changes shape, and the
+  scorecard already names the rules that graded it in `spec_version`, which becomes 0.9.0. A `0.11` would signal only
+  what `spec_version` already signals, at the cost of a site `SUPPORTED_SCHEMA_VERSIONS` change.
 
 ### Assumptions
 
@@ -219,8 +218,8 @@ row; "leave" means no change. Scored means the behavioral layer, the only layer 
   depends on the machine (R6); `probe_help`'s callers are unchanged. A depth-1 command is expanded only when its help
   ran `Ok`, differs from the top-level help and from its parent's (the echo guard), and its usage block names a command
   placeholder (`<command>`, `COMMAND`, `[command]`, `<subcommand>`, case-insensitive). The usage block is every line
-  from a `usage` heading, in any case and with or without a colon, to the first blank line after its first usage
-  line: gh prints a bare `USAGE` heading over `gh auth <command> [flags]`, cobra prints `rclone config [flags]` and
+  from a `usage` heading, in any case and with or without a colon, to the first blank line after its first usage line:
+  gh prints a bare `USAGE` heading over `gh auth <command> [flags]`, cobra prints `rclone config [flags]` and
   `rclone config [command]` on two lines, and `go help` and `npm help` put a blank line between the heading and the
   usage. The usage block, not the whole help, because a description can name `<command>`. The guard keeps
   `bun run [flags] <file or script>` from receiving `<script> --help`. `should_skip` applies at every level. The walk is
@@ -340,14 +339,14 @@ sqlite-utils, xr) and rejects every other definition that mentions JSON; the tab
 `suppress all output`, `suppresses output`, `suppress … output`, `less output`, `reduce output`, `only print errors`,
 `do not print anything`.
 
-| Help line                                                                                               | Tool                  | Verdict | Why                                                                             |
-| ------------------------------------------------------------------------------------------------------- | --------------------- | ------- | ------------------------------------------------------------------------------- |
-| `-s, --silent  Silent mode`                                                                             | curl 8.23.0           | credits | opens with `silent mode`                                                        |
-| `--silent  Suppress output during installation`                                                         | bun 1.4.5, `x`        | credits | opens with `suppress output` (one level down, unread under D3's recommendation) |
-| `--silent[=true\|false]  Do not print the response body`                                                | gh 2.106.1, `api`     | no      | suppresses the data, not the noise                                              |
-| `-c, --count  This flag suppresses normal output and shows the number of lines …`                       | ripgrep 16.0.0        | no      | opens with `This`                                                               |
-| `--disable-warning=<val>  Silence specific process warnings by code or type`                            | bun 1.4.5             | no      | `silence` is not an opening phrase                                              |
-| `--progress string  Set type of progress output ("auto", "none", "plain", "quiet", "rawjson", "tty") …` | docker 29.8.2, `bake` | no      | opens with `Set`                                                                |
+| Help line                                                                                               | Tool                  | Verdict | Why                                                            |
+| ------------------------------------------------------------------------------------------------------- | --------------------- | ------- | -------------------------------------------------------------- |
+| `-s, --silent  Silent mode`                                                                             | curl 8.23.0           | credits | opens with `silent mode`                                       |
+| `--silent  Suppress output during installation`                                                         | bun 1.4.5, `x`        | credits | opens with `suppress output` (one level down, unread under D3) |
+| `--silent[=true\|false]  Do not print the response body`                                                | gh 2.106.1, `api`     | no      | suppresses the data, not the noise                             |
+| `-c, --count  This flag suppresses normal output and shows the number of lines …`                       | ripgrep 16.0.0        | no      | opens with `This`                                              |
+| `--disable-warning=<val>  Silence specific process warnings by code or type`                            | bun 1.4.5             | no      | `silence` is not an opening phrase                             |
+| `--progress string  Set type of progress output ("auto", "none", "plain", "quiet", "rawjson", "tty") …` | docker 29.8.2, `bake` | no      | opens with `Set`                                               |
 
 **P6, no-pager (group C).** The pager gate is unchanged (#341). Credit phrases, matched anywhere in the description
 because a value flag documents its off value after its purpose: `no pager`, `disable … pager`, `disables … pager`,
@@ -386,7 +385,7 @@ and a `skip` is not one.
 
 ### Registry and spec
 
-Ids below use D1's recommendation and change if Brett picks otherwise.
+Ids below are D1's.
 
 | Group | Spec change (`spec:principles/…`)                                                                                                                                        | New requirement id               | Counter tests (`src/principles/registry.rs`)         |
 | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------- | ---------------------------------------------------- |
@@ -401,9 +400,8 @@ and `coverage/matrix.json` with `anc emit coverage-matrix` (checked by `anc emit
 re-identified (spec-alignment KTD4).
 
 The scorecard shape does not change: a new requirement is one more row in `results`, and `coverage_summary` counts it.
-`SCHEMA_VERSION` stays `0.10` unless D4 says otherwise; `spec_version` becomes the re-vendored tag. Each anc PR's
-`## Changelog` lists the rows that move, under `### Changed` for the capability rows and `### Added` for the spelling
-rows.
+`SCHEMA_VERSION` stays `0.10` (D4); `spec_version` becomes the re-vendored tag. Each anc PR's `## Changelog` lists the
+rows that move, under `### Changed` for the capability rows and `### Added` for the spelling rows.
 
 ### Score impact
 
@@ -441,7 +439,7 @@ definitions naming json meet today's name list two levels down.
 spelling `warn`); bat 82 → 83 (no-pager `warn` → `pass` on `--paging`, spelling `warn`). Every tool that passes quiet
 today gains a quiet spelling `pass`: cargo-binstall 73 → 74, fd 82 → 83, pandoc 73 → 74, and, with group A, deno 67 →
 69, ripgrep 78 → 80, uv 70 → 72; xr 96 → 97 with a no-pager spelling `pass` as well; anc and bird stay. With quiet read
-below the top level (D3's alternative), docker also moves 70 → 73 on subcommand `--quiet` definitions such as
+below the top level (the depth D3 declines), docker also moves 70 → 73 on subcommand `--quiet` definitions such as
 `history -q, --quiet  Only show image IDs`.
 
 **Floor crossings across the registry.** The 97 committed site scorecards are all anc 0.8.0, schema `0.10`;
@@ -516,14 +514,14 @@ flowchart TB
 
 | U-ID | Title                         | Repo, files                                                                                                                                                     | Depends on          |
 | ---- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| U1   | P2 spec text and spelling row | spec: `principles/p2-structured-parseable-output.md`, `principles/flag-names.md`                                                                                | D1                  |
+| U1   | P2 spec text and spelling row | spec: `principles/p2-structured-parseable-output.md`, `principles/flag-names.md`                                                                                | none                |
 | U2   | Bounded help tree             | `src/audits/behavioral/subcommand_help.rs`, `src/runner/help_probe/`                                                                                            | none                |
 | U3   | Capability reader             | `src/audits/behavioral/capability.rs` (new), `output_flags.rs`                                                                                                  | none                |
 | U4   | P2 split                      | `json_output.rs`, `output_flag_spelling.rs`, `src/principles/spec/`, `registry.rs`, `docs/coverage-matrix.md`, `coverage/matrix.json`, `README.md`, `CLAUDE.md` | U1 merged, U2, U3   |
-| U5   | P7 spec text                  | spec: `principles/p7-bounded-high-signal-responses.md`                                                                                                          | D2, D3, U1 merged   |
-| U6   | P7 split                      | `quiet.rs`, `quiet_spelling.rs`, spec re-vendor, registry, matrix                                                                                               | U4, U5 merged, D3   |
-| U7   | P6 spec text                  | spec: `principles/p6-composable-predictable-command-structure.md`, `principles/flag-names.md`                                                                   | D2, D3, U1 merged   |
-| U8   | P6 split                      | `no_pager_behavioral.rs`, `no_pager_spelling.rs`, spec re-vendor, registry, matrix                                                                              | U4, U7 merged, D3   |
+| U5   | P7 spec text                  | spec: `principles/p7-bounded-high-signal-responses.md`                                                                                                          | U1 merged           |
+| U6   | P7 split                      | `quiet.rs`, `quiet_spelling.rs`, spec re-vendor, registry, matrix                                                                                               | U4, U5 merged       |
+| U7   | P6 spec text                  | spec: `principles/p6-composable-predictable-command-structure.md`, `principles/flag-names.md`                                                                   | U1 merged           |
+| U8   | P6 split                      | `no_pager_behavioral.rs`, `no_pager_spelling.rs`, spec re-vendor, registry, matrix                                                                              | U4, U7 merged       |
 | U9   | U20 guard, reshaped           | `src/principles/matrix.rs`, the behavioral audits that credit long names, a test, `.github/pull_request_template.md`                                            | U4                  |
 | U10  | Site sync and rescore         | site (handed to agentnative-site-prime)                                                                                                                         | anc release with U4 |
 
@@ -665,8 +663,8 @@ Waits on: PR A1 merged to spec `dev`.
 
 ### PR BC1: spec, P7 quiet and P6 no-pager
 
-Waits on: PR A1 merged (it carries the `flag-names.md` section this text cites), and D2. When D2 approves only one of
-groups B and C, this PR carries that group's unit alone.
+Waits on: PR A1 merged (it carries the `flag-names.md` section this text cites). It carries U5 and U7, since D2 splits
+both groups.
 
 ### U5. P7 spec text
 
@@ -674,7 +672,7 @@ groups B and C, this PR carries that group's unit alone.
 - **Requirements:** R1, R4, R8.
 - **Files:** `spec:principles/p7-bounded-high-signal-responses.md`.
 - **Approach:** reword `p7-must-quiet` to "an option whose `--help` definition says it suppresses non-essential output,
-  at the depth D3 sets; `--quiet` is the canonical spelling"; add `p7-should-quiet-spelling`.
+  in the top-level help; `--quiet` is the canonical spelling"; add `p7-should-quiet-spelling`.
 - **Test expectation:** none; spec gates apply.
 - **Verification:** curl 8.23.0 gets `pass` on the MUST and `warn` on the spelling in the anc PR's attached run.
 
@@ -683,7 +681,7 @@ groups B and C, this PR carries that group's unit alone.
 - **Goal:** the spec states no-pager's capability MUST and its spelling SHOULD.
 - **Requirements:** R1, R4, R8.
 - **Files:** `spec:principles/p6-composable-predictable-command-structure.md`, `spec:principles/flag-names.md`.
-- **Approach:** reword `p6-must-no-pager` to "it offers an option, at the depth D3 sets, whose definition says it
+- **Approach:** reword `p6-must-no-pager` to "it offers an option in its top-level help whose definition says it
   disables the pager, or respects `PAGER=\"\"`; `--no-pager` is the canonical spelling"; add
   `p6-should-no-pager-spelling`. In `flag-names.md` § Definitions under other names, state the no-pager exception: its
   credit phrases match anywhere in the description, because a value flag documents its off value after its purpose.
@@ -700,8 +698,8 @@ Waits on: PR A2 merged; PR BC1 merged to spec `dev`.
 - **Requirements:** R1, R2, R4, R5; KTD1, KTD3, KTD5.
 - **Files:** `src/audits/behavioral/quiet.rs`, re-vendored spec, `registry.rs`, coverage artifacts.
 - **Approach:** add the quiet constant (references to today's `QUIET_FLAGS` and `QUIET` meaning as canonical names, plus
-  the opening phrases); read the top level only unless D3 says otherwise. The spelling row is its own audit,
-  `p7-quiet-spelling` in `quiet_spelling.rs`, built as U4 builds P2's.
+  the opening phrases); read the top level only (D3). The spelling row is its own audit, `p7-quiet-spelling` in
+  `quiet_spelling.rs`, built as U4 builds P2's.
 - **Test scenarios:** every P7 counter-table row; `-q` still needs its definition; a `--no-quiet` definition does not
   credit.
 - **Verification:** curl 75 → 76; every sampled tool that passes quiet today gains a spelling `pass` and nothing else
@@ -712,8 +710,8 @@ Waits on: PR A2 merged; PR BC1 merged to spec `dev`.
 - **Goal:** `p6-must-no-pager` credits `--paging <when>`, and the spelling row grades `--no-pager`.
 - **Requirements:** R1, R2, R4, R5; KTD1, KTD3, KTD5.
 - **Files:** `src/audits/behavioral/no_pager_behavioral.rs`, re-vendored spec, `registry.rs`, coverage artifacts.
-- **Approach:** keep the gate as #341 left it; add the no-pager constant and its credit phrases, read at the depth D3
-  sets. The spelling row is its own audit, `p6-no-pager-spelling` in `no_pager_spelling.rs`, built as U4 builds P2's,
+- **Approach:** keep the gate as #341 left it; add the no-pager constant and its credit phrases, read at the top level
+  (D3). The spelling row is its own audit, `p6-no-pager-spelling` in `no_pager_spelling.rs`, built as U4 builds P2's,
   and is `n_a` whenever the gate does not fire.
 - **Test scenarios:** every P6 counter-table row; a fixture `--nopager  Do not use a pager` definition credits through
   `do not … pager` and triggers the gate through its description; `MANPAGER` alone still does not trigger it.
@@ -749,7 +747,7 @@ Waits on: PR A2 merged.
 - **Goal:** anc.dev shows the new rows and the rescored registry.
 - **Requirements:** R8.
 - **Files:** none in this repo; agentnative-site-prime owns `site:scripts/sync-spec.sh`,
-  `site:scripts/sync-coverage-matrix.sh`, the registry rescore, and `SUPPORTED_SCHEMA_VERSIONS` if D4 bumps the schema.
+  `site:scripts/sync-coverage-matrix.sh`, and the registry rescore; D4 leaves `SUPPORTED_SCHEMA_VERSIONS` alone.
 - **Approach:** hand off by `SendMessage` once anc releases with U4: the spec tag, the anc version, the new ids, the
   expected crossings (gh up), and the tools to check at 69 and 70. The order on the site: vendor the spec tag first,
   then the coverage matrix, then commit the rescored scorecards, so no page renders a row id its vendored spec lacks.
@@ -1206,6 +1204,8 @@ From the eng review:
   applicability uses the prose `{if: …}` form and leaves `CHANGELOG.md` to the release; the `--quiet` edit to
   `p6-may-standard-names` is dropped. Not applied: adding the eight registry tools at 69 and 70 to the pre-release
   sample (U10 checks them at rescore).
+- 2026-12-11: D1 to D4 decided by agentnative-cli-prime from the evidence in Open Questions: per-MUST SHOULD spelling
+  rows, all three groups split, quiet and no-pager at the top level, spec 0.9.0 with `schema_version` `0.10`.
 
 ## GSTACK REVIEW REPORT
 
@@ -1221,8 +1221,4 @@ From the eng review:
 - **VERDICT:** DX CLEARED. Eng Review logs ISSUES OPEN because it found 12 issues; each is applied in this plan, none is
   unresolved, and no critical gap remains. Eng review required by the report rule until a clean run.
 
-**UNRESOLVED DECISIONS:** none raised by this review; the plan's own open questions wait on Brett through
-agentnative-cli-prime:
-
-- D1 spelling-row ids and tier, D2 which MUSTs split now, D3 quiet's and no-pager's read depth, D4 versions (Open
-  Questions)
+**UNRESOLVED DECISIONS:** none; D1 to D4 are decided (Open Questions).

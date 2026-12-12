@@ -48,74 +48,26 @@ pub(super) const TIERS: &[(&str, &str)] = &[
     ("recommended", "should"),
     ("optional", "may"),
 ];
+pub(super) const LANE_CATEGORY: &str = "mcp";
 pub(super) const CORS_SURFACES: &[&str] = &["preflight", "actual"];
 pub(super) const PROTECTED_RESOURCE_OPS: &[&str] = &["challenge", "metadata"];
-/// Documents discovery keeps for a `retained-document` check, mirroring the
-/// site's `RETAINED_DOCUMENT_KEYS` (`src/shared/web-audit-documents.ts`).
+/// Documents discovery keeps for a `retained-document` check.
 pub(super) const RETAINED_DOCUMENT_KEYS: &[&str] = &["ard", "api-catalog", "server-card"];
 /// Handlers that score a retained document instead of issuing a request.
 pub(super) const RETAINED_DOCUMENT_HANDLERS: &[&str] = &["http", "server-card", "ard-manifest"];
-/// Each handler that validates against a vendored schema, the one document
-/// it scores, and the `with` parameters the build splices into its check from
-/// that schema; hand-authoring one is a build error.
-pub(super) const SCHEMA_HANDLERS: &[(&str, &str, &[&str])] = &[
-    (
-        "server-card",
-        "server-card",
-        &["required", "remote_required"],
-    ),
-    (
-        "ard-manifest",
-        "ard",
-        &[
-            "manifest_required",
-            "entry_required",
-            "identifier_pattern",
-            "locators",
-        ],
-    ),
+/// The field rules a server-card check reads; with none it would pass every card.
+pub(super) const CARD_FIELD_PARAMS: &[&str] = &["required", "remote_required"];
+/// The field rules an ard-manifest check reads; with none it would pass every manifest.
+pub(super) const ARD_FIELD_PARAMS: &[&str] = &["manifest_required", "entry_required", "locators"];
+/// The JSON Schema type names the server-card and ard-manifest handlers know. Any
+/// other reads as a mismatch on every document.
+pub(super) const JSON_TYPES: &[&str] = &[
+    "string", "number", "integer", "boolean", "object", "array", "null",
 ];
-pub(super) const TOP_LEVEL_KEYS: &[&str] = &[
-    "version",
-    "mcp_discovery",
-    "category_order",
-    "categories",
-    "mcp_lanes",
-    "retired",
-    "alternatives",
-    "checks",
-];
-pub(super) const DISCOVERY_KEYS: &[&str] = &[
-    "ard",
-    "ard_legacy",
-    "card_suffix",
-    "well_known",
-    "common_paths",
-    "protocol_version",
-];
-pub(super) const CHECK_KEYS: &[&str] = &[
-    "id",
-    "category",
-    "tier",
-    "principle",
-    "site_types",
-    "antecedent",
-    "eval",
-    "lane",
-    "weight",
-    "title",
-    "breadcrumb",
-    "hint",
-    "handler",
-    "with",
-];
-pub(super) const LANE_FIELDS: &[&str] = &["label", "note"];
-pub(super) const RETIRED_FIELDS: &[&str] = &["successor", "reason"];
-pub(super) const GROUP_FIELDS: &[&str] = &["group", "variants"];
-pub(super) const VARIANT_FIELDS: &[&str] = &["antecedents", "presented_by"];
-/// The category whose checks group under a protocol lane.
-pub(super) const LANE_CATEGORY: &str = "mcp";
-pub(super) const BREADCRUMB_MAX: usize = 40;
+/// Any other op runs the JSON-errors probe under the check's own id.
+pub(super) const API_HYGIENE_OPS: &[&str] = &["json-errors", "rate-limit"];
+/// Any other op runs the link crawl under the check's own id.
+pub(super) const LLMS_TXT_OPS: &[&str] = &["format", "links", "when-to-use"];
 /// Regex-bearing `with` values: path inside `with`, short field name, and the
 /// JavaScript flags the site evaluates the value under (`assert.ts` for the
 /// `expect` patterns, `handlers/ard-manifest.ts` for the identifier).

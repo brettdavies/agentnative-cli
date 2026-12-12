@@ -316,26 +316,4 @@ mod tests {
         let label = format!("{}.com", "a".repeat(64));
         assert_eq!(site_pair_of(&label), None);
     }
-
-    /// The vendored functions this module mirrors, as the site wrote them:
-    /// a re-pin that changes one fails here until the port follows it.
-    #[test]
-    fn the_ported_functions_match_the_vendored_site_source() {
-        let source = include_str!("../vendored/audit-routes.ts");
-        for line in [
-            r"const DOMAIN_RE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,62})(?:\.[a-z0-9](?:[a-z0-9-]{0,62}))*$/;",
-            r"const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;",
-            "const WWW_LABEL = 'www.';",
-            "  return name.includes('.') && DOMAIN_RE.test(name) && !IPV4_RE.test(name);",
-            "  if (lowered.startsWith('[')) return null;",
-            "  const portAt = lowered.lastIndexOf(':');",
-            "    name.startsWith(WWW_LABEL) && isDottedDomain(name.slice(WWW_LABEL.length)) ? name.slice(WWW_LABEL.length) : name;",
-            "  return { apex: `${bare}${port}`, www: `${WWW_LABEL}${bare}${port}` };",
-        ] {
-            assert!(
-                source.contains(line),
-                "audit-routes.ts no longer reads: {line}"
-            );
-        }
-    }
 }

@@ -24,8 +24,8 @@ use crate::web_audit::pattern::fixed;
 use crate::web_audit::registry::WebCheck;
 use crate::web_audit::scorecard::EvidenceItem;
 
-const MAX_AUTHORIZATION_SERVERS: usize = 8;
-const MAX_URL_LENGTH: usize = 2048;
+use crate::web_audit::registry::MAX_AUTHORIZATION_SERVERS;
+use crate::web_audit::registry::MAX_URL_LENGTH;
 
 static BEARER_CHALLENGE: LazyLock<Regex> = LazyLock::new(|| fixed(r"(?i)(?:^|,)\s*bearer(?:\s|$)"));
 
@@ -182,6 +182,7 @@ pub fn run_protected_resource(check: &WebCheck, ctx: &HandlerContext) -> ProbeOu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::web_audit::registry::EVIDENCE_VALUE_LENGTH;
 
     #[test]
     fn shown_percent_encodes_everything_outside_a_url_and_cuts_long_values() {
@@ -191,8 +192,11 @@ mod tests {
         );
         assert_eq!(shown(&json!("<b>é\n")), "%3Cb%3E%C3%A9%0A");
         assert_eq!(shown(&json!(7)), "7");
-        let long = "a".repeat(250);
-        assert_eq!(shown(&json!(long)), format!("{}...", "a".repeat(200)));
+        let long = "a".repeat(EVIDENCE_VALUE_LENGTH + 50);
+        assert_eq!(
+            shown(&json!(long)),
+            format!("{}...", "a".repeat(EVIDENCE_VALUE_LENGTH))
+        );
     }
 
     #[test]

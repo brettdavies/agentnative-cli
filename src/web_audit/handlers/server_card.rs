@@ -7,7 +7,7 @@
 //! discovery to read; any other card is held to SEP-2127 and passes when it
 //! carries every field the extension schema requires, at its top level and
 //! in each `remotes[]` item, with the JSON type the schema gives. The field
-//! lists arrive in `with`, spliced from the vendored schema at build.
+//! lists arrive in `with`, from the site's `registry.json`.
 
 use serde_json::{Value, json};
 
@@ -191,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn the_vendored_check_reads_the_schema_lists_the_build_spliced() {
+    fn the_vendored_check_carries_the_schema_field_lists() {
         let check = crate::web_audit::registry::check_by_id("mcp-server-card").unwrap();
         let w = ServerCardWith::parse(check.with_json);
         assert_eq!(w.retained, "server-card");

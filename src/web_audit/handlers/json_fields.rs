@@ -1,6 +1,6 @@
 //! Required-field checks shared by the handlers that validate a document
-//! against field lists the build reads from a vendored JSON Schema, a
-//! mirror of the site's `handlers/json-fields.ts`.
+//! against the field lists a check's `with` carries in the site's
+//! `registry.json`, a mirror of the site's `handlers/json-fields.ts`.
 
 use serde_json::Value;
 

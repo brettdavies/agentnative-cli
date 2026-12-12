@@ -3,11 +3,7 @@
 //! hold tens of thousands of list items, and the row's evidence is stored and
 //! served on every surface.
 
-/// How many items of a site-supplied list a row's evidence names.
-pub const EVIDENCE_LIST_LIMIT: usize = 5;
-/// The length, in UTF-16 units as JavaScript counts it, a site-supplied value
-/// is cut at.
-pub const EVIDENCE_VALUE_LENGTH: usize = 200;
+pub use crate::web_audit::registry::{EVIDENCE_LIST_LIMIT, EVIDENCE_VALUE_LENGTH};
 
 /// The first few of `items`, then a count of the rest.
 pub fn first_few(items: &[String]) -> Vec<String> {

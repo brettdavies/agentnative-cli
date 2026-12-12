@@ -389,5 +389,39 @@ mod tests {
         settled.dedup();
         assert_eq!(settled, [(Outcome::BudgetExceeded, Some("slice"))]);
         assert!(transport.requests().is_empty());
+        assert!(result.requested.is_empty(), "{:?}", result.requested);
+    }
+
+    /// The slice records the URL of each GET it sends, the counterpart of the
+    /// site's request evidence, which the stored trail reads.
+    #[test]
+    fn the_result_names_every_url_the_slice_sent_a_get_to() {
+        let transport = Arc::new(MockTransport::new(
+            vec![],
+            MockResponse::ok(200, &[], b"{}"),
+        ));
+        let fetch = FetchHandle::new(transport.clone(), Arc::new(PublicResolver), "anc-test/0");
+        let now = Instant::now();
+        let mut session = open_follow(FollowInput {
+            base: "https://example.com/",
+            enabled: true,
+            entry_endpoint_declared: false,
+            discovery: &MCP_DISCOVERY,
+            fetch: &fetch,
+            target_locality: None,
+            timeout: Duration::from_secs(2),
+            deadline: now + Duration::from_secs(20),
+            opened: now,
+        });
+        session.settle(&[declared(Kind::McpEndpoint, "https://mcp.test/mcp")]);
+        let sent: HashSet<String> = transport.requests().iter().map(|r| r.url.clone()).collect();
+        let result = session.result();
+        assert!(!sent.is_empty());
+        assert_eq!(result.requested, sent);
+        assert!(
+            result.requested.contains("https://mcp.test/mcp"),
+            "{:?}",
+            result.requested
+        );
     }
 }

@@ -33,3 +33,20 @@ pub fn cut_value(text: &str) -> String {
     }
     text.to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn items(n: usize) -> Vec<String> {
+        (1..=n).map(|i| format!("i{i}")).collect()
+    }
+
+    #[test]
+    fn a_list_of_five_is_named_whole_and_a_sixth_item_is_counted() {
+        assert_eq!(first_few(&items(5)), items(5));
+        let mut six = items(5);
+        six.push("and 1 more".to_string());
+        assert_eq!(first_few(&items(6)), six);
+    }
+}

@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use agentnative::web_audit::engine::{RunOutcome, RunReport};
 use agentnative::web_audit::handlers::default_handlers;
-use agentnative::web_audit::scorecard::{NaReason, ScorecardStatus};
+use agentnative::web_audit::scorecard::{NaReason, ScorecardStatus, to_wire_json};
 use common::corpus::{
     Case, Exchange, Recorded, RecordedRequest, load_cases, replay_on, transport_for,
 };
@@ -156,4 +156,61 @@ fn a_folded_pair_takes_an_endpoint_on_its_other_host_as_its_own() {
         .find(|r| r.check.id == "mcp-initialize")
         .expect("an mcp-initialize row");
     assert_eq!(initialize.status, ScorecardStatus::Pass, "{initialize:?}");
+}
+
+/// Past five entries that were neither followed, requested, nor named by a
+/// row, the stored trail stops and the scorecard counts the rest, right
+/// after the trail. The api-catalog here anchors six more `http` hosts,
+/// none requested; the trail lists a catalog's anchors before its
+/// descriptions, as the site's `api-anchor-hosts` golden does.
+#[test]
+fn a_trail_past_five_unnamed_entries_is_stored_short_and_counts_the_rest() {
+    let mut case = case("follow-http-declarations");
+    let catalog = "https://example.com/.well-known/api-catalog";
+    let mut linkset = vec![serde_json::json!({
+        "anchor": "http://api.example.net/",
+        "service-desc": [{"href": "http://api.example.net/openapi.json", "type": "application/openapi+json"}]
+    })];
+    linkset.extend(
+        (1..=6).map(|i| serde_json::json!({"anchor": format!("http://api{i}.example.net/")})),
+    );
+    let exchange = case
+        .scenario
+        .exchanges
+        .iter_mut()
+        .find(|e| e.request.url == catalog)
+        .expect("the api-catalog exchange");
+    let Recorded::Response { body, .. } = &mut exchange.response else {
+        panic!("the api-catalog answers");
+    };
+    *body = serde_json::json!({ "linkset": linkset }).to_string();
+
+    let transport = transport_for(&case.scenario);
+    let report = complete(replay_on(
+        &case.scenario,
+        Arc::new(default_handlers()),
+        transport,
+    ));
+    let kept: Vec<&str> = report
+        .scorecard
+        .declared_hosts
+        .iter()
+        .map(|e| e.get("url").and_then(Value::as_str).unwrap_or_default())
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            "https://mcp.example.org/mcp",
+            "http://mcp.example.net/mcp",
+            "http://api.example.net/",
+            "http://api1.example.net/",
+            "http://api2.example.net/",
+            "http://api3.example.net/",
+        ]
+    );
+    assert_eq!(report.scorecard.declared_hosts_omitted, Some(4));
+    let wire: Value = serde_json::from_str(&to_wire_json(&report.scorecard)).unwrap();
+    let keys: Vec<&String> = wire.as_object().unwrap().keys().collect();
+    let trail = keys.iter().position(|k| *k == "declared_hosts").unwrap();
+    assert_eq!(keys[trail + 1], "declared_hosts_omitted");
 }

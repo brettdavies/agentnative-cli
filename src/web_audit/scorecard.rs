@@ -372,7 +372,7 @@ pub struct WebScorecard {
     pub follow_declarations: bool,
     /// The declared-hosts trail, one entry per declared host considered.
     pub declared_hosts: Vec<EvidenceItem>,
-    /// How many declared hosts the trail leaves out; absent when it lists
+    /// How many declared entries the trail leaves out; absent when it lists
     /// them all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared_hosts_omitted: Option<usize>,

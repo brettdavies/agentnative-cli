@@ -1055,7 +1055,7 @@
       "tier": "recommended",
       "principle": "P7",
       "status": "absent",
-      "evidence": "https://example.com/robots.txt -> 200 (body no match /^\\s*Content-Signal:\\s*(ai-train|search|ai-input)/)",
+      "evidence": "https://example.com/robots.txt -> 200 (body no match /^\\s*Content-Signal:\\s*(/\\S*[ \\t]+)?(ai-train|search|ai-input)/)",
       "hosts": [
         {
           "host": "example.com"

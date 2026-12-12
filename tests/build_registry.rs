@@ -278,10 +278,10 @@ fn vendored_remediation_is_one_to_one() {
     let has = |id: &str| rem.iter().any(|r| r.id == id);
     assert!(ids.iter().all(|id| has(id)), "every check has an entry");
     assert!(
-        has("well-known-mcp-card") && !has("ai-catalog"),
-        "a retired id keeps its own entry unless its fix page redirects to its successor's"
+        !has("well-known-mcp-card") && !has("ai-catalog"),
+        "a retired id whose fix page redirects to its successor's has no entry"
     );
-    assert_eq!(rem.len(), ids.len() + 1);
+    assert_eq!(rem.len(), ids.len());
 }
 
 #[test]

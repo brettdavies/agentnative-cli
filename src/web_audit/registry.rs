@@ -291,11 +291,11 @@ mod tests {
     #[test]
     fn remediation_is_one_to_one_and_sorted() {
         assert!(
-            remediation_for("well-known-mcp-card").is_some()
+            remediation_for("well-known-mcp-card").is_none()
                 && remediation_for("ai-catalog").is_none(),
-            "a retired id keeps its own entry unless anc.dev redirects its fix page to its successor's"
+            "a retired id whose fix page anc.dev redirects to its successor's has no entry"
         );
-        assert_eq!(REMEDIATION.len(), CHECKS.len() + 1);
+        assert_eq!(REMEDIATION.len(), CHECKS.len());
         for c in CHECKS {
             let r = remediation_for(c.id).unwrap_or_else(|| panic!("{}: no remediation", c.id));
             assert!(!r.goal.is_empty() && !r.fix.is_empty());

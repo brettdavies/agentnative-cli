@@ -274,16 +274,6 @@ remediation:
       - { label: SEP-2127, url: "https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2127" }
       - { label: Server card discovery, url: "https://github.com/modelcontextprotocol/experimental-ext-server-card/blob/main/docs/discovery.md" }
       - { label: ARD v0.91, url: "https://github.com/ards-project/ard-spec/blob/main/spec/ard.md" }
-  well-known-mcp-card:
-    title: A .well-known MCP server card is published
-    goal: Publish a SEP-2127 server card for your MCP server and list it in your ARD manifest
-    fix: |
-      This check is retired in favor of `mcp-server-card`, which scores the server card. Serve a SEP-2127 card at
-      `<endpoint>/server-card` carrying `$schema`, `name`, `version`, `description`, and `remotes` (each
-      with `type` and `url`), and list it in `/.well-known/ard.json`. The SEP-1649 path,
-      `/.well-known/mcp/server-card.json`, is the legacy location.
-    resources:
-      - { label: SEP-2127, url: "https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2127" }
   mcp-card-legacy-aliases:
     title: Legacy MCP card paths redirect to the canonical card
     goal: Point every legacy MCP card path at the canonical card instead of serving its own copy
@@ -515,16 +505,37 @@ remediation:
     title: /robots.txt present
     goal: Publish robots.txt and state your crawl policy explicitly
     fix: |
-      Publish a `robots.txt`. Declare your crawl and AI-usage policy explicitly rather than leaving
-      it to inference. An absent `robots.txt` is ambiguous; a present one is a clear signal.
+      A missing or broken `robots.txt` leaves crawlers to follow the defaults in RFC 9309. A `404` lets a
+      crawler fetch every URL. A `500` or `503` means it MUST assume everything is disallowed, so one broken
+      route stops crawling of the whole site. An HTML app shell served with `200` looks present and states no
+      rules.
+
+      A site SHOULD publish the file, and RFC 9309 says it MUST be served at `/robots.txt` as UTF-8
+      `text/plain`. Four lines make a working policy: `User-agent: *` opens a group for every crawler,
+      `Disallow: /admin/` closes one path prefix, `Allow: /` permits the rest, and
+      `Sitemap: https://example.com/sitemap.xml` names your sitemap. The file is a request, not access
+      control: put private content behind authentication.
+
+      Verify with `curl -i https://example.com/robots.txt` and expect `200`, `text/plain`, and your rules.
+      The AI-crawler and content-signal checks read `n_a` until this one passes.
     resources:
       - { label: RFC 9309, url: "https://www.rfc-editor.org/rfc/rfc9309" }
   sitemap:
     title: /sitemap.xml present
     goal: Publish sitemap.xml so agents can enumerate your content URLs
     fix: |
-      Publish a `sitemap.xml` so crawlers and agents can enumerate your content URLs instead of
-      discovering them by following links. Keep it generated so it stays current.
+      Without a sitemap, an agent finds pages only by following links. It never reaches a page that nothing
+      links to, or one linked only after JavaScript runs.
+
+      A site MAY publish the full list at `/sitemap.xml` in the sitemaps.org XML format:
+      `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.com/docs</loc><lastmod>2026-01-15</lastmod></url></urlset>`.
+      Each `<loc>` is an absolute URL on the same host, and `<lastmod>` is the day that page changed, not the
+      day the file was built. One file holds at most 50,000 URLs and 50 MB; past that, serve a sitemap index
+      at `/sitemap.xml` that lists the parts. Generate it on every deploy, and name it in `robots.txt` with a
+      `Sitemap:` line.
+
+      Verify with `curl -i https://example.com/sitemap.xml` and expect `200` and XML, not your app's HTML.
+      The audit requests that exact path, so a sitemap published only elsewhere does not count.
     resources:
       - { label: sitemaps.org, url: "https://www.sitemaps.org/protocol.html" }
   robots-ai-rules:
@@ -540,9 +551,20 @@ remediation:
     title: robots.txt declares Content-Signal preferences
     goal: Declare Content-Signal AI-usage preferences in robots.txt
     fix: |
-      Add `Content-Signal` directives to `robots.txt` (contentsignals.org): `ai-train`, `search`,
-      and `ai-input` set to `yes` or `no`. They express usage preferences at a finer grain than a
-      blanket allow/deny.
+      `Allow` and `Disallow` say whether a crawler may fetch a page, not what it may do with the page
+      afterwards. A site that wants to appear in search but stay out of model training cannot say so with
+      them.
+
+      A site SHOULD add a Content Signals line inside its `User-agent: *` group in `robots.txt`:
+      `Content-Signal: search=yes, ai-input=yes, ai-train=no`. `search` covers indexing a page and showing
+      links and short excerpts, without AI-written summaries. `ai-input` covers feeding it to a model, as in
+      retrieval or a generated answer. `ai-train` covers training or fine-tuning. `yes` allows a use, `no`
+      refuses it, and an omitted signal says nothing either way. A crawler can ignore the line, so it does not
+      replace access control.
+
+      Verify with `curl -s https://example.com/robots.txt` and look for the line. The audit needs `search`,
+      `ai-input`, or `ai-train` after the colon, or after a path that limits the line to part of the site, as in
+      `Content-Signal: /blog/ ai-train=no`.
     resources:
       - { label: contentsignals.org, url: "https://contentsignals.org/" }
   security-txt:

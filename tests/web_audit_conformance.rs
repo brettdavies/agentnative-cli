@@ -66,7 +66,7 @@ fn golden_text(name: &str) -> String {
 #[test]
 fn every_corpus_scenario_reproduces_the_site_scorecard_or_is_ledgered() {
     let cases = load_cases();
-    assert_eq!(cases.len(), 149, "corpus scenarios (bump deliberately)");
+    assert_eq!(cases.len(), 151, "corpus scenarios (bump deliberately)");
     let unreachable = cases
         .iter()
         .filter(|c| matches!(c.golden, Golden::Unreachable(_)))

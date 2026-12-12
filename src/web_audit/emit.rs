@@ -191,7 +191,6 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::web_audit::registry::RETIRED_CHECKS;
 
     #[test]
     fn the_checks_document_lists_every_registry_id_in_order() {
@@ -237,16 +236,7 @@ mod tests {
             .iter()
             .map(|e| e["check_id"].as_str().unwrap())
             .collect();
-        let mut registry: Vec<&str> = CHECKS
-            .iter()
-            .map(|c| c.id)
-            .chain(["well-known-mcp-card"])
-            .collect();
-        assert!(
-            RETIRED_CHECKS
-                .iter()
-                .any(|(id, _)| *id == "well-known-mcp-card")
-        );
+        let mut registry: Vec<&str> = CHECKS.iter().map(|c| c.id).collect();
         ids.sort_unstable();
         registry.sort_unstable();
         assert_eq!(ids, registry);

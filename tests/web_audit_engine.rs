@@ -890,9 +890,33 @@ enum Stall {
     Trickle,
 }
 
+/// One request a stalled run sent: its URL, its timeout, and when it went out.
+#[derive(Clone)]
+struct Sent {
+    url: String,
+    timeout: Duration,
+    issued: Duration,
+}
+
+impl std::fmt::Debug for Sent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let path = self.url.rsplit('/').next().unwrap_or(&self.url);
+        write!(f, "{path} at {:?} for {:?}", self.issued, self.timeout)
+    }
+}
+
+/// How long the stalled site takes to serve its root page. The probe waves after it go
+/// out a full 200 ms per-check timeout apart, because each stalled probe holds its whole
+/// timeout, so the root's delay sets where they fall: the third lands near 575 ms, inside
+/// the last 200 ms before the 700 ms deadline, where the engine cuts a request's timeout
+/// to what is left, with about 75 ms of slack on either side for the runner's timing.
+/// With no delay the fourth wave started near 650 ms on Linux and after 700 ms on macOS.
+const ROOT_DELAY: Duration = Duration::from_millis(150);
+
 struct StallTransport {
     mode: Stall,
-    seen: Mutex<Vec<(String, Duration)>>,
+    started: Instant,
+    seen: Mutex<Vec<Sent>>,
 }
 
 struct TrickleBody {
@@ -916,12 +940,14 @@ impl Read for TrickleBody {
 
 impl Transport for StallTransport {
     fn send(&self, request: &Request) -> Result<Response, TransportError> {
-        self.seen
-            .lock()
-            .unwrap()
-            .push((request.url.clone(), request.timeout));
+        self.seen.lock().unwrap().push(Sent {
+            url: request.url.clone(),
+            timeout: request.timeout,
+            issued: self.started.elapsed(),
+        });
         let path = url::Url::parse(&request.url).unwrap().path().to_string();
         if path == "/" {
+            thread::sleep(ROOT_DELAY.min(request.timeout));
             return Ok(Response {
                 status: 200,
                 headers: Headers::from_pairs([("content-type", "text/html")]),
@@ -956,15 +982,16 @@ impl Transport for StallTransport {
     }
 }
 
-fn run_stalled(mode: Stall) -> (Box<RunReport>, Duration, Vec<(String, Duration)>) {
+fn run_stalled(mode: Stall) -> (Box<RunReport>, Duration, Vec<Sent>) {
+    let started = Instant::now();
     let transport = Arc::new(StallTransport {
         mode,
+        started,
         seen: Mutex::new(Vec::new()),
     });
     let mut input = input(transport.clone(), stand_in_handlers());
     input.per_check_timeout = Duration::from_millis(200);
     input.per_audit_deadline = Duration::from_millis(700);
-    let started = Instant::now();
     let report = complete(run_web_audit(input));
     let elapsed = started.elapsed();
     let seen = transport.seen.lock().unwrap().clone();
@@ -989,15 +1016,18 @@ fn a_tarpit_that_honors_timeouts_ends_inside_the_deadline_with_shortened_late_re
     assert_eq!(report.results.len(), CHECKS.len());
     assert!(!report.complete);
     assert!(deadline_skips(&report) > 0);
-    let probes: Vec<&(String, Duration)> = seen
-        .iter()
-        .filter(|(u, _)| u.contains("__probe/"))
-        .collect();
-    assert!(probes.iter().all(|(_, t)| *t <= Duration::from_millis(200)));
+    let probes: Vec<&Sent> = seen.iter().filter(|s| s.url.contains("__probe/")).collect();
     assert!(
-        probes.iter().any(|(_, t)| *t < Duration::from_millis(200)),
-        "no request carried a shortened timeout: {:?}",
-        probes.iter().map(|(_, t)| t).collect::<Vec<_>>()
+        probes
+            .iter()
+            .all(|s| s.timeout <= Duration::from_millis(200)),
+        "{seen:?}"
+    );
+    assert!(
+        probes
+            .iter()
+            .any(|s| s.timeout < Duration::from_millis(200)),
+        "no request carried a shortened timeout: {seen:?}"
     );
     assert_eq!(row(&report, "robots").status, ScorecardStatus::Error);
 }
@@ -1028,11 +1058,13 @@ fn a_slow_loris_body_ends_inside_the_deadline() {
     assert_eq!(report.results.len(), CHECKS.len());
     assert!(!report.complete);
     assert!(deadline_skips(&report) > 0);
-    let probes: Vec<&(String, Duration)> = seen
-        .iter()
-        .filter(|(u, _)| u.contains("__probe/"))
-        .collect();
-    assert!(probes.iter().any(|(_, t)| *t < Duration::from_millis(200)));
+    let probes: Vec<&Sent> = seen.iter().filter(|s| s.url.contains("__probe/")).collect();
+    assert!(
+        probes
+            .iter()
+            .any(|s| s.timeout < Duration::from_millis(200)),
+        "no request carried a shortened timeout: {seen:?}"
+    );
     assert_eq!(row(&report, "robots").status, ScorecardStatus::Error);
 }
 

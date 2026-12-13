@@ -6,6 +6,7 @@
 
 mod common;
 
+use agentnative::web_audit::registry::RETIRED_CHECKS;
 use common::web_cli::{anc, fixture_site, host_of, plaintext_site, stderr_of, stdout_of};
 use serde_json::Value;
 
@@ -166,10 +167,8 @@ fn an_invalid_target_and_an_unknown_check_fail_before_any_connection() {
 #[test]
 fn a_retired_check_id_names_its_successor_before_any_connection() {
     let server = fixture_site();
-    for (retired, successor) in [
-        ("ai-catalog", "ard"),
-        ("well-known-mcp-card", "mcp-server-card"),
-    ] {
+    assert!(!RETIRED_CHECKS.is_empty(), "the registry retires no check");
+    for &(retired, successor) in RETIRED_CHECKS {
         let assert = anc()
             .args(["web", &host_of(&server), "--check", retired])
             .assert()

@@ -247,16 +247,18 @@ mod tests {
             ..plain
         };
         assert_eq!(
-            advisory_note(&advised, Some("https://x.test/mcp/?a=1")).as_deref(),
-            Some(
-                "Superseded shape (SEP-1649). SEP-2127 moves the card to https://x.test/mcp/server-card, listed in /.well-known/ard.json."
-            )
+            advisory_note(&advised, Some("https://x.test/mcp/?a=1")),
+            Some(format!(
+                "Superseded shape (SEP-1649). SEP-2127 moves the card to https://x.test/mcp{}, listed in {}.",
+                MCP_DISCOVERY.card_suffix, MCP_DISCOVERY.ard
+            ))
         );
         assert_eq!(
-            advisory_note(&advised, None).as_deref(),
-            Some(
-                "Superseded shape (SEP-1649). SEP-2127 moves the card to <endpoint>/server-card, listed in /.well-known/ard.json."
-            )
+            advisory_note(&advised, None),
+            Some(format!(
+                "Superseded shape (SEP-1649). SEP-2127 moves the card to <endpoint>{}, listed in {}.",
+                MCP_DISCOVERY.card_suffix, MCP_DISCOVERY.ard
+            ))
         );
     }
 
@@ -267,10 +269,11 @@ mod tests {
             ..row("ard", WebCheckKeyword::May, ScorecardStatus::Pass)
         };
         assert_eq!(
-            advisory_note(&legacy, None).as_deref(),
-            Some(
-                "Found only at the legacy location. ARD v0.91 publishes the manifest at /.well-known/ard.json, where every ARD consumer looks."
-            )
+            advisory_note(&legacy, None),
+            Some(format!(
+                "Found only at the legacy location. ARD v0.91 publishes the manifest at {}, where every ARD consumer looks.",
+                MCP_DISCOVERY.ard
+            ))
         );
         let short = ResultRow {
             advisory: Some(RowAdvisory::RepresentativeQueries),

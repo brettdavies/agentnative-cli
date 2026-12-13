@@ -482,16 +482,16 @@ User-Agent because that is what they measure.
 
 The audit contacts the target, its `www.` or bare sibling, the hosts the target declares, and, for a public target, two
 public DNS-over-HTTPS resolvers (`cloudflare-dns.com` and `dns.google`), which receive the target's hostname; nothing
-else. A declared host is one the target's discovery documents name off the audited site: an MCP endpoint a server card or the ARD
-manifest names, a card document the manifest lists by URL, an API host or description the api-catalog anchors, or where
-the target's MCP path redirects its POSTs. An MCP endpoint on a declared host gets GETs for the documents that could
-confirm it (a card at `<endpoint>/server-card`, its host's ARD manifest at `/.well-known/ard.json` or the legacy
-`/.well-known/ai-catalog.json`, RFC 9728 protected-resource metadata) and receives wire probes only after one of those
-documents on its own host names that exact endpoint; a POST is never re-sent off the audited site. Following stops at
-the host, request, and time limits the site publishes, takes at most one redirect hop per declared URL, and never reaches
-a host of another class than the target's. The scorecard's `declared_hosts` trail records how each declared URL was
-treated. `--no-follow` leaves every declared host unrequested: rows that depend on a declared host then report `n_a`
-(`follow-disabled`). It does not stop the sibling request below, or the fold.
+else. A declared host is one the target's discovery documents name off the audited site: an MCP endpoint a server card
+or the ARD manifest names, a card document the manifest lists by URL, an API host or description the api-catalog
+anchors, or where the target's MCP path redirects its POSTs. An MCP endpoint on a declared host gets GETs for the
+documents that could confirm it (a card at `<endpoint>/server-card`, its host's ARD manifest at `/.well-known/ard.json`
+or the legacy `/.well-known/ai-catalog.json`, RFC 9728 protected-resource metadata) and receives wire probes only after
+one of those documents on its own host names that exact endpoint; a POST is never re-sent off the audited site.
+Following stops at the host, request, and time limits the site publishes, takes at most one redirect hop per declared
+URL, and never reaches a host of another class than the target's. The scorecard's `declared_hosts` trail records how
+each declared URL was treated. `--no-follow` leaves every declared host unrequested: rows that depend on a declared host
+then report `n_a` (`follow-disabled`). It does not stop the sibling request below, or the fold.
 
 A target whose host is a dotted domain name, over https, has a sibling: `www.example.com` for `example.com`, and
 `example.com` for `www.example.com`. The audit asks the sibling for its root once, with one GET that reads only the

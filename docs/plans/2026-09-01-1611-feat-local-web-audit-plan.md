@@ -1541,14 +1541,17 @@ stateDiagram-v2
      release, so the `dev` push trigger is the one that works before then and the other two take over after. A run with
      nothing to bump exits at once, and merging a bump PR ends in a no-op run. Every trigger checks out `dev` explicitly
      (`ref: dev`), since a `schedule` run starts from `main`, whose pin is the last release's.
-  2. **Script.** `scripts/web-audit-bump.sh` (with `--dry-run`) resolves site `dev` HEAD, runs
-     `sync-web-audit.sh --pin`, and exits 0 with "nothing to bump" when no vendored file changed. A site commit that
-     leaves the contract alone therefore moves nothing. The one exception: a pin that is not a commit on site `dev`
-     always bumps, even with identical bytes, because squash-merging a site PR the stack pinned by head SHA gives the
-     same contract a new commit, and otherwise the pin stays off `dev` with no PR to move it. When `bot/web-audit-bump`
-     already carries the resolved site SHA and the pushed range changes nothing under `src/`, `tests/`, `scripts/`,
-     `build.rs` or `Cargo.*`, the run exits without touching the branch, so `dev` traffic does not restart the open PR's
-     CI; a push that touches code regenerates it, since it can change what the ledger holds.
+  2. **Script.** `scripts/web-audit-bump.sh` (with `--dry-run`) resolves site `dev` HEAD, runs `sync-web-audit.sh
+     --pin`, and exits 0 with "nothing to bump" when no vendored file changed. A site commit that leaves the contract
+     alone therefore moves nothing. The one exception: a pin that is not a commit on site `dev` always bumps, even with
+     identical bytes, because squash-merging a site PR the stack pinned by head SHA gives the same contract a new
+     commit, and otherwise the pin stays off `dev` with no PR to move it. A pin off `dev` waits instead when it carries
+     a vendored path site `dev` has never held: the run exits 0 with "nothing to bump" and a warning naming the path, so
+     the site PR that adds it lands first. A path `dev` held and then dropped fails the run, and the release gate's
+     `web-audit-pin` still fails a pin off `dev` either way. When `bot/web-audit-bump` already carries the resolved site
+     SHA and the pushed range changes nothing under `src/`, `tests/`, `scripts/`, `build.rs` or `Cargo.*`, the run exits
+     without touching the branch, so `dev` traffic does not restart the open PR's CI; a push that touches code
+     regenerates it, since it can change what the ledger holds.
   3. **Ledger regeneration.** A bump that changed a vendored file runs
      `scripts/web-audit-divergence-ledger.py --since <old pin>` against a site clone with history, so each entry is
      owned by the site PR that set its golden (KTD17). The generator reads the committed ledger first: an element that
@@ -2996,6 +2999,13 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 - 2026-12-12: C3 #300 round 1 `/compound-engineering:ce-code-review` in slot agentnative-cli/2 ended with no verdict:
   the run hit the account's weekly usage limit while dispatching its 7 reviewers, and none returned, so it counts as not
   run. Round 1 restarts from the prime session (Opus) at a88672c, where subagents run.
+- 2026-12-13: C3 #300 round 1 `/compound-engineering:ce-code-review` (Opus, prime session) ended at a88672c: Ready with
+  fixes, no P0 or P1. Fix in #300: the ard-manifest `with` guard's tests (P2), a test that drives the `requests` element
+  in `divergences_against`, the release gate's message for a path site dev dropped, and yaml.rs's module doc. Decided:
+  the site adds pair scenarios that reach the IP-literal, port, IPv6 and label-length rules the deleted
+  `audit-routes.ts` pin held, picked up by a later re-pin, and #300's body narrows its coverage claim; the bump's wait
+  for a path site dev never held stays, recorded in U12 step 2. The previous-comments reviewer was stopped at its
+  20-minute limit with no result. No second round: round 1 had no P0 or P1.
 
 ## GSTACK REVIEW REPORT
 

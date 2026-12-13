@@ -422,6 +422,34 @@ mod tests {
     }
 
     #[test]
+    fn a_local_target_leaving_for_a_site_reserved_range_carries_the_site_reason() {
+        let current = Url::parse("http://localhost:8787/a").unwrap();
+        for (ip, range) in [
+            ("192.0.0.8", "192.0.0.0/24"),
+            ("192.0.2.1", "192.0.2.0/24"),
+            ("192.88.99.1", "192.88.99.0/24"),
+            ("198.19.255.255", "198.18.0.0/15"),
+            ("198.51.100.7", "198.51.100.0/24"),
+            ("203.0.113.9", "203.0.113.0/24"),
+            ("239.255.255.250", "224.0.0.0/4"),
+            ("255.255.255.255", "240.0.0.0/4"),
+        ] {
+            let err = validate_hop(
+                &format!("http://{ip}/"),
+                &current,
+                Locality::Local,
+                1,
+                &PanicResolver,
+            )
+            .unwrap_err();
+            assert_eq!(
+                err,
+                format!("blocked: ipv4 {ip} is in blocked range {range} (redirect hop 1)")
+            );
+        }
+    }
+
+    #[test]
     fn redirect_statuses_are_the_five_the_site_follows() {
         for status in [301, 302, 303, 307, 308] {
             assert!(is_redirect(status));

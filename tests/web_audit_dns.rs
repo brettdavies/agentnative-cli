@@ -348,6 +348,31 @@ fn a_handler_refuses_a_nested_host_while_the_targets_class_is_unknown() {
 }
 
 #[test]
+fn a_local_run_refuses_a_nested_host_in_a_site_reserved_range_with_the_site_reason() {
+    let transport: Arc<dyn Transport + Send + Sync> = Arc::new(MockTransport::new(
+        Vec::new(),
+        MockResponse::error("connection refused"),
+    ));
+    let mut ctx = common::handler_context::context(transport);
+    ctx.target_locality = Some(Locality::Local);
+    for (ip, range) in [
+        ("192.0.0.8", "192.0.0.0/24"),
+        ("192.0.2.1", "192.0.2.0/24"),
+        ("192.88.99.1", "192.88.99.0/24"),
+        ("198.19.255.255", "198.18.0.0/15"),
+        ("198.51.100.7", "198.51.100.0/24"),
+        ("203.0.113.9", "203.0.113.0/24"),
+        ("239.255.255.250", "224.0.0.0/4"),
+        ("255.255.255.255", "240.0.0.0/4"),
+    ] {
+        assert_eq!(
+            ctx.validate_nested(&format!("https://{ip}/llms.txt")),
+            Err(format!("blocked: ipv4 {ip} is in blocked range {range}"))
+        );
+    }
+}
+
+#[test]
 fn a_handle_over_a_transport_classifies_through_that_transports_resolver() {
     let origin = common::spawn(|_| RawResponse::new(200, &[], b"classified"));
     let (script, resolver) =

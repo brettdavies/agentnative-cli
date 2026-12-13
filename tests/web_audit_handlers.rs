@@ -994,3 +994,45 @@ fn the_api_probe_url_prefers_a_documented_client_error_then_any_safe_get() {
     let no_safe = json!({ "paths": { "/x": { "delete": {} } } }).to_string();
     assert_eq!(derive(&no_safe), fallback);
 }
+
+#[test]
+fn the_sign_in_row_reads_each_site_reserved_range_as_a_private_host() {
+    let check = check("mcp-auth-servers");
+    let mut ctx = context(Arc::new(MockTransport::new(vec![], html(404, ""))));
+    let auth = |endpoint: &str, server: &str| {
+        let metadata = json!({ "authorization_servers": [server] });
+        Arc::new(McpAuthRequired {
+            endpoint: endpoint.to_string(),
+            challenge: None,
+            lane: Era::Modern,
+            metadata_url: format!("{BASE}.well-known/oauth-protected-resource"),
+            metadata: metadata.as_object().unwrap().clone(),
+        })
+    };
+    for ip in [
+        "168.63.129.16",
+        "192.0.0.8",
+        "192.0.2.1",
+        "192.88.99.1",
+        "198.19.255.255",
+        "198.51.100.7",
+        "203.0.113.9",
+        "239.255.255.250",
+        "255.255.255.255",
+    ] {
+        let server = format!("https://{ip}/oauth");
+        ctx.mcp_auth = Some(auth(&format!("{BASE}mcp"), &server));
+        let outcome = run_protected_resource(check, &ctx);
+        assert_eq!(outcome.status, ProbeStatus::Broken, "{ip}");
+        assert_eq!(
+            outcome.evidence[0].get("why"),
+            Some(&json!([format!(
+                "authorization server {server} names a private or reserved host"
+            )])),
+            "{ip}"
+        );
+        ctx.mcp_auth = Some(auth(&format!("https://{ip}/mcp"), "https://10.0.0.1/oauth"));
+        let outcome = run_protected_resource(check, &ctx);
+        assert_eq!(outcome.status, ProbeStatus::Pass, "an endpoint on {ip}");
+    }
+}

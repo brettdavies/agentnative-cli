@@ -3014,6 +3014,20 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   ready with fixes and no P0 or P1, and neither ran `/devex-review` or `/cso`. Rebased on `dev` at 036deae. The prime
   session starts `/devex-review` (the note, the `--verbose` line, `--help`) and `/cso --diff` (the read of
   `https://anc.dev/api/web-audit/version`: egress and a served body) on Opus at 036deae.
+- 2026-12-13: C4's network stack merged to `dev` (9a5f273 #296, dbaf7ee #297, 59036d6 #298, 11a7370 #303, 08abc27 #305,
+  1c2bc4a #304, 5cd720f #364, c3b693d #365) after #305's conflict with `dev` in `tests/web_audit_trust.rs` was rebased
+  away, then C5 #295 (5727ad3). `dev` CI and `web-audit-bump` passed on each.
+- 2026-12-13: C7 #301 `/cso --diff` (Opus) at 036deae ended complete, with no supported findings in the assessed scope.
+  Its `/devex-review` (Opus) wrote nothing for 25 minutes and was stopped, so it counts as not run. It reruns on #301's
+  final head, once the rebase onto C8 adds the shared resolver and `--no-external-dns` commits.
+- 2026-12-13: C8 #291's macOS and Windows `Web tests` job. Windows failed two tests on platform behavior: a `localhost`
+  dial resolves `::1` first, and a stand-in that answered without reading the ClientHello reset the connection, which
+  discards the reply on Windows. Both are fixed in the tests at b2c65bf, green on `windows-latest`. macOS fails the
+  engine's deadline tests: the stalled site serves its root after a 150 ms sleep against the root's own 200 ms timeout,
+  so on a host whose timers overshoot by more than 50 ms the root fetch fails and the probe waves the assertions count
+  on never go out. A Mac under background QoS reproduces it at #291's head and at its old base 7c023ef. The fix is a
+  test-only commit on #291 that places the late wave by construction; #291 merges once its macOS job passes with no test
+  skipped.
 
 ## GSTACK REVIEW REPORT
 

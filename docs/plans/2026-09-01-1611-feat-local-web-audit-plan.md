@@ -366,9 +366,10 @@ committed in `agentnative-site`, planned here, with no separate site plan).
 
 **On `dev`.** The engine and its verb, gated behind the cargo feature `web`: U1–U7, U10, U11, U14, U17 and U13's docs
 standard (#97–#106, #202, #204, #207–#230), with U8 on site `dev`. #360 and #361 keep the engine level with the site's
-released audit: `src/web_audit/vendored/SITE_SHA` pins raw vendored files at site `dev` `579791a6`, and U16 re-pins to the
-contract at #504's head. The divergence ledger holds no entry, so the engine reproduces every scenario of the vendored
-corpus. No release carries `anc web`: each release branch strips the web code (#241), and the go-live stack ends that.
+released audit: `src/web_audit/vendored/SITE_SHA` pins raw vendored files at site `dev` `579791a6`, and U16 re-pins to
+the contract at #504's head. The divergence ledger holds no entry, so the engine reproduces every scenario of the
+vendored corpus. No release carries `anc web`: each release branch strips the web code (#241), and the go-live stack
+ends that.
 
 **The go-live stack.** Every PR below stays open and unmerged until the owner merges it. On the site, #504 stacks
 on #503, and U18 and U20 each sit on #504. The CLI's PRs stack where they touch the same files. #291 sits on `dev` and
@@ -403,9 +404,9 @@ merges after C2, whose gate it needs, and U20's port never holds it.
 The landing order, as the owner merges them:
 
 1. C1, C2, C3b and C3 merge to CLI `dev`. S1, S2 and S4 are on site `dev` (#503 as 709ca01b, #504 as e804abfd, #508 as
-   44b81a4e), and C3 pins e804abfd, whose contract is byte-identical to #504's head, so the pin is on site `dev` from the
-   start. Until C3 lands, CLI `dev`'s sync script reads the old layout, and S4's parity check reports unavailable for
-   `cli_ref=dev`.
+   44b81a4e), and C3 pins e804abfd, whose contract is byte-identical to #504's head, so the pin is on site `dev` from
+   the start. Until C3 lands, CLI `dev`'s sync script reads the old layout, and S4's parity check reports unavailable
+   for `cli_ref=dev`.
 2. Once C2 is on `dev`, each CLI `dev` push runs the bump, which opens a re-pin when site `dev` has moved past the pin
    (U12). Until the workflow file reaches `main`, `scripts/web-audit-bump.sh` run by hand covers a quiet `dev`.
 3. C7, C4 and C5 merge, with #291 after C2 and C9 on #291. Whichever of C7 and #291 lands second makes
@@ -1541,17 +1542,17 @@ stateDiagram-v2
      release, so the `dev` push trigger is the one that works before then and the other two take over after. A run with
      nothing to bump exits at once, and merging a bump PR ends in a no-op run. Every trigger checks out `dev` explicitly
      (`ref: dev`), since a `schedule` run starts from `main`, whose pin is the last release's.
-  2. **Script.** `scripts/web-audit-bump.sh` (with `--dry-run`) resolves site `dev` HEAD, runs `sync-web-audit.sh
-     --pin`, and exits 0 with "nothing to bump" when no vendored file changed. A site commit that leaves the contract
-     alone therefore moves nothing. The one exception: a pin that is not a commit on site `dev` always bumps, even with
-     identical bytes, because squash-merging a site PR the stack pinned by head SHA gives the same contract a new
-     commit, and otherwise the pin stays off `dev` with no PR to move it. A pin off `dev` waits instead when it carries
-     a vendored path site `dev` has never held: the run exits 0 with "nothing to bump" and a warning naming the path, so
-     the site PR that adds it lands first. A path `dev` held and then dropped fails the run, and the release gate's
-     `web-audit-pin` still fails a pin off `dev` either way. When `bot/web-audit-bump` already carries the resolved site
-     SHA and the pushed range changes nothing under `src/`, `tests/`, `scripts/`, `build.rs` or `Cargo.*`, the run exits
-     without touching the branch, so `dev` traffic does not restart the open PR's CI; a push that touches code
-     regenerates it, since it can change what the ledger holds.
+  2. **Script.** `scripts/web-audit-bump.sh` (with `--dry-run`) resolves site `dev` HEAD, runs
+     `sync-web-audit.sh --pin`, and exits 0 with "nothing to bump" when no vendored file changed. A site commit that
+     leaves the contract alone therefore moves nothing. The one exception: a pin that is not a commit on site `dev`
+     always bumps, even with identical bytes, because squash-merging a site PR the stack pinned by head SHA gives the
+     same contract a new commit, and otherwise the pin stays off `dev` with no PR to move it. A pin off `dev` waits
+     instead when it carries a vendored path site `dev` has never held: the run exits 0 with "nothing to bump" and a
+     warning naming the path, so the site PR that adds it lands first. A path `dev` held and then dropped fails the run,
+     and the release gate's `web-audit-pin` still fails a pin off `dev` either way. When `bot/web-audit-bump` already
+     carries the resolved site SHA and the pushed range changes nothing under `src/`, `tests/`, `scripts/`, `build.rs`
+     or `Cargo.*`, the run exits without touching the branch, so `dev` traffic does not restart the open PR's CI; a push
+     that touches code regenerates it, since it can change what the ledger holds.
   3. **Ledger regeneration.** A bump that changed a vendored file runs
      `scripts/web-audit-divergence-ledger.py --since <old pin>` against a site clone with history, so each entry is
      owned by the site PR that set its golden (KTD17). The generator reads the committed ledger first: an element that
@@ -2895,9 +2896,10 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 - 2026-12-12: C8 #291 `/devex-review` round 1 ended (Opus) at 1a98274: 6/10, 0 P0/P1. Fixing the misrouted-flag hint,
   which dropped the flags typed (`--no-external-dns` included), and adding `--no-external-dns` and the build
   requirements to the changelog; `anc Makefile:12` getting a website hint is accepted. The reviewer ran one
-  `--external-dns` probe, which sent the name `localhost` to the public DoH resolvers; no private name left the machine.
-  #291 already carries the target-password redaction (`redact_userinfo` at every echo, its test seen failing on dev's
-  code), so C9 #306 needs no change for it; whichever rebase first sees #295 on `dev` routes `report-bug` through it.
+  `--external-dns` probe, which sent the name `localhost` to the public DoH resolvers; no private name left the
+  machine. #291 already carries the target-password redaction (`redact_userinfo` at every echo, its test seen failing on
+  dev's code), so C9 #306 needs no change for it; whichever rebase first sees #295 on `dev` routes `report-bug` through
+  it.
 - 2026-12-12: C8 #291 `/cso` round 1 pass 1 ended partial (Opus) at 1a98274: no findings in what it covered, and all
   four invariant checks held. The completion pass covers the handler and engine request paths and the dependency and
   `ci.yml` changes.
@@ -2960,10 +2962,10 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   endpoint of record there, never across a redirect, to a declared host, or to a sibling; the token never reaches a
   child's environment; a target's userinfo goes to no host but the target's own.
 - 2026-12-12: C3 #300 rebased on C3b reproduces all five `evidence-caps` elements with no ledger entry.
-  `run-root-redirects-to-http` diverged intermittently (131 of 200 replays missed the sibling's `GET
-  https://www.example.com/`): the port returned on the insecure-scheme refusal before the sibling's thread reached the
-  transport, while the site's `resolveSite` starts that fetch before its first await. #300 waits for the sibling under
-  the existing `sibling_wait` bound (2 s); 200 of 200 replays matched.
+  `run-root-redirects-to-http` diverged intermittently (131 of 200 replays missed the sibling's
+  `GET https://www.example.com/`): the port returned on the insecure-scheme refusal before the sibling's thread reached
+  the transport, while the site's `resolveSite` starts that fetch before its first await. #300 waits for the sibling
+  under the existing `sibling_wait` bound (2 s); 200 of 200 replays matched.
 - 2026-12-12: C8 #291 round 2 `/compound-engineering:ce-code-review` ended (Opus): the P1 is closed on every platform
   the release ships, 0 P0/P1/P2. The scoped `/cso` passes ended: `--infra` partial with no findings (no PR code runs
   under `prune-caches`' token, every action SHA-pinned, no pull-request cache reaches a trusted run); `--supply-chain`
@@ -3006,6 +3008,12 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   `audit-routes.ts` pin held, picked up by a later re-pin, and #300's body narrows its coverage claim; the bump's wait
   for a path site dev never held stays, recorded in U12 step 2. The previous-comments reviewer was stopped at its
   20-minute limit with no result. No second round: round 1 had no P0 or P1.
+- 2026-12-13: C1, C2, C3b and C3 merged to `dev` as stack #366 (9e64fc7, 2b084eb, 491de28, b0deed3); `dev` CI and the
+  first `web-audit-bump` run passed, the bump finding nothing to move.
+- 2026-12-13: C7 #301 had two `/compound-engineering:ce-code-review` rounds in its slot (82d089d, then f3217dd), both
+  ready with fixes and no P0 or P1, and neither ran `/devex-review` or `/cso`. Rebased on `dev` at 036deae. The prime
+  session starts `/devex-review` (the note, the `--verbose` line, `--help`) and `/cso --diff` (the read of
+  `https://anc.dev/api/web-audit/version`: egress and a served body) on Opus at 036deae.
 
 ## GSTACK REVIEW REPORT
 

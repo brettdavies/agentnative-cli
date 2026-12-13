@@ -911,9 +911,16 @@ const PRIVATE_ADDRESS: &str = "10.0.0.5";
 const WWW: &str = "https://www.example.com/";
 
 fn split_run(resolver: SplitResolver, rules: Vec<MockRule>) -> (RunOutcome, Vec<Request>) {
+    split_run_with(Arc::new(resolver), rules)
+}
+
+fn split_run_with(
+    resolver: Arc<dyn Resolver + Send + Sync>,
+    rules: Vec<MockRule>,
+) -> (RunOutcome, Vec<Request>) {
     let transport = Arc::new(MockTransport::new(rules, MockResponse::ok(404, &[], b"")));
     let mut input = input(transport.clone(), stand_in_handlers());
-    input.fetch = FetchHandle::new(transport.clone(), Arc::new(resolver), UA);
+    input.fetch = FetchHandle::new(transport.clone(), resolver, UA);
     let outcome = run_web_audit(input);
     (outcome, transport.requests())
 }
@@ -974,4 +981,37 @@ fn the_sibling_is_requested_only_in_the_targets_class() {
         let sent = requests.iter().filter(|r| r.url == WWW).count();
         assert_eq!(sent, usize::from(requested), "apex {apex:?}, www {www:?}");
     }
+}
+
+/// Resolves both hosts to a public address, holding each `www.` lookup for
+/// 400 ms, so the sibling's root request reaches the transport only after a
+/// run that does not wait for it has returned. The sibling's thread looks
+/// the name up twice, which stays within the run's 2 s sibling wait.
+struct SlowSiblingResolver;
+
+impl Resolver for SlowSiblingResolver {
+    fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        if host == "www.example.com" {
+            thread::sleep(Duration::from_millis(400));
+        }
+        Ok(vec![PUBLIC_ADDRESS.parse().unwrap()])
+    }
+}
+
+/// A root that redirects to `http` ends the run unreachable, and the
+/// sibling's root request still goes out, as the site's `resolveSite`
+/// starts it before awaiting the root.
+#[test]
+fn a_root_redirect_to_http_still_requests_the_siblings_root() {
+    let rules = vec![
+        MockRule::new("GET", BASE).response(redirect_to("http://example.com/")),
+        MockRule::new("GET", WWW).response(html(200)),
+    ];
+    let (outcome, requests) = split_run_with(Arc::new(SlowSiblingResolver), rules);
+    assert!(
+        matches!(outcome, RunOutcome::Unreachable { .. }),
+        "the run ends unreachable"
+    );
+    let urls: Vec<&str> = requests.iter().map(|r| r.url.as_str()).collect();
+    assert!(urls.contains(&WWW), "{urls:?}");
 }

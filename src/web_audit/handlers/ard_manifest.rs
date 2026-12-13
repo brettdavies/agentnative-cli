@@ -12,8 +12,8 @@
 //! the superseded advisory when it was read at the legacy location, else
 //! with the representative-queries advisory when an entry carries a number
 //! of `representativeQueries` outside the bounds the check names. The field
-//! lists arrive in `with`, read from the vendored schema at build, and the
-//! identifier pattern is the build's translation of the schema's.
+//! lists and the identifier pattern arrive in `with`, from the site's
+//! `registry.json`; the build translates the pattern to a Rust regex.
 
 use regex::Regex;
 use serde_json::{Value, json};

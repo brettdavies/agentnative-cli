@@ -472,9 +472,9 @@ manifest names, a card document the manifest lists by URL, an API host or descri
 the target's MCP path redirects its POSTs. An MCP endpoint on a declared host gets GETs for the documents that could
 confirm it (a card at `<endpoint>/server-card`, its host's ARD manifest at `/.well-known/ard.json` or the legacy
 `/.well-known/ai-catalog.json`, RFC 9728 protected-resource metadata) and receives wire probes only after one of those
-documents on its own host names that exact endpoint; a POST is never re-sent off the audited site. Following stops at 4
-hosts and 12 requests inside a 6-second window, takes at most one redirect hop per declared URL, and never reaches a
-host of another class than the target's. The scorecard's `declared_hosts` trail records how each declared URL was
+documents on its own host names that exact endpoint; a POST is never re-sent off the audited site. Following stops at
+the host, request, and time limits the site publishes, takes at most one redirect hop per declared URL, and never reaches
+a host of another class than the target's. The scorecard's `declared_hosts` trail records how each declared URL was
 treated. `--no-follow` leaves every declared host unrequested: rows that depend on a declared host then report `n_a`
 (`follow-disabled`). It does not stop the sibling request below, or the fold.
 

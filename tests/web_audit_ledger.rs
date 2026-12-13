@@ -7,7 +7,7 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::corpus::Case;
+use common::corpus::{Case, recorded_requests};
 use common::ledger::{
     ROW, compare_with_ledger, divergences_against, element, golden_text, parse_ledger,
     reproduced_case,
@@ -60,7 +60,10 @@ fn a_row_only_the_engine_writes_is_a_divergence() {
     let (id, golden) = golden_with_rows(&case, |rows| {
         rows.remove(0);
     });
-    assert!(divergences_against(&case, &golden).contains(&format!("{ROW}{id}")));
+    assert!(
+        divergences_against(&case, &golden, &recorded_requests(&case.name))
+            .contains(&format!("{ROW}{id}"))
+    );
 }
 
 #[test]
@@ -69,14 +72,20 @@ fn a_row_only_the_golden_holds_is_a_divergence() {
     let (_, golden) = golden_with_rows(&case, |rows| {
         rows.push(json!({ "id": "no-such-check", "status": "pass" }))
     });
-    assert!(divergences_against(&case, &golden).contains(&format!("{ROW}no-such-check")));
+    assert!(
+        divergences_against(&case, &golden, &recorded_requests(&case.name))
+            .contains(&format!("{ROW}no-such-check"))
+    );
 }
 
 #[test]
 fn a_row_whose_status_moved_is_a_divergence() {
     let case = reproduced_case();
     let (id, golden) = golden_with_rows(&case, |rows| rows[0]["status"] = json!("moved"));
-    assert!(divergences_against(&case, &golden).contains(&format!("{ROW}{id}")));
+    assert!(
+        divergences_against(&case, &golden, &recorded_requests(&case.name))
+            .contains(&format!("{ROW}{id}"))
+    );
 }
 
 #[test]
@@ -85,7 +94,9 @@ fn a_field_only_the_golden_holds_is_a_divergence() {
     let mut golden = golden_of(&case);
     golden["no_such_field"] = json!(1);
     let text = serde_json::to_string_pretty(&golden).unwrap();
-    assert!(divergences_against(&case, &text).contains("no_such_field"));
+    assert!(
+        divergences_against(&case, &text, &recorded_requests(&case.name)).contains("no_such_field")
+    );
 }
 
 const PIN: &str = "0123456789abcdef0123456789abcdef01234567";

@@ -270,7 +270,7 @@ A missing path, a command not on PATH, or a non-executable file also exits 2."))
     /// api-catalog anchors), within the host, request, and time limits the
     /// site publishes, unless `--no-follow` is set; and the public DNS
     /// resolvers the `dns-aid` check queries, which are withheld for a
-    /// local target unless `--external-dns` is set.
+    /// target not known to be public unless `--external-dns` is set.
     ///
     /// An MCP endpoint that requires sign-in reports its session and
     /// handshake rows `n_a` (`auth-required`) unless the run presents a
@@ -330,7 +330,7 @@ certificate also exits 3, and so does a check the deadline cut short."))]
         check: Option<String>,
 
         /// Let the DNS-over-HTTPS checks query public resolvers even when
-        /// the target is local or private. Without it those rows report
+        /// the target is not known to be public. Without it those rows report
         /// `n_a` rather than sending the target's hostname to a third
         /// party.
         #[arg(long)]

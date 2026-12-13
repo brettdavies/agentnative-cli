@@ -16,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use url::Url;
 
+use super::evidence_cap::{cut_value, first_few};
 use crate::web_audit::engine::reciprocity_metadata::resource_metadata_from_challenge;
 use crate::web_audit::engine::{HandlerContext, McpAuthRequired, ProbeOutcome, ProbeStatus};
 use crate::web_audit::locality::{Locality, site_block_reason};
@@ -25,7 +26,6 @@ use crate::web_audit::scorecard::EvidenceItem;
 
 const MAX_AUTHORIZATION_SERVERS: usize = 8;
 const MAX_URL_LENGTH: usize = 2048;
-const MAX_SHOWN_LENGTH: usize = 200;
 
 static BEARER_CHALLENGE: LazyLock<Regex> = LazyLock::new(|| fixed(r"(?i)(?:^|,)\s*bearer(?:\s|$)"));
 
@@ -60,11 +60,7 @@ fn shown(value: &Value) -> String {
             }
         }
     }
-    if encoded.len() > MAX_SHOWN_LENGTH {
-        format!("{}...", &encoded[..MAX_SHOWN_LENGTH])
-    } else {
-        encoded
-    }
+    cut_value(&encoded)
 }
 
 fn verdict(status: ProbeStatus, item: EvidenceItem, why: &[String]) -> ProbeOutcome {
@@ -154,8 +150,8 @@ fn metadata_outcome(auth: &McpAuthRequired, ctx: &HandlerContext) -> ProbeOutcom
         })
         .collect();
     if defects.is_empty() {
-        let listed: Vec<String> = read.iter().map(shown).collect();
-        let why = format!("authorization_servers: {}", listed.join(", "));
+        let listed: Vec<String> = servers.iter().map(shown).collect();
+        let why = format!("authorization_servers: {}", first_few(&listed).join(", "));
         return verdict(ProbeStatus::Pass, item, &[why]);
     }
     let status = if defects.len() == read.len() {
@@ -163,7 +159,7 @@ fn metadata_outcome(auth: &McpAuthRequired, ctx: &HandlerContext) -> ProbeOutcom
     } else {
         ProbeStatus::Noncompliant
     };
-    verdict(status, item, &defects)
+    verdict(status, item, &first_few(&defects))
 }
 
 /// Score the sign-in facts the run settled for the check's op.

@@ -23,6 +23,7 @@ use super::follow_trail::{
 use super::reciprocity_metadata::MetadataMatch;
 use super::sign_in::SignInChallenge;
 use super::types::FetchHandle;
+use crate::web_audit::handlers::evidence_cap::EVIDENCE_LIST_LIMIT;
 use crate::web_audit::locality::Locality;
 use crate::web_audit::registry::McpDiscovery;
 
@@ -39,8 +40,10 @@ pub struct EndpointOfRecord {
     /// The 401 discovery drew from the audited site's own endpoint while
     /// finding it; `None` when it found it another way.
     pub challenge: Option<SignInChallenge>,
-    /// The declared-hosts trail, in declaration order.
+    /// The declared-hosts trail as the scorecard stores it, in declaration order.
     pub trail: Vec<TrailEntry>,
+    /// How many declared entries `trail` leaves out.
+    pub omitted: usize,
     /// Why the rows that need an endpoint were not evaluated, when a declared host is why.
     pub unmet: Option<DeclaredHostReason>,
     /// What the slice settled for the API catalog.
@@ -57,6 +60,26 @@ fn superseded(entry: &TrailEntry) -> TrailEntry {
         },
         ..entry.clone()
     }
+}
+
+/// The trail with every entry that was followed, requested, or names a
+/// row's reason, and the first `EVIDENCE_LIST_LIMIT` of the rest.
+fn stored_trail(trail: &[TrailEntry], requested: &HashSet<String>) -> Vec<TrailEntry> {
+    let mut others = 0;
+    trail
+        .iter()
+        .filter(|entry| {
+            if entry.settled.outcome == Outcome::Followed
+                || requested.contains(&entry.url)
+                || declared_host_reason(entry).is_some()
+            {
+                return true;
+            }
+            others += 1;
+            others <= EVIDENCE_LIST_LIMIT
+        })
+        .cloned()
+        .collect()
 }
 
 fn unmet_reason(trail: &[TrailEntry]) -> Option<DeclaredHostReason> {
@@ -109,6 +132,7 @@ pub fn endpoint_of_record(
     follow.api.entries.iter().for_each(&mut record);
     record_mcp(&discovery.redirected, &mut record);
     let endpoint = own.cloned().or_else(|| follow.endpoint.clone());
+    let stored = stored_trail(&trail, &follow.requested);
     EndpointOfRecord {
         followed: own.is_none() && follow.endpoint.is_some(),
         metadata: if own.is_some() {
@@ -119,7 +143,8 @@ pub fn endpoint_of_record(
         challenge: own.and(discovery.endpoint_challenge.clone()),
         unmet: endpoint.is_none().then(|| unmet_reason(&trail)).flatten(),
         endpoint,
-        trail,
+        omitted: trail.len() - stored.len(),
+        trail: stored,
         api: follow.api.clone(),
     }
 }
@@ -209,4 +234,65 @@ pub fn settle_endpoint_of_record(
         discovery
     };
     (discovery, record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::web_audit::engine::follow_trail::Outcome;
+
+    const BASE: &str = "https://example.com/";
+
+    fn declared(i: usize) -> Declaration {
+        Declaration::new(
+            Kind::McpEndpoint,
+            format!("https://h{i}.example.net/mcp"),
+            format!("/.well-known/mcp.json#/remotes/{i}/url"),
+        )
+    }
+
+    fn settled_as(follow: &mut FollowResult, d: &Declaration, settled: Settled) {
+        follow.entries.insert(
+            declaration_key(d.kind, &d.url),
+            vec![TrailEntry::of(d, settled)],
+        );
+    }
+
+    /// Past the first five entries no row names and the slice never
+    /// requested, the stored trail keeps only the entries that were
+    /// followed, requested, or carry a reason a row can name.
+    #[test]
+    fn the_stored_trail_keeps_five_unnamed_entries_and_every_one_a_row_or_request_needs() {
+        let declarations: Vec<Declaration> = (0..10).map(declared).collect();
+        let discovery = DiscoveryResult {
+            declarations: declarations.clone(),
+            ..DiscoveryResult::default()
+        };
+        let mut follow = FollowResult::default();
+        settled_as(
+            &mut follow,
+            &declarations[7],
+            Settled::of(Outcome::Unreachable),
+        );
+        settled_as(
+            &mut follow,
+            &declarations[8],
+            Settled::of(Outcome::Followed),
+        );
+        settled_as(
+            &mut follow,
+            &declarations[9],
+            Settled::not_followed("beyond-endpoint-of-record"),
+        );
+        follow.requested.insert(declarations[9].url.clone());
+
+        let record = endpoint_of_record(BASE, &discovery, &follow, &[]);
+        let kept: Vec<&str> = record.trail.iter().map(|e| e.url.as_str()).collect();
+        let want: Vec<String> = [0, 1, 2, 3, 4, 7, 8, 9]
+            .iter()
+            .map(|i| declarations[*i].url.clone())
+            .collect();
+        assert_eq!(kept, want);
+        assert_eq!(record.omitted, 2);
+    }
 }

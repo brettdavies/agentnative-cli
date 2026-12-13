@@ -899,6 +899,7 @@ pub fn run_web_audit(mut input: RunInput<'_>) -> RunOutcome {
         public_listing: false,
         follow_declarations: input.follow_declarations,
         declared_hosts: declared.trail.iter().map(|e| e.to_item()).collect(),
+        declared_hosts_omitted: declared.omitted,
         vantage: WebVantage {
             network: if local_target { "local" } else { "public" }.to_string(),
             credentialed: input.fetch.credentialed(),

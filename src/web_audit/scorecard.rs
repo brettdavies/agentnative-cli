@@ -372,6 +372,10 @@ pub struct WebScorecard {
     pub follow_declarations: bool,
     /// The declared-hosts trail, one entry per declared host considered.
     pub declared_hosts: Vec<EvidenceItem>,
+    /// How many declared entries the trail leaves out; absent when it lists
+    /// them all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared_hosts_omitted: Option<usize>,
     /// Tally by status.
     pub summary: StatusTally,
     /// Coverage by keyword level.
@@ -429,6 +433,8 @@ pub struct ScorecardMeta {
     pub follow_declarations: bool,
     /// The declared-hosts trail.
     pub declared_hosts: Vec<EvidenceItem>,
+    /// How many declared entries the trail leaves out.
+    pub declared_hosts_omitted: usize,
     /// Where the audit ran and whether it presented a credential.
     pub vantage: WebVantage,
 }
@@ -528,6 +534,8 @@ pub fn build_web_scorecard(
         vantage: meta.vantage.clone(),
         follow_declarations: meta.follow_declarations,
         declared_hosts: meta.declared_hosts.clone(),
+        declared_hosts_omitted: (meta.declared_hosts_omitted > 0)
+            .then_some(meta.declared_hosts_omitted),
         summary,
         coverage_summary: coverage,
         score_pct: scored.relative,
@@ -547,4 +555,45 @@ pub fn to_wire_json(scorecard: &WebScorecard) -> String {
         serde_json::to_string_pretty(scorecard).expect("a scorecard has no unserializable field");
     out.push('\n');
     out
+}
+
+#[cfg(all(test, feature = "web"))]
+mod tests {
+    use super::*;
+    use crate::web_audit::registry::{ALTERNATIVES, CATEGORIES, CATEGORY_ORDER, CHECKS};
+
+    fn with_omitted(omitted: usize) -> WebScorecard {
+        let meta = ScorecardMeta {
+            target_url: "https://example.com/".to_string(),
+            domain: "example.com".to_string(),
+            site_hosts: None,
+            mcp_endpoint: None,
+            discovery_evidence: Vec::new(),
+            spec_version: "0.0.0".to_string(),
+            site_type: None,
+            public_listing: false,
+            follow_declarations: true,
+            declared_hosts: Vec::new(),
+            declared_hosts_omitted: omitted,
+            vantage: WebVantage {
+                network: "public".to_string(),
+                credentialed: false,
+            },
+        };
+        build_web_scorecard(
+            &[],
+            &meta,
+            (CHECKS, ALTERNATIVES),
+            CATEGORY_ORDER,
+            CATEGORIES,
+            &ScoreConfig::default(),
+        )
+    }
+
+    #[test]
+    fn the_omitted_count_is_written_only_when_the_trail_leaves_hosts_out() {
+        assert_eq!(with_omitted(2).declared_hosts_omitted, Some(2));
+        let whole = serde_json::to_value(with_omitted(0)).unwrap();
+        assert!(whole.get("declared_hosts_omitted").is_none(), "{whole}");
+    }
 }

@@ -89,10 +89,15 @@
     },
     "declared_hosts": {
       "type": "array",
-      "description": "The declared-hosts trail: each host the target declared, the surface that declared it, and whether the audit admitted it. Assembled from target-supplied values, so a consumer treats it as untrusted text.",
+      "description": "The declared-hosts trail, one entry per declared URL: the host, the surface that declared it, and whether the audit admitted it. When declared_hosts_omitted is present, the trail leaves that many entries out. Assembled from target-supplied values, so a consumer treats it as untrusted text.",
       "items": {
         "$ref": "#/$defs/EvidenceItem"
       }
+    },
+    "declared_hosts_omitted": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Present only when declared_hosts leaves entries out: how many declared entries it omits. An entry is a declared URL, so an omitted entry can be on a host the trail already lists. The trail keeps every followed entry, every entry a request was sent to, and every entry whose evidence names a reason, then the first five others. Absent means the trail lists every declared entry, or the scorecard predates the field."
     },
     "summary": {
       "$ref": "#/$defs/StatusTally"
@@ -339,7 +344,7 @@
         },
         "evidence": {
           "type": ["string", "null"],
-          "description": "A compact summary of what the probe observed. Assembled from target-supplied values, so a consumer treats it as untrusted text."
+          "description": "A compact summary of what the probe observed. A list the target supplied names its first five items, then `and <n> more`; a value the target supplied is cut at 200 UTF-16 units, with `...` after the cut. Assembled from target-supplied values, so a consumer treats it as untrusted text."
         },
         "hosts": {
           "type": "array",

@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::types::{ProbeOutcome, ProbeStatus};
 use crate::web_audit::handlers::ard_manifest::ard_manifest_evidence;
+use crate::web_audit::handlers::evidence_cap::{cut_value, first_few};
 use crate::web_audit::handlers::mcp::ops::{Family, McpOp};
 use crate::web_audit::handlers::server_card::server_card_evidence;
 use crate::web_audit::registry::{EvalBinding, HandlerBinding, WebCheck};
@@ -111,23 +112,27 @@ pub fn summarize_evidence(check: &WebCheck, outcome: &ProbeOutcome) -> String {
         if op.as_deref() == Some("initialize") && outcome.status != ProbeStatus::Error {
             return match server_info_name(first) {
                 Some(name) => format!(
-                    "serverInfo {name}, protocol {}",
-                    js_str(first.get("protocolVersion"))
+                    "serverInfo {}, protocol {}",
+                    cut_value(&name),
+                    cut_value(&js_str(first.get("protocolVersion")))
                 ),
                 None => "no serverInfo in initialize result".to_string(),
             };
         }
         if op.as_deref() == Some("server-discover") && first.contains_key("supported_versions") {
             return match first.get("supported_versions").and_then(Value::as_array) {
-                Some(versions) => format!(
-                    "supports {}, serverInfo {}",
-                    versions
+                Some(versions) => {
+                    let cut: Vec<String> = versions
                         .iter()
-                        .map(|v| js_str(Some(v)))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    server_info_name(first).unwrap_or_else(|| "missing".to_string())
-                ),
+                        .map(|v| cut_value(&js_str(Some(v))))
+                        .collect();
+                    let name = first.get("serverInfo").and_then(|info| info.get("name"));
+                    format!(
+                        "supports {}, serverInfo {}",
+                        first_few(&cut).join(", "),
+                        cut_value(&coalesce(name, "missing"))
+                    )
+                }
                 None => "no supportedVersions in the server/discover result".to_string(),
             };
         }
@@ -440,6 +445,84 @@ mod tests {
             ],
         );
         assert_eq!(summarize_evidence(unknown, &coded), "error code -32601");
+    }
+
+    fn initialized(name: &str, protocol: Value) -> String {
+        let init = check_by_id("mcp-initialize").unwrap();
+        let answered = outcome(
+            ProbeStatus::Pass,
+            vec![
+                json!({"url": "https://x/mcp", "status": 200, "error": null, "serverInfo": {"name": name}, "protocolVersion": protocol}),
+            ],
+        );
+        summarize_evidence(init, &answered)
+    }
+
+    fn discovered(versions: Value, server_info: Value) -> String {
+        let discover = check_by_id("mcp-server-discover").unwrap();
+        let answered = outcome(
+            ProbeStatus::Pass,
+            vec![
+                json!({"url": "https://x/mcp", "status": 200, "error": null, "supported_versions": versions, "serverInfo": server_info}),
+            ],
+        );
+        summarize_evidence(discover, &answered)
+    }
+
+    #[test]
+    fn the_initialize_row_cuts_the_server_name_and_protocol_at_200_units() {
+        assert_eq!(
+            initialized(&"n".repeat(250), json!("p".repeat(201))),
+            format!(
+                "serverInfo {}..., protocol {}...",
+                "n".repeat(200),
+                "p".repeat(200)
+            )
+        );
+    }
+
+    #[test]
+    fn a_cut_never_splits_a_character_pair() {
+        let straddling = format!("{}\u{1D538}{}", "a".repeat(199), "b".repeat(10));
+        assert_eq!(
+            initialized(&straddling, json!("2025-06-18")),
+            format!("serverInfo {}..., protocol 2025-06-18", "a".repeat(199))
+        );
+        let fits = format!("{}\u{1D538}{}", "a".repeat(198), "b".repeat(10));
+        assert_eq!(
+            initialized(&fits, json!("2025-06-18")),
+            format!(
+                "serverInfo {}\u{1D538}..., protocol 2025-06-18",
+                "a".repeat(198)
+            )
+        );
+    }
+
+    #[test]
+    fn the_discover_row_names_five_versions_and_cuts_each_value() {
+        assert_eq!(
+            discovered(
+                json!(["v1", "v".repeat(205), "v3", null, 5, "v6", "v7"]),
+                json!({"name": "s".repeat(201)})
+            ),
+            format!(
+                "supports v1, {}..., v3, null, 5, and 2 more, serverInfo {}...",
+                "v".repeat(200),
+                "s".repeat(200)
+            )
+        );
+    }
+
+    #[test]
+    fn the_discover_row_falls_back_only_when_the_name_is_missing_or_null() {
+        assert_eq!(
+            discovered(json!(["v1"]), json!({"name": ""})),
+            "supports v1, serverInfo "
+        );
+        assert_eq!(
+            discovered(json!(["v1"]), json!({"name": null})),
+            "supports v1, serverInfo missing"
+        );
     }
 
     #[test]

@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::assert::{ExpectBlock, compiled};
+use super::evidence_cap::first_few;
 use super::http::classify_miss;
 use super::json_fields::{FieldRule, field_problems, field_rules};
 use super::shared::item;
@@ -35,11 +36,6 @@ const ENTRIES: &str = "entries";
 const IDENTIFIER: &str = "identifier";
 const QUERIES: &str = "representativeQueries";
 const IDENTIFIER_PATTERN: &str = "identifier_pattern";
-
-// A manifest within the read cap can hold tens of thousands of entries, and
-// the row's evidence is stored and served on every surface, so it names the
-// first few problems and counts the rest.
-const EVIDENCE_PROBLEM_LIMIT: usize = 5;
 
 /// A field of which an entry carries exactly one, with the format its value
 /// takes when the schema names one.
@@ -110,21 +106,6 @@ impl ArdManifestWith {
             },
         }
     }
-}
-
-fn first_problems(problems: &[String]) -> Vec<String> {
-    let mut named: Vec<String> = problems
-        .iter()
-        .take(EVIDENCE_PROBLEM_LIMIT)
-        .cloned()
-        .collect();
-    if problems.len() > EVIDENCE_PROBLEM_LIMIT {
-        named.push(format!(
-            "and {} more",
-            problems.len() - EVIDENCE_PROBLEM_LIMIT
-        ));
-    }
-    named
 }
 
 /// RFC 3986 absolute URI: a scheme and whatever follows it, which the URL
@@ -320,7 +301,7 @@ pub fn run_ard_manifest(check: &WebCheck, ctx: &HandlerContext) -> ProbeOutcome 
     };
     let problems = ard_manifest_problems(&manifest, &w, identifier);
     if !problems.is_empty() {
-        let mut lines = vec![first_problems(&problems).join("; ")];
+        let mut lines = vec![first_few(&problems).join("; ")];
         lines.extend(valid_legacy_note(doc, &w, identifier));
         row.insert("ok".to_string(), json!(false));
         row.insert("why".to_string(), json!(lines));
@@ -328,7 +309,7 @@ pub fn run_ard_manifest(check: &WebCheck, ctx: &HandlerContext) -> ProbeOutcome 
     }
     let notes = representative_query_notes(&manifest, w.representative_queries);
     row.insert("ok".to_string(), json!(true));
-    row.insert("why".to_string(), json!(first_problems(&notes)));
+    row.insert("why".to_string(), json!(first_few(&notes)));
     let advisory = if doc.legacy {
         Some(RowAdvisory::Superseded)
     } else if !notes.is_empty() {

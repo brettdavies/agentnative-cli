@@ -181,7 +181,7 @@ fn the_template_to_add_a_root_keeps_the_runs_roots() {
     assert_eq!(
         envelope["next_step"]["template"],
         Value::from(format!(
-            "anc web {target} --ca-cert {other} --ca-cert <FILE>"
+            "anc web {target} --ca-cert {other} --output json --ca-cert <FILE>"
         ))
     );
 }

@@ -222,8 +222,9 @@ flowchart TB
   environment binding must name the same host. The token goes only to an endpoint of record on exactly that host,
   compared as a URL host with its port; a declared host still confirms the endpoint first. With no binding from the
   token's own channel, a mismatch, or no endpoint of record on the bound host, nothing is sent,
-  `warning: token-not-sent: ...` says so, and the run continues anonymous. The token never appears in the scorecard,
-  text output, logs, or errors.
+  `warning: token-not-sent: ...` says so, and the run continues anonymous. A redirect hop on the endpoint's own origin
+  keeps the token, as fetch keeps `Authorization` on a same-origin redirect, and a hop to any other origin drops it. The
+  token never appears in the scorecard, text output, logs, or errors.
 - R19. Every local scorecard records its vantage as the site defines it (`vantage: { network: "local", credentialed }`,
   `credentialed` true only when a token was presented), and the sign-in server check counts a private-address
   authorization server as usable when the endpoint itself is private.
@@ -373,49 +374,48 @@ corpus. No release carries `anc web`: each release branch strips the web code (#
 on #503, and U18 and U20 each sit on #504. The CLI's PRs stack where they touch the same files. #291 sits on `dev` and
 merges after C2, whose gate it needs, and U20's port never holds it.
 
-| Order | Repo | Unit  | PR, on its base      | What it lands                                                                                                                                                        |
-| ----- | ---- | ----- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S1    | site | U9    | #503, on `dev`       | `GET /api/web-audit/version`, the served signal                                                                                                                      |
-| S2    | site | U15   | #504, on #503        | `src/data/web-audit/contract/`, `build/FINGERPRINT`, and `contract_fingerprint` on the signal                                                                        |
-| S4    | site | U18   | #508, on #504        | The informational CLI-parity report on contract-changing PRs                                                                                                         |
-| S3    | site | U20   | #507, on #504        | Out of this go-live: ranks 1–4 of the fan-out design, re-planned after it (KD18)                                                                                     |
-| —     | site | U13   | not opened, on `dev` | The local-target pointer and `ANC_WEB_RELEASED = true`; merges only after the anc release that carries `anc web`                                                     |
-| —     | site | —     | #506, on `dev`       | Postflight reads page bodies without a pipe that SIGPIPEs, so the site's release checks hold                                                                         |
-| C1    | cli  | U12   | #289, on `dev`       | An empty ledger holds at any pin, and site-owned counts read the vendored data; #361's pin supersedes its re-pin                                                     |
-| C2    | cli  | U12   | #293, on #289        | `scripts/web-audit-bump.sh`, its workflow, the release gate, and `ported` on `anc emit web-checks`                                                                   |
-| C3b   | cli  | U16   | new, on #293         | Site #639's evidence caps and `declared_hosts_omitted`, so #300's pin reproduces `evidence-caps` with no entry                                                       |
-| C3    | cli  | U16   | #300, on C3b         | Re-pin to the contract at #504's head SHA; `ts_consts.rs` and the normalizer mirror deleted; an https-to-http root waits for the sibling's GET, as the site sends it |
-| C7    | cli  | U12   | #301, on #300        | The staleness note consuming U9                                                                                                                                      |
-| C4    | cli  | U19   | #296, on `dev`       | ureq's `brotli` off, so brotli responses stop losing their connections                                                                                               |
-| C4    | cli  | U19   | #297, on #296        | The idle pool sized for what the engine runs at once                                                                                                                 |
-| C4    | cli  | U19   | #298, on #297        | One lookup per name per audit, connecting to the classified address, the `www` sibling included                                                                      |
-| C4    | cli  | U19   | #303, on #298        | Cloud metadata refused beyond AWS's, and non-global IPv6 classed Local with the site's reasons                                                                       |
-| C4    | cli  | U19   | #305, on #303        | A rejected certificate is named, not reported as an unreachable target                                                                                               |
-| C4    | cli  | U21   | #304, on #305        | Web-only crates at `opt-level = "s"`                                                                                                                                 |
-| C4    | cli  | —     | new, on #304         | `site_block_reason` refuses the pinned site's 16 IPv4 ranges, where it reads 7                                                                                       |
-| C5    | cli  | KTD20 | #295, on `dev`       | Release builds keep a handler panic to one error row                                                                                                                 |
-| C8    | cli  | KD16  | #291, on `dev`       | `feat(web): ship anc web in the default build`, with `--no-external-dns` and U13's README changes                                                                    |
-| C9    | cli  | U14   | #306, on #291        | `ANC_WEB_TOKEN` goes only to the host `--token-host` names (R18); blocks the release and site #509                                                                   |
-| C6    | cli  | U20   | #302, on #301        | Out of this go-live: the port's mirror of ranks 1–4, re-planned with S3                                                                                              |
+| Order | Repo | Unit  | PR, on its base         | What it lands                                                                                                                                                               |
+| ----- | ---- | ----- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1    | site | U9    | #503, merged (709ca01b) | `GET /api/web-audit/version`, the served signal                                                                                                                             |
+| S2    | site | U15   | #504, merged (e804abfd) | `src/data/web-audit/contract/`, `build/FINGERPRINT`, and `contract_fingerprint` on the signal                                                                               |
+| S4    | site | U18   | #508, merged (44b81a4e) | The informational CLI-parity report on contract-changing PRs                                                                                                                |
+| S3    | site | U20   | #507, on #504           | Out of this go-live: ranks 1–4 of the fan-out design, re-planned after it (KD18)                                                                                            |
+| —     | site | U13   | not opened, on `dev`    | The local-target pointer and `ANC_WEB_RELEASED = true`; merges only after the anc release that carries `anc web`                                                            |
+| —     | site | —     | #506, on `dev`          | Postflight reads page bodies without a pipe that SIGPIPEs, so the site's release checks hold                                                                                |
+| C1    | cli  | U12   | #289, on `dev`          | An empty ledger holds at any pin, and site-owned counts read the vendored data; #361's pin supersedes its re-pin                                                            |
+| C2    | cli  | U12   | #293, on #289           | `scripts/web-audit-bump.sh`, its workflow, the release gate, and `ported` on `anc emit web-checks`                                                                          |
+| C3b   | cli  | U16   | #363, on #293           | Site #639's evidence caps and `declared_hosts_omitted`, so #300's pin reproduces `evidence-caps` with no entry                                                              |
+| C3    | cli  | U16   | #300, on #363           | Re-pin to site `dev`'s e804abfd, #504's contract; `ts_consts.rs` and the normalizer mirror deleted; an https-to-http root waits for the sibling's GET, as the site sends it |
+| C7    | cli  | U12   | #301, on #300           | The staleness note consuming U9                                                                                                                                             |
+| C4    | cli  | U19   | #296, on `dev`          | ureq's `brotli` off, so brotli responses stop losing their connections                                                                                                      |
+| C4    | cli  | U19   | #297, on #296           | The idle pool sized for what the engine runs at once                                                                                                                        |
+| C4    | cli  | U19   | #298, on #297           | One lookup per name per audit, connecting to the classified address, the `www` sibling included                                                                             |
+| C4    | cli  | U19   | #303, on #298           | Cloud metadata refused beyond AWS's, and non-global IPv6 classed Local with the site's reasons                                                                              |
+| C4    | cli  | U19   | #305, on #303           | A rejected certificate is named, not reported as an unreachable target                                                                                                      |
+| C4    | cli  | U21   | #304, on #305           | Web-only crates at `opt-level = "s"`                                                                                                                                        |
+| C4    | cli  | —     | #364, on #304           | `site_block_reason` refuses the pinned site's 16 IPv4 ranges, where it reads 7                                                                                              |
+| C4    | cli  | —     | #365, on #364           | The added ranges other than metadata class Local, so a public target's hop into one is refused                                                                              |
+| C5    | cli  | KTD20 | #295, on `dev`          | Release builds keep a handler panic to one error row                                                                                                                        |
+| C8    | cli  | KD16  | #291, on `dev`          | `feat(web): ship anc web in the default build`, with `--no-external-dns` and U13's README changes                                                                           |
+| C9    | cli  | U14   | #306, on #291           | `ANC_WEB_TOKEN` goes only to the host `--token-host` names (R18); blocks the release and site #509                                                                          |
+| C6    | cli  | U20   | #302, on #301           | Out of this go-live: the port's mirror of ranks 1–4, re-planned with S3                                                                                                     |
 
 The landing order, as the owner merges them:
 
-1. C1, C2, C3b and C3 merge to CLI `dev`, so its sync script reads the contract layout before site `dev` carries it. An
-   old-layout script fails hard on every `dev` push once the corpus moves. C3 still pins #504's head SHA, which stays
-   fetchable through the PR's ref. A bump run between this step and the next fails the same way in reverse, and that red
-   run blocks nothing: it opens no PR and is not a required check.
-2. S1 and S2 merge to site `dev`. The squash gives the contract a new SHA with the same bytes.
-3. The next CLI `dev` push runs the bump, which opens the re-pin to that site `dev` SHA even though no vendored file
-   changed (U12). Until the workflow file reaches `main`, `scripts/web-audit-bump.sh` run by hand covers a quiet `dev`.
-4. C7, C4 and C5 merge, with #291 after C2 and C9 on #291. Whichever of C7 and #291 lands second makes
+1. C1, C2, C3b and C3 merge to CLI `dev`. S1, S2 and S4 are on site `dev` (#503 as 709ca01b, #504 as e804abfd, #508 as
+   44b81a4e), and C3 pins e804abfd, whose contract is byte-identical to #504's head, so the pin is on site `dev` from the
+   start. Until C3 lands, CLI `dev`'s sync script reads the old layout, and S4's parity check reports unavailable for
+   `cli_ref=dev`.
+2. Once C2 is on `dev`, each CLI `dev` push runs the bump, which opens a re-pin when site `dev` has moved past the pin
+   (U12). Until the workflow file reaches `main`, `scripts/web-audit-bump.sh` run by hand covers a quiet `dev`.
+3. C7, C4 and C5 merge, with #291 after C2 and C9 on #291. Whichever of C7 and #291 lands second makes
    `--no-external-dns` withhold the version read (KTD10), and whichever of C7 and #298 lands second hands the check the
-   transport's shared resolver, so its classification is the audit's. S4 merges once CLI `dev` reads the contract, and
-   it holds nothing else.
-5. S3 and C6 stay open: U20 is out of this go-live and is re-planned after it, and the release pins site `dev` as it
+   transport's shared resolver, so its classification is the audit's.
+4. S3 and C6 stay open: U20 is out of this go-live and is re-planned after it, and the release pins site `dev` as it
    stands (KD18).
-6. The next anc release carries `anc web`. Preflight refuses to tag while the ledger has entries, a vendored check binds
+5. The next anc release carries `anc web`. Preflight refuses to tag while the ledger has entries, a vendored check binds
    an unported kind, or the pin is off site `dev`, and the release PR shows the same verdict (U12).
-7. The site merges U13 after that release ships.
+6. The site merges U13 after that release ships.
 
 **Follow-ups this plan owns.**
 
@@ -2961,6 +2961,35 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   https://www.example.com/`): the port returned on the insecure-scheme refusal before the sibling's thread reached the
   transport, while the site's `resolveSite` starts that fetch before its first await. #300 waits for the sibling under
   the existing `sibling_wait` bound (2 s); 200 of 200 replays matched.
+- 2026-12-12: C8 #291 round 2 `/compound-engineering:ce-code-review` ended (Opus): the P1 is closed on every platform
+  the release ships, 0 P0/P1/P2. The scoped `/cso` passes ended: `--infra` partial with no findings (no PR code runs
+  under `prune-caches`' token, every action SHA-pinned, no pull-request cache reaches a trusted run); `--supply-chain`
+  not assessed by the helper, its static reading clean with `Cargo.lock` unchanged; no rerun. The macOS deadline tests
+  failed on a 50 ms schedule margin, not an engine defect; rebuilt so the late wave starts inside the last per-check
+  timeout, and seen failing with the engine's shortening removed. #291 is ready at 7c023ef with CI green.
+- 2026-12-12: C9 #306 round 1 ended (Opus) at 2ab0e5e. `/compound-engineering:ce-code-review`: ready with fixes, 0
+  P0/P1; R18, R19's `credentialed`, AE15 and U14 T32 met. `/devex-review`: 7/10, two medium message bugs fixed. `/cso`:
+  not assessed by the helper, its static reading holding all three invariants; its low (a token-carrying POST follows a
+  same-origin redirect) is accepted, since the origin is the boundary, and R18 states the rule. Decisions: README and
+  help show the one-invocation form, not `export`; an unparseable `ANC_WEB_TOKEN_HOST` echoes `[redacted]`. #306 is
+  ready at 10bb7c4 with CI green.
+- 2026-12-12: C3b #363 round 1 ended (Opus) at f21a399: `/devex-review` 7/10, three schema wordings;
+  `/compound-engineering:ce-code-review` ready with fixes, 0 P0/P1, three test gaps each confirmed by a mutation run, no
+  behavior difference from the site source. All six fixed at f0547cc, CI green.
+- 2026-12-12: C5 #295 is ready at 0536d74 with CI green: `reported()` trims std's `/rustc/<hash>` prefix whichever
+  separator follows, so the Windows `Web tests` job #291 adds stays green; its unit test takes the Windows-shaped path
+  literally and failed first.
+- 2026-12-12: C4 #364 round 1 ended (Opus) at c2086b8: `/compound-engineering:ce-code-review` ready to merge, no
+  findings, all 16 entries and their order matching site 579791a6; `/cso` partial in two passes with no supported
+  findings (the helper rejected pass 1's records; the completion pass left `fetch/redirect.rs` out of its paths, which
+  the code review read). C4 #365 round 1 ended at 230ea7a: `/compound-engineering:ce-code-review` ready with fixes;
+  `/cso` partial with no supported findings. Its P2: DNS answering in fake-IP mode from 198.18.0.0/15 (Clash/mihomo,
+  sing-box, Surge) now audits every target as local. Accepted to keep the class-crossing rule, as #303 does for
+  fc00::/7, and the README names it with `--external-dns`. The two DNS tests that dialed a stand-in public address move
+  to a hermetic connect.
+- 2026-12-12: Site #503, #504 and #508 merged to site `dev` ahead of C1-C3 (709ca01b, e804abfd, 44b81a4e). #504's squash
+  carries a contract byte-identical to its head a2db1d2, so C3 pins e804abfd, on site `dev`, and the landing order drops
+  the separate re-pin step.
 
 ## GSTACK REVIEW REPORT
 

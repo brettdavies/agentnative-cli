@@ -54,8 +54,10 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 pub enum Locality {
     /// Reachable from the open internet: the class anc.dev itself audits.
     Public,
-    /// Loopback, private, link-local or unique-local: never leaves the
-    /// machine's own network, and never reaches an external DNS resolver.
+    /// Loopback, private, link-local, unique-local, and every other address
+    /// anc.dev refuses that is not metadata: the reserved, documentation,
+    /// benchmarking, multicast and IETF protocol blocks. Audited as the
+    /// machine's own network, and never sent to an external DNS resolver.
     Local,
     /// A cloud instance-metadata endpoint: refused outright.
     Metadata,

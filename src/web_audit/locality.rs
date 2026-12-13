@@ -9,7 +9,7 @@
 //! Classification order, top to bottom, first rule wins:
 //!
 //! ```text
-//! host (lowercased, trailing dot and brackets stripped, zone id dropped)
+//! host (lowercased, trailing dots and brackets stripped, zone id dropped)
 //!   |
 //!   |-- empty ............................... error: empty host
 //!   |-- "localhost" / "*.localhost" ......... Local          (no resolution)
@@ -27,10 +27,20 @@
 //!
 //! Address classes:
 //!
-//! - `Metadata`: `169.254.0.0/16` (the IMDS range) and `fd00:ec2::254`.
-//! - `Local`: unspecified, loopback, RFC 1918, CGNAT `100.64.0.0/10`, IPv6
-//!   unique-local `fc00::/7` and link-local `fe80::/10`; IPv4-mapped and
-//!   IPv4-compatible IPv6 forms take the class of the embedded address.
+//! - `Metadata`: `169.254.0.0/16` (the range AWS, Azure, GCP and Oracle serve
+//!   instance metadata from), `fd00:ec2::254` (AWS over IPv6), `fd00:ec2::23` (EKS
+//!   Pod Identity over IPv6), `fd20:ce::254` (GCP over IPv6), `fd00:c1::a9fe:a9fe`
+//!   (Oracle over IPv6), `fe80::a9fe:a9fe` (OpenStack and Akamai over IPv6),
+//!   `fd00:a9fe:a9fe::1` (Akamai over IPv6), `fd00:42::42` (Scaleway over IPv6),
+//!   `100.100.100.200` (Alibaba Cloud), and `168.63.129.16` (Azure's WireServer, the
+//!   platform endpoint a VM's agent reads its configuration from). An IPv6 address
+//!   is metadata when any IPv4 address it can carry is.
+//! - `Local`: unspecified, loopback, RFC 1918, CGNAT `100.64.0.0/10`, and any IPv6
+//!   address outside the global unicast range (`2000::/3`) or inside the IETF
+//!   protocol or documentation blocks, unique-local and link-local included.
+//! - An IPv6 address that delivers to an IPv4 address takes that address's class:
+//!   IPv4-mapped, IPv4-compatible, IPv4-translated, NAT64's well-known prefix, 6to4,
+//!   and an ISATAP interface identifier under a global prefix.
 //! - `Public`: anything else.
 
 use std::fmt;
@@ -134,8 +144,24 @@ pub fn name_of(host: &str) -> String {
     host.trim().trim_end_matches('.').to_ascii_lowercase()
 }
 
-/// The IMDS IPv6 address AWS serves instance metadata on.
-const IMDS_IPV6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x254);
+/// The IPv6 addresses AWS, GCP, Oracle, OpenStack, Akamai and Scaleway serve instance
+/// metadata on, and the one EKS Pod Identity serves credentials on.
+const METADATA_IPV6: [Ipv6Addr; 7] = [
+    Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x254),
+    Ipv6Addr::new(0xfd20, 0x00ce, 0, 0, 0, 0, 0, 0x254),
+    Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0xa9fe, 0xa9fe),
+    Ipv6Addr::new(0xfd00, 0xa9fe, 0xa9fe, 0, 0, 0, 0, 1),
+    Ipv6Addr::new(0xfd00, 0x0042, 0, 0, 0, 0, 0, 0x42),
+    Ipv6Addr::new(0xfd00, 0x00c1, 0, 0, 0, 0, 0xa9fe, 0xa9fe),
+    Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x23),
+];
+
+/// Alibaba Cloud's instance metadata address and Azure's WireServer, outside
+/// `169.254.0.0/16`.
+const METADATA_IPV4: [Ipv4Addr; 2] = [
+    Ipv4Addr::new(100, 100, 100, 200),
+    Ipv4Addr::new(168, 63, 129, 16),
+];
 
 /// Classify one resolved or literal address.
 pub fn classify_ip(ip: IpAddr) -> Locality {
@@ -147,7 +173,7 @@ pub fn classify_ip(ip: IpAddr) -> Locality {
 
 fn classify_ipv4(ip: Ipv4Addr) -> Locality {
     let [a, b, _, _] = ip.octets();
-    if a == 169 && b == 254 {
+    if (a == 169 && b == 254) || METADATA_IPV4.contains(&ip) {
         return Locality::Metadata;
     }
     let local = a == 0
@@ -164,7 +190,9 @@ fn classify_ipv4(ip: Ipv4Addr) -> Locality {
 }
 
 fn classify_ipv6(ip: Ipv6Addr) -> Locality {
-    if ip == IMDS_IPV6 {
+    if METADATA_IPV6.contains(&ip)
+        || embedded_ipv4s(ip).any(|v4| classify_ipv4(v4) == Locality::Metadata)
+    {
         return Locality::Metadata;
     }
     if ip.is_unspecified() || ip.is_loopback() {
@@ -174,22 +202,76 @@ fn classify_ipv6(ip: Ipv6Addr) -> Locality {
     if seg[0] & 0xfe00 == 0xfc00 || seg[0] & 0xffc0 == 0xfe80 {
         return Locality::Local;
     }
+    let global = is_global_ipv6(seg);
     if let Some(v4) = embedded_ipv4(ip) {
-        return classify_ipv4(v4);
+        let class = classify_ipv4(v4);
+        // A 6to4 address is global unicast, so its interface identifier is read too.
+        if class != Locality::Public || !global {
+            return class;
+        }
     }
-    Locality::Public
+    if !global {
+        return Locality::Local;
+    }
+    isatap_ipv4(seg).map_or(Locality::Public, classify_ipv4)
 }
 
-/// The IPv4 address inside an IPv4-mapped (`::ffff:a.b.c.d`) or
-/// IPv4-compatible (`::a.b.c.d`) IPv6 address.
+/// Inside the global unicast range (`2000::/3`, RFC 4291) and outside the IETF
+/// protocol assignments (`2001::/23`, RFC 2928), which hold Teredo and the
+/// benchmarking and ORCHID blocks, and the documentation prefixes (`2001:db8::/32`,
+/// RFC 3849, and `3fff::/20`, RFC 9637).
+fn is_global_ipv6(seg: [u16; 8]) -> bool {
+    seg[0] & 0xe000 == 0x2000
+        && !(seg[0] == 0x2001 && (seg[1] < 0x0200 || seg[1] == 0x0db8))
+        && !(seg[0] == 0x3fff && seg[1] < 0x1000)
+}
+
+/// The IPv4 address an ISATAP interface identifier carries (RFC 5214), read under
+/// any prefix: the identifier marks it, not the prefix. The mask ignores the
+/// universal and group bits, as the site engine's does.
+fn isatap_ipv4(seg: [u16; 8]) -> Option<Ipv4Addr> {
+    (seg[4] & 0xfcff == 0 && seg[5] == 0x5efe)
+        .then(|| Ipv4Addr::from((u32::from(seg[6]) << 16) | u32::from(seg[7])))
+}
+
+/// Every IPv4 address an IPv6 spelling may carry, for the metadata check alone: the
+/// address it delivers to, an ISATAP interface identifier under any prefix, NAT64's
+/// local-use prefix (RFC 8215) read at each layout RFC 6052 allows inside it, since
+/// the operator's prefix length is not in the address, and Teredo's server and
+/// client (RFC 4380).
+fn embedded_ipv4s(ip: Ipv6Addr) -> impl Iterator<Item = Ipv4Addr> {
+    let seg = ip.segments();
+    let bits = u128::from(ip);
+    let at = |shift: u32| Ipv4Addr::from((bits >> shift) as u32);
+    let split = |high: u32, high_bits: u32, low: u32| {
+        let low_bits = 32 - high_bits;
+        let high = ((bits >> high) as u32) & ((1 << high_bits) - 1);
+        let low = ((bits >> low) as u32) & ((1 << low_bits) - 1);
+        Ipv4Addr::from((high << low_bits) | low)
+    };
+    let local_use = matches!(seg, [0x64, 0xff9b, 1, ..])
+        .then(|| [split(64, 16, 40), split(64, 8, 32), at(24), at(0)]);
+    let teredo = matches!(seg, [0x2001, 0, ..]).then(|| [at(64), Ipv4Addr::from(!(bits as u32))]);
+    embedded_ipv4(ip)
+        .into_iter()
+        .chain(isatap_ipv4(seg))
+        .chain(local_use.into_iter().flatten())
+        .chain(teredo.into_iter().flatten())
+}
+
+/// The IPv4 address an IPv6 spelling delivers to, which is the class it takes:
+/// IPv4-mapped and IPv4-compatible (RFC 4291), IPv4-translated (RFC 2765), NAT64's
+/// well-known prefix (RFC 6052), and 6to4 (RFC 3056).
 fn embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     let seg = ip.segments();
-    let prefix_zero = seg[..5].iter().all(|s| *s == 0);
-    if prefix_zero && (seg[5] == 0xffff || seg[5] == 0) {
-        let v4 = ((seg[6] as u32) << 16) | seg[7] as u32;
-        return Some(Ipv4Addr::from(v4));
+    let v4 = |high: u16, low: u16| Ipv4Addr::from(((high as u32) << 16) | low as u32);
+    match seg {
+        [0, 0, 0, 0, 0, 0 | 0xffff, ..]
+        | [0, 0, 0, 0, 0xffff, 0, ..]
+        | [0x64, 0xff9b, 0, 0, 0, 0, ..] => Some(v4(seg[6], seg[7])),
+        [0x2002, high, low, ..] => Some(v4(high, low)),
+        _ => None,
     }
-    None
 }
 
 /// Parse an IPv4 literal in any `inet_aton` form: one to four dotted parts,
@@ -303,7 +385,7 @@ fn parse_ipv6_groups(segment: &str) -> Option<Vec<u16>> {
 /// only the resolver can place.
 pub fn classify_literal(raw_host: &str) -> Result<Option<Locality>, ClassifyError> {
     let host = raw_host.trim().to_ascii_lowercase();
-    let host = host.strip_suffix('.').unwrap_or(&host);
+    let host = host.trim_end_matches('.');
     if host.is_empty() {
         return Err(ClassifyError::EmptyHost);
     }
@@ -361,6 +443,30 @@ fn site_blocked_ipv4_reason(ip: Ipv4Addr) -> Option<String> {
         .map(|(base, bits)| format!("ipv4 {ip} is in blocked range {base}/{bits}"))
 }
 
+/// IPv6 prefixes the site engine refuses outright, in its order: none holds a public
+/// audit target.
+const SITE_REFUSED_IPV6_PREFIXES: [(&str, &str, u16, u16); 6] = [
+    ("unique-local", "fc00::/7", 0xfc00, 0xfe00),
+    ("link-local", "fe80::/10", 0xfe80, 0xffc0),
+    ("NAT64 local-use", "64:ff9b:1::/48", 0, 0),
+    ("special-purpose", "2001::/23", 0, 0),
+    ("documentation", "2001:db8::/32", 0, 0),
+    ("documentation", "3fff::/20", 0, 0),
+];
+
+fn in_site_refused_prefix(index: usize, seg: [u16; 8]) -> bool {
+    match index {
+        2 => seg[..3] == [0x64, 0xff9b, 1],
+        3 => seg[0] == 0x2001 && seg[1] < 0x0200,
+        4 => seg[..2] == [0x2001, 0x0db8],
+        5 => seg[0] == 0x3fff && seg[1] < 0x1000,
+        _ => {
+            let (_, _, value, mask) = SITE_REFUSED_IPV6_PREFIXES[index];
+            seg[0] & mask == value
+        }
+    }
+}
+
 fn site_blocked_ipv6_reason(ip: Ipv6Addr) -> Option<String> {
     if ip.is_unspecified() {
         return Some("ipv6 unspecified address (::)".to_string());
@@ -369,15 +475,42 @@ fn site_blocked_ipv6_reason(ip: Ipv6Addr) -> Option<String> {
         return Some("ipv6 loopback (::1)".to_string());
     }
     let seg = ip.segments();
-    if seg[0] & 0xfe00 == 0xfc00 {
-        return Some("ipv6 unique-local (fc00::/7)".to_string());
+    let refused = (0..SITE_REFUSED_IPV6_PREFIXES.len()).find(|&i| in_site_refused_prefix(i, seg));
+    if let Some(i) = refused {
+        let (label, prefix, _, _) = SITE_REFUSED_IPV6_PREFIXES[i];
+        return Some(format!("ipv6 {label} ({prefix})"));
     }
-    if seg[0] & 0xffc0 == 0xfe80 {
-        return Some("ipv6 link-local (fe80::/10)".to_string());
+    let carried = |v4| site_blocked_ipv4_reason(v4).map(|reason| format!("ipv4-in-ipv6: {reason}"));
+    let global = seg[0] & 0xe000 == 0x2000;
+    if let Some(v4) = embedded_ipv4(ip) {
+        let reason = carried(v4);
+        // A 6to4 address is global unicast, so its interface identifier is read too.
+        if reason.is_some() || !global {
+            return reason;
+        }
     }
-    embedded_ipv4(ip)
-        .and_then(site_blocked_ipv4_reason)
-        .map(|reason| format!("ipv4-in-ipv6: {reason}"))
+    if !global {
+        return Some("ipv6 outside global unicast (2000::/3)".to_string());
+    }
+    isatap_ipv4(seg).and_then(carried)
+}
+
+/// How the refusal of a named metadata address, or a name that resolves to a
+/// metadata address, ends: the words a caller can tell it by once it is text.
+pub const METADATA_ENDPOINT: &str = "is a cloud metadata endpoint";
+
+/// Why a metadata host is refused. An address refused by name says so rather than
+/// giving the site's reason, which names a range: the site refuses all of
+/// `100.64.0.0/10`, and `100.100.100.201` audits as local here.
+pub fn metadata_refusal(host: &str) -> String {
+    let named = match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        Some(inner) => parse_ipv6_literal(inner).is_some_and(|ip| {
+            METADATA_IPV6.contains(&ip) || embedded_ipv4s(ip).any(|v4| METADATA_IPV4.contains(&v4))
+        }),
+        None => parse_ipv4_literal(host).is_some_and(|ip| METADATA_IPV4.contains(&ip)),
+    };
+    let site = if named { None } else { site_block_reason(host) };
+    site.unwrap_or_else(|| format!("{host} {METADATA_ENDPOINT}"))
 }
 
 /// The reason anc.dev gives for refusing a host by its shape alone, when
@@ -385,15 +518,18 @@ fn site_blocked_ipv6_reason(ip: Ipv6Addr) -> Option<String> {
 /// wording. Names are never resolved here.
 pub fn site_block_reason(raw_host: &str) -> Option<String> {
     let host = raw_host.trim().to_ascii_lowercase();
-    let host = host.strip_suffix('.').unwrap_or(&host);
+    let host = host.trim_end_matches('.');
     if host.is_empty() {
         return Some("empty hostname".to_string());
     }
     if host == "localhost" || host.ends_with(".localhost") {
         return Some("localhost is not a public host".to_string());
     }
-    if host == "metadata.google.internal" || host.ends_with(".internal") {
-        return Some("internal metadata hostnames are blocked".to_string());
+    if host == "metadata.google.internal" {
+        return Some("cloud metadata hostnames are blocked".to_string());
+    }
+    if host.ends_with(".internal") {
+        return Some("internal hostnames are not public hosts".to_string());
     }
     if let Some(inner) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
         return match parse_ipv6_literal(inner) {
@@ -497,6 +633,12 @@ mod tests {
             ("ipv4-mapped ipv6 loopback", "[::ffff:127.0.0.1]"),
             ("ipv4-compatible ipv6 rfc1918", "[::10.0.0.1]"),
             ("cgnat 100.64/10", "100.64.0.1"),
+            ("cgnat beside alibaba cloud metadata", "100.100.100.201"),
+            ("unique-local beside gcp metadata", "[fd20:ce::253]"),
+            ("link-local beside openstack metadata", "[fe80::a9fe:a9fd]"),
+            ("unique-local beside scaleway metadata", "[fd00:42::41]"),
+            ("dot-internal hostname with trailing dots", "db.internal.."),
+            ("localhost with trailing dots", "localhost.."),
             ("ipv6 unique-local fc00::/7", "[fd00::1]"),
             ("ipv6 link-local fe80::/10", "[fe80::1]"),
             ("ipv6 link-local with zone id", "fe80::1%eth0"),
@@ -519,6 +661,98 @@ mod tests {
             ("gcp metadata hostname", "metadata.google.internal"),
             ("ipv4-mapped metadata", "[::ffff:169.254.169.254]"),
             ("aws imds ipv6", "[fd00:ec2::254]"),
+            ("gcp metadata ipv6", "[fd20:ce::254]"),
+            ("openstack and akamai metadata ipv6", "[fe80::a9fe:a9fe]"),
+            ("akamai metadata ipv6", "[fd00:a9fe:a9fe::1]"),
+            ("scaleway metadata ipv6", "[fd00:42::42]"),
+            (
+                "metadata hostname with trailing dots",
+                "metadata.google.internal..",
+            ),
+            ("alibaba cloud metadata", "100.100.100.200"),
+            ("alibaba cloud metadata as decimal", "1684301000"),
+            (
+                "ipv4-mapped alibaba cloud metadata",
+                "[::ffff:100.100.100.200]",
+            ),
+            ("azure wireserver", "168.63.129.16"),
+            ("nat64 of link-local metadata", "[64:ff9b::a9fe:a9fe]"),
+            ("nat64 of alibaba cloud metadata", "[64:ff9b::6464:64c8]"),
+            (
+                "local-use nat64 of link-local metadata",
+                "[64:ff9b:1::a9fe:a9fe]",
+            ),
+            (
+                "local-use nat64 of alibaba cloud metadata",
+                "[64:ff9b:1::6464:64c8]",
+            ),
+            ("siit of link-local metadata", "[::ffff:0:a9fe:a9fe]"),
+            ("siit of alibaba cloud metadata", "[::ffff:0:6464:64c8]"),
+            ("6to4 of link-local metadata", "[2002:a9fe:a9fe::]"),
+            ("6to4 of alibaba cloud metadata", "[2002:6464:64c8::]"),
+            (
+                "local-use nat64 with bits inside the /48",
+                "[64:ff9b:1:abcd::a9fe:a9fe]",
+            ),
+            (
+                "6to4 with subnet and interface bits",
+                "[2002:a9fe:a9fe:1::5]",
+            ),
+            ("ipv4-mapped azure wireserver", "[::ffff:168.63.129.16]"),
+            (
+                "local-use nat64 of link-local metadata, /64 layout",
+                "[64:ff9b:1:0:a9:fea9:fe00:0]",
+            ),
+            (
+                "local-use nat64 of link-local metadata, /56 layout",
+                "[64:ff9b:1:a9:fe:a9fe::]",
+            ),
+            (
+                "local-use nat64 of link-local metadata, /48 layout",
+                "[64:ff9b:1:a9fe:a9:fe00::]",
+            ),
+            (
+                "teredo with a link-local metadata client",
+                "[2001:0:4136:e378:8000:63bf:5601:5601]",
+            ),
+            (
+                "teredo with a link-local metadata server",
+                "[2001:0:a9fe:a9fe::]",
+            ),
+            (
+                "isatap of link-local metadata in a global prefix",
+                "[2607:f8b0::5efe:a9fe:a9fe]",
+            ),
+            (
+                "isatap of link-local metadata, universal bit set",
+                "[2607:f8b0::200:5efe:a9fe:a9fe]",
+            ),
+            (
+                "isatap of link-local metadata behind a public 6to4 prefix",
+                "[2002:808:808:1:0:5efe:a9fe:a9fe]",
+            ),
+            (
+                "isatap of link-local metadata, link-local prefix",
+                "[fe80::5efe:a9fe:a9fe]",
+            ),
+            (
+                "isatap of link-local metadata, unique-local prefix",
+                "[fd00::5efe:a9fe:a9fe]",
+            ),
+            ("oracle cloud metadata ipv6", "[fd00:c1::a9fe:a9fe]"),
+            ("eks pod identity ipv6", "[fd00:ec2::23]"),
+            (
+                "local-use nat64 of alibaba cloud metadata, /64 layout",
+                "[64:ff9b:1:0:64:6464:c800:0]",
+            ),
+            (
+                "local-use nat64 of alibaba cloud metadata, /56 layout",
+                "[64:ff9b:1:64:64:64c8::]",
+            ),
+            (
+                "local-use nat64 of alibaba cloud metadata, /48 layout",
+                "[64:ff9b:1:6464:64:c800::]",
+            ),
         ];
         for (label, host) in rows {
             assert_eq!(shape(host), Locality::Metadata, "{label}: {host}");
@@ -528,6 +762,40 @@ mod tests {
     #[test]
     fn public_literals_classify_without_resolution() {
         assert_eq!(shape("93.184.216.34"), Locality::Public);
+        assert_eq!(shape("168.63.129.17"), Locality::Public);
+        for translated in [
+            "[64:ff9b::808:808]",
+            "[::ffff:0:808:808]",
+            "[2002:808:808::]",
+            "[2003:a9fe:a9fe::]",
+            "[2607:f8b0::5efe:808:808]",
+        ] {
+            assert_eq!(shape(translated), Locality::Public, "{translated}");
+        }
+        // Outside the global unicast range, or inside the IETF protocol block, no
+        // public target's hop may reach one; a local target the operator names can.
+        for non_global in [
+            "[64:ff9b:1::808:808]",
+            "[64:ff9a::a9fe:a9fe]",
+            "[64:ff9b:0:1::a9fe:a9fe]",
+            "[64:ff9b:2::a9fe:a9fe]",
+            "[::fffe:0:a9fe:a9fe]",
+            "[::ffff:1:a9fe:a9fe]",
+            "[2001:0:4136:e378:8000:63bf:3fff:fdd2]",
+            "[2001:1ff::1]",
+            "[5f00::1]",
+            "[ff02::1]",
+            "[2001:db8::1]",
+            "[3fff::1]",
+            "[2002:808:808::5efe:a00:1]",
+            "[fd00:c1::a9fe:a9fd]",
+        ] {
+            assert_eq!(shape(non_global), Locality::Local, "{non_global}");
+        }
+        assert_eq!(shape("[2001:200::1]"), Locality::Public);
+        for private in ["[64:ff9b::a00:1]", "[2002:a00:1::]"] {
+            assert_eq!(shape(private), Locality::Local, "{private}");
+        }
         assert_eq!(
             shape("[2606:2800:220:1:248:1893:25c8:1946]"),
             Locality::Public
@@ -591,6 +859,26 @@ mod tests {
     #[test]
     fn site_block_reasons_carry_the_site_wording_by_shape_alone() {
         let reason = |host: &str| site_block_reason(host);
+        for (host, site) in [
+            (
+                "[2001:0:4136:e378:8000:63bf:3fff:fdd2]",
+                "ipv6 special-purpose (2001::/23)",
+            ),
+            (
+                "[64:ff9b:1::808:808]",
+                "ipv6 NAT64 local-use (64:ff9b:1::/48)",
+            ),
+            ("[2001:db8::1]", "ipv6 documentation (2001:db8::/32)"),
+            ("[3fff::1]", "ipv6 documentation (3fff::/20)"),
+            ("[ff02::1]", "ipv6 outside global unicast (2000::/3)"),
+            (
+                "[2002:808:808::5efe:a00:1]",
+                "ipv4-in-ipv6: ipv4 10.0.0.1 is in blocked range 10.0.0.0/8",
+            ),
+        ] {
+            assert_eq!(reason(host).as_deref(), Some(site), "{host}");
+        }
+        assert_eq!(reason("[2002:808:808::5efe:808:808]"), None);
         assert_eq!(
             reason("169.254.169.254").as_deref(),
             Some("ipv4 169.254.169.254 is in blocked range 169.254.0.0/16")
@@ -626,7 +914,11 @@ mod tests {
         );
         assert_eq!(
             reason("db.internal").as_deref(),
-            Some("internal metadata hostnames are blocked")
+            Some("internal hostnames are not public hosts")
+        );
+        assert_eq!(
+            reason("metadata.google.internal").as_deref(),
+            Some("cloud metadata hostnames are blocked")
         );
         assert_eq!(reason("[bad").as_deref(), None);
         assert_eq!(reason("[bad]").as_deref(), Some("unparseable ipv6 literal"));

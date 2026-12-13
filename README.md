@@ -500,9 +500,10 @@ whether it presented a token (`credentialed`).
 The `dns-aid` check queries public DNS-over-HTTPS resolvers, which would send a private hostname to a third party, so
 for a local or private target, or one whose class could not be established, that row reports `n_a` with its reason
 stated rather than querying. `--external-dns` opts in. Redirects are followed but never off the target's own class: a
-hop from a local target to a public host, or to a cloud metadata address, is refused and recorded rather than taken. A
-`localhost`, `.internal` or single-label name is local by its name, so every address it resolves to has to be local too:
-one that answers with a public address is refused, as a target or as a hop, and its refusal says so.
+hop from a local target to a public host, or to a cloud metadata address, is refused and recorded rather than taken, and
+a target that is a cloud metadata address ends the run as `invalid-target`. A `localhost`, `.internal` or single-label
+name is local by its name, so every address it resolves to has to be local too: one that answers with a public address
+is refused, as a target or as a hop, and its refusal says so.
 
 Every request is HTTPS, at every vantage, local targets included; anc sends no plaintext request. A scheme-less target
 defaults to `https`. An explicit `http://` target, or a root that redirects to `http`, ends the run as `insecure-scheme`
@@ -542,9 +543,9 @@ than wait on a prompt.
 
 A public target trusts the Mozilla roots bundled in the binary and nothing else, so a public site's verdict matches
 anc.dev's and the machine's own trust store never changes it. A local or private target (localhost, a private or
-link-local address, a `.internal` or single-label name, or a name that resolves to one) also trusts the operating
-system's trust store, so a site signed by an internal CA or by a development CA such as mkcert's works with no flags
-once that CA is installed on the machine.
+link-local address, an IPv6 address outside the global unicast range, a `.internal` or single-label name, or a name that
+resolves to one) also trusts the operating system's trust store, so a site signed by an internal CA or by a development
+CA such as mkcert's works with no flags once that CA is installed on the machine.
 
 `--ca-cert <FILE>` adds the root certificates in a PEM file to the trust set for any target, and may be repeated:
 

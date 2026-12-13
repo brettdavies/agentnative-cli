@@ -2993,6 +2993,9 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 - 2026-12-12: C3 #300 round 1 `/compound-engineering:ce-code-review` started (Opus) at a88672c, against #363's branch:
   the re-pin (b9a0488), the sibling's root request on an https-to-http root (46a01c1), and the pin on site `dev`'s
   e804abfd (a88672c). The GitHub stack is relinked as #289, #293, #363, #300, #301, leaving C6 #302 out of the go-live.
+- 2026-12-12: C3 #300 round 1 `/compound-engineering:ce-code-review` in slot agentnative-cli/2 ended with no verdict:
+  the run hit the account's weekly usage limit while dispatching its 7 reviewers, and none returned, so it counts as not
+  run. Round 1 restarts from the prime session (Opus) at a88672c, where subagents run.
 
 ## GSTACK REVIEW REPORT
 

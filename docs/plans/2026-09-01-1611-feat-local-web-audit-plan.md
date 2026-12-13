@@ -2990,6 +2990,9 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
 - 2026-12-12: Site #503, #504 and #508 merged to site `dev` ahead of C1-C3 (709ca01b, e804abfd, 44b81a4e). #504's squash
   carries a contract byte-identical to its head a2db1d2, so C3 pins e804abfd, on site `dev`, and the landing order drops
   the separate re-pin step.
+- 2026-12-12: C3 #300 round 1 `/compound-engineering:ce-code-review` started (Opus) at a88672c, against #363's branch:
+  the re-pin (b9a0488), the sibling's root request on an https-to-http root (46a01c1), and the pin on site `dev`'s
+  e804abfd (a88672c). The GitHub stack is relinked as #289, #293, #363, #300, #301, leaving C6 #302 out of the go-live.
 
 ## GSTACK REVIEW REPORT
 

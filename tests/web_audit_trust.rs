@@ -7,7 +7,8 @@
 
 mod common;
 
-use std::io::Write;
+use std::io::{Read, Write};
+use std::net::Shutdown;
 
 use agentnative::argv::format_invocation;
 use common::web_cli::{anc, ended_in_a_verdict, fixture_site, stderr_of, stdout_of};
@@ -199,7 +200,16 @@ fn a_failed_handshake_says_so_rather_than_calling_the_server_silent() {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { break };
-            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+            // A plain-HTTP server reads the request before it answers. Closing
+            // with the ClientHello unread sends an RST, and Windows then drops
+            // the 400 the client has not read yet.
+            std::thread::spawn(move || {
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+                let _ = stream.shutdown(Shutdown::Write);
+                let _ = std::io::copy(&mut stream, &mut std::io::sink());
+            });
         }
     });
     let target = format!("https://127.0.0.1:{port}/");

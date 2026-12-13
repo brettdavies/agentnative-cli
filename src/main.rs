@@ -53,7 +53,7 @@ use agentnative::web_audit::target as web_target;
 #[cfg(feature = "web")]
 use agentnative::web_audit::{
     render,
-    transport::{ROOT_REJECTION_PREFIX, UreqTransport},
+    transport::{CERTIFICATE_REJECTION_PREFIX, ROOT_REJECTION_PREFIX, UreqTransport},
 };
 use agentnative::{anc_toml, argv, audits, color, json_error, output, skill_install};
 
@@ -1278,8 +1278,8 @@ fn run_web(run: WebRun) -> Result<i32, AppError> {
             sibling,
             ..
         } => {
-            // A plaintext refusal and a chain no root vouches for are their
-            // own dead ends: retrying changes neither, and each names its fix.
+            // A plaintext refusal and a certificate anc rejects are their own dead
+            // ends, each naming its fix.
             let root_error = root_error.as_deref().unwrap_or("");
             let failure = if root_error == NOT_HTTPS {
                 render::insecure_scheme_failure(&normalized, &reason, false)
@@ -1292,13 +1292,28 @@ fn run_web(run: WebRun) -> Result<i32, AppError> {
             } else if let Some(reason) = render::metadata_target_refusal(&normalized, root_error) {
                 render::metadata_target_failure(&run.target, reason)
             } else if root_error.starts_with(ROOT_REJECTION_PREFIX) {
-                render::untrusted_certificate_failure(&run.target, &normalized, root_error)
+                render::untrusted_certificate_failure(
+                    &run.target,
+                    &normalized,
+                    root_error,
+                    &run.ca_cert,
+                )
+            } else if root_error.starts_with(CERTIFICATE_REJECTION_PREFIX) {
+                render::invalid_certificate_failure(
+                    &run.target,
+                    &normalized,
+                    root_error,
+                    &run.ca_cert,
+                    sibling.as_deref(),
+                )
             } else {
                 render::unreachable_failure(
                     &run.target,
                     &normalized,
                     defaulted_https,
                     sibling.as_deref(),
+                    &run.ca_cert,
+                    root_error.starts_with("TlsError: ").then_some(root_error),
                 )
             };
             return Ok(emit_web_failure(&failure, json));

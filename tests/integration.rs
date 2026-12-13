@@ -19,8 +19,16 @@ fn fixture_path(name: &str) -> String {
     format!("{manifest_dir}/tests/fixtures/{name}")
 }
 
-/// Exit code of a Rust process that died from an uncaught panic.
-const RUST_PANIC_EXIT_CODE: i32 = 101;
+/// A panic ends a run with a `panic` envelope on stderr rather than an exit code of
+/// its own. A debug build, which these tests run, ends the run for a panic in one
+/// audit as well, so no row carries one.
+fn assert_no_panic(output: &std::process::Output) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("\"error\":\"panic\""),
+        "anc panicked: {stderr}"
+    );
+}
 
 // ── Basic CLI tests ────────────────────────────────────────────────
 
@@ -473,13 +481,13 @@ fn test_source_only_fixture() {
 fn test_hostile_utf8_evidence_fixture_audits_to_a_scorecard() {
     let path = fixture_path("hostile-utf8-evidence");
 
-    let assert = cmd()
+    let output = cmd()
         .args(["audit", &path, "--source", "--output", "json"])
-        .assert()
-        .code(predicate::ne(RUST_PANIC_EXIT_CODE));
+        .output()
+        .expect("anc should run");
+    assert_no_panic(&output);
 
-    let output = assert.get_output().stdout.clone();
-    let json_str = String::from_utf8(output).expect("stdout should be valid UTF-8");
+    let json_str = String::from_utf8(output.stdout).expect("stdout should be valid UTF-8");
     let parsed: serde_json::Value =
         serde_json::from_str(&json_str).expect("output should be valid JSON");
 
@@ -1237,8 +1245,7 @@ fn test_help_subcommand_with_target() {
 
 #[test]
 fn test_quiet_flag_alone_exits_2_not_panic() {
-    // PRE-EXISTING bug fix: `anc -q` previously hit `unreachable!()` and
-    // panicked (SIGABRT, exit 134). Now the None arm prints help and exits 2.
+    // `anc -q` names no subcommand, so the None arm prints help and exits 2.
     cmd()
         .arg("-q")
         .assert()
@@ -1368,13 +1375,7 @@ fn test_mixed_language_source_pass_folds_shared_audits() {
         .output()
         .expect("anc should run");
 
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_ne!(
-        output.status.code(),
-        Some(RUST_PANIC_EXIT_CODE),
-        "anc panicked: {stderr}"
-    );
-    assert!(!stderr.contains("panicked"), "anc panicked: {stderr}");
+    assert_no_panic(&output);
 
     let parsed: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("output should be valid JSON");
@@ -2139,6 +2140,39 @@ fn source_audit(
         .args(args)
         .output()
         .expect("spawn anc")
+}
+
+#[test]
+fn an_explicit_verbose_overrides_a_quiet_environment_but_not_a_quiet_flag() {
+    let tmp = tiny_crate();
+    let verbose = source_audit(tmp.path(), &[], &["--verbose"]);
+    let over_env = source_audit(tmp.path(), &[("AGENTNATIVE_QUIET", "1")], &["--verbose"]);
+    assert_eq!(
+        over_env.status.code(),
+        verbose.status.code(),
+        "{over_env:?}"
+    );
+    assert_eq!(over_env.stdout, verbose.stdout, "--verbose beats the env");
+
+    let both = source_audit(tmp.path(), &[], &["-q", "--verbose"]);
+    assert_eq!(both.status.code(), Some(2), "{both:?}");
+    let stderr = String::from_utf8_lossy(&both.stderr);
+    assert!(stderr.contains("cannot be used with"), "{stderr}");
+
+    let quiet = source_audit(tmp.path(), &[], &["-q"]);
+    let over_verbose = source_audit(tmp.path(), &[("AGENTNATIVE_VERBOSE", "1")], &["-q"]);
+    assert_eq!(
+        over_verbose.status.code(),
+        quiet.status.code(),
+        "{over_verbose:?}"
+    );
+    assert_eq!(over_verbose.stdout, quiet.stdout, "--quiet beats the env");
+
+    let quiet_env_only = source_audit(tmp.path(), &[("AGENTNATIVE_QUIET", "1")], &[]);
+    assert_eq!(
+        quiet_env_only.stdout, quiet.stdout,
+        "the env still means -q"
+    );
 }
 
 #[test]

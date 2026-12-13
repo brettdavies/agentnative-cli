@@ -160,7 +160,7 @@ fn request_sibling(
     input: &ResolveSite<'_>,
     sibling_name: &str,
     sibling_base: &str,
-) -> mpsc::Receiver<ProbeResponse> {
+) -> mpsc::Receiver<std::thread::Result<Option<ProbeResponse>>> {
     let (send, receive) = mpsc::channel();
     let target = input.target_locality;
     let fetch = input.fetch.clone();
@@ -173,9 +173,10 @@ fn request_sibling(
         ..FetchOptions::default()
     };
     std::thread::spawn(move || {
-        if in_class(&fetch, &name, target) {
-            let _ = send.send(fetch.fetch(&url, &FetchInit::default(), &opts));
-        }
+        let probed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            in_class(&fetch, &name, target).then(|| fetch.fetch(&url, &FetchInit::default(), &opts))
+        }));
+        let _ = send.send(probed);
     });
     receive
 }
@@ -251,7 +252,8 @@ pub fn resolve_site(input: &ResolveSite<'_>) -> SiteResolution {
         sibling_root.try_recv().ok()
     } else {
         sibling_root.recv_timeout(input.sibling_wait).ok()
-    };
+    }
+    .and_then(crate::panics::raise);
     let sibling_lands_on_requested = sibling
         .as_ref()
         .and_then(|s| redirect_target(s, &sibling_base))

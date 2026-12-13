@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use crate::panics::describe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -311,6 +313,11 @@ fn ask_without_token(
         withhold_dns,
     ) {
         incomplete |= probed.incomplete;
+        // These answers have no row of their own to carry a panic, and an empty
+        // one would read as the endpoint having said nothing.
+        if let Some(message) = probed.panicked {
+            std::panic::resume_unwind(Box::new(message));
+        }
         if let Some(outcome) = probed.outcome {
             asked.insert(probed.check.id.to_string(), outcome);
         }
@@ -324,6 +331,7 @@ struct Probed {
     result: EngineResult,
     incomplete: bool,
     unported: Option<&'static str>,
+    panicked: Option<String>,
 }
 
 fn probe_one(
@@ -339,6 +347,7 @@ fn probe_one(
         result,
         incomplete,
         unported: None,
+        panicked: None,
     };
     if Instant::now() >= deadline {
         return done(deadline_skip(check), true);
@@ -357,37 +366,36 @@ fn probe_one(
             false,
         );
     }
-    let dispatched = catch_unwind(AssertUnwindSafe(|| handlers.dispatch(check, ctx)));
-    match dispatched {
-        Ok(Dispatch::Outcome(outcome)) => {
-            let incomplete = outcome.incomplete || Instant::now() >= deadline;
-            Probed {
+    let dispatched = catch_unwind(AssertUnwindSafe(|| {
+        #[cfg(feature = "panic-probe")]
+        crate::panics::probe(check.id);
+        match handlers.dispatch(check, ctx) {
+            Dispatch::Outcome(outcome) => Probed {
                 check,
+                incomplete: outcome.incomplete || Instant::now() >= deadline,
                 result: to_result(check, outcome.clone()),
                 outcome: Some(outcome),
-                incomplete,
                 unported: None,
-            }
+                panicked: None,
+            },
+            Dispatch::Unported(kind) => Probed {
+                check,
+                outcome: None,
+                result: unported_skip(check, kind),
+                incomplete: false,
+                unported: Some(kind),
+                panicked: None,
+            },
         }
-        Ok(Dispatch::Unported(kind)) => Probed {
-            check,
-            outcome: None,
-            result: unported_skip(check, kind),
-            incomplete: false,
-            unported: Some(kind),
-        },
-        Err(panic) => {
-            let message = panic
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
-                .unwrap_or_else(|| "handler panicked".to_string());
-            done(
-                error_result(check, &format!("handler error: {message}")),
-                false,
-            )
+    }));
+    dispatched.unwrap_or_else(|panic| {
+        let message = describe(&*panic);
+        let result = error_result(check, &format!("handler error: {message}"));
+        Probed {
+            panicked: Some(message),
+            ..done(result, false)
         }
-    }
+    })
 }
 
 fn run_wave(
@@ -413,6 +421,7 @@ fn run_wave(
                 result: deadline_skip(check),
                 incomplete: true,
                 unported: None,
+                panicked: None,
             })
         })
         .collect()

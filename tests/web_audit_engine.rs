@@ -13,11 +13,14 @@
 use std::collections::BTreeSet;
 use std::io::{self, Cursor, Read};
 use std::net::IpAddr;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use agentnative::panics::panic_message;
 use agentnative::web_audit::audit_resolver::AuditResolver;
+use agentnative::web_audit::credential::{Credential, TokenSource};
 use agentnative::web_audit::engine::{
     DEGRADED_PER_CHECK_TIMEOUT, EXTERNAL_DNS_WITHHELD, FetchHandle, HandlerContext, HandlerSet,
     ProbeOutcome, ProbeStatus, ProgressSink, RunInput, RunOutcome, RunReport, Unported,
@@ -723,6 +726,44 @@ fn a_lookup_that_recovers_during_discovery_decides_the_class() {
     let (report, _) = run_with_lookups(Arc::new(AuditResolver::new(lookups)));
     assert_eq!(report.target_locality, Some(Locality::Local));
     assert_eq!(row(&report, "dns-aid").evidence, EXTERNAL_DNS_WITHHELD);
+}
+
+#[test]
+fn a_handler_that_panics_costs_its_row_and_the_run_finishes() {
+    let mut set = HandlerSet::new();
+    for kind in HANDLER_KINDS {
+        set.register(kind, probe);
+    }
+    set.register("dns-doh", |_, _| panic!("handler bug"));
+    let report = complete(run_web_audit(input(healthy_transport(), Arc::new(set))));
+    let dns = row(&report, "dns-aid");
+    assert_eq!(dns.status, ScorecardStatus::Error);
+    assert_eq!(dns.evidence, "handler error: handler bug");
+    assert_eq!(row(&report, "robots").status, ScorecardStatus::Pass);
+    assert_eq!(report.results.len(), CHECKS.len());
+}
+
+#[test]
+fn a_panic_in_the_token_less_pass_ends_the_run_rather_than_reading_as_an_answer() {
+    let mut set = HandlerSet::new();
+    for kind in HANDLER_KINDS {
+        set.register(kind, probe);
+    }
+    set.register("mcp", |check, ctx| {
+        assert!(ctx.fetch.credentialed(), "token-less bug");
+        probe(check, ctx)
+    });
+    let mut input = input(healthy_transport(), Arc::new(set));
+    let credential = Credential::bearer("a-token", TokenSource::Env).expect("a usable token");
+    input.fetch = input.fetch.with_credential(credential);
+    let panic = catch_unwind(AssertUnwindSafe(|| run_web_audit(input)))
+        .map(|_| ())
+        .expect_err("the panic ends the run");
+    assert!(
+        panic_message(&*panic).starts_with("token-less bug"),
+        "{}",
+        panic_message(&*panic)
+    );
 }
 
 #[test]

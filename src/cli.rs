@@ -1,7 +1,10 @@
-use clap::builder::FalseyValueParser;
-use clap::{Parser, Subcommand, ValueEnum, ValueHint};
+use std::ffi::OsString;
+
+use clap::builder::{FalseyValueParser, Resettable};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum, ValueHint};
 use clap_complete::Shell;
 
+use crate::argv::{asks_quiet, asks_verbose};
 use crate::principles::registry::ExceptionCategory;
 use crate::skill_install::SkillHost;
 
@@ -69,7 +72,8 @@ pub struct Cli {
     pub command: Option<Commands>,
 
     /// Suppress non-essential output. Default: false (warnings and progress
-    /// notes are written to stderr). `AGENTNATIVE_QUIET` turns it on for any
+    /// notes are written to stderr). Cannot be combined with `--verbose`, and
+    /// overrides `AGENTNATIVE_VERBOSE`. `AGENTNATIVE_QUIET` turns it on for any
     /// value but `0`, `false`, `no`, `off`, or empty.
     #[arg(
         long,
@@ -81,9 +85,9 @@ pub struct Cli {
     pub quiet: bool,
 
     /// Escalate diagnostic detail. `-v` is shorthand for `--verbose`.
-    /// Mutually exclusive with `--quiet`; the last flag on the command line
-    /// wins when both appear. `AGENTNATIVE_VERBOSE` turns it on for any value
-    /// but `0`, `false`, `no`, `off`, or empty.
+    /// Cannot be combined with `--quiet`, and overrides `AGENTNATIVE_QUIET`.
+    /// `AGENTNATIVE_VERBOSE` turns it on for any value but `0`, `false`, `no`,
+    /// `off`, or empty.
     #[arg(
         long,
         short = 'v',
@@ -149,6 +153,25 @@ fn existing_dir(value: &str) -> Result<std::path::PathBuf, String> {
         Err("not a directory; pass the directory that holds the repo's `.anc.toml`".into())
     } else {
         Err("no such directory; pass the directory that holds the repo's `.anc.toml`".into())
+    }
+}
+
+impl Cli {
+    /// Parse `argv`, where an explicit `--verbose` or `--quiet` overrides what only
+    /// the other's variable set. clap counts an environment value as given and
+    /// refuses the pair, so for that case the other flag loses its variable.
+    pub fn parse_argv(argv: &[OsString]) -> Result<Self, clap::Error> {
+        let mut command = Self::command();
+        let overridden = match (asks_verbose(argv), asks_quiet(argv)) {
+            (true, false) => Some("quiet"),
+            (false, true) => Some("verbose"),
+            _ => None,
+        };
+        if let Some(flag) = overridden {
+            command = command.mut_arg(flag, |arg| arg.env(Resettable::Reset));
+        }
+        let mut matches = command.try_get_matches_from_mut(argv)?;
+        Self::from_arg_matches_mut(&mut matches).map_err(|e| e.format(&mut command))
     }
 }
 

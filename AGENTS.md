@@ -120,7 +120,8 @@ and an `error:` line in text mode, which under `--all` names the host after `err
 It carries `host`, the host that failed, and, when the error names one, `path`, the path it could not read, so under
 `--all` an agent can tell which host's destination failed. Its `message` ends with what to do.
 Under `--all`, neither a `write-failed` host nor an `app-error` host stops the remaining hosts, and the run exits with
-the highest code any host produced.
+the highest code any host produced. A panic, a bug in anc, ends the run at `3` with a `panic` envelope on stderr, never
+stdout, whose `next_step.action` is `report-bug`.
 
 The download runs `curl` through `Command::args`, with no shell and no `env_clear`, restricted to `https` (or `http` to
 a loopback URL) with no redirect followed, and bounded in size and time. The record names the archive; the install reads
@@ -196,13 +197,14 @@ Suppressed audits appear in `results[]` as `status: "skip"` with evidence starti
   (`path-not-found`), a command not found on PATH (`command-not-found`), a file that is not executable
   (`path-not-executable`), a directory that builds several binaries with no `--bin` (`binary-ambiguous`), a `--bin` that
   names none of them (`unknown-bin`), `--bin` beside a binary target (`bin-needs-directory`))
-- `3`: could not check: an audit errored, or none applied. An errored audit outranks a failure.
+- `3`: could not check: an audit errored, or none applied. An errored audit outranks a failure. A panic in anc exits 3
+  too, with a `panic` error, or as one audit's or check's `error` row when the run could finish.
 
 Exit 2 is overloaded. To distinguish "ran but found problems" from "called incorrectly", parse stderr; usage errors
 include `Usage:` text, and audit failures don't. Under `--output json`, every error is one envelope on stderr with a
 `next_step` whose `action` is `show-help`, `choose-bin`, `rerun`, or `fix-target`, or, for `anc web`, also `retry`,
-`list-checks`, or `add-ca-cert`, or, for an `app-error` at one `anc skill` host, `fix-environment`; README § "Errors
-under `--output json`" has the contract.
+`list-checks`, or `add-ca-cert`, or, for an `app-error` at one `anc skill` host, `fix-environment`, or, for a panic on
+any verb, `report-bug`; README § "Errors under `--output json`" has the contract.
 
 ## Project Structure
 

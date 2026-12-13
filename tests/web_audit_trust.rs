@@ -9,6 +9,7 @@ mod common;
 
 use std::io::Write;
 
+use agentnative::argv::format_invocation;
 use common::web_cli::{anc, ended_in_a_verdict, fixture_site, stderr_of, stdout_of};
 use common::{empty_home_config, test_ca_path};
 use serde_json::Value;
@@ -16,6 +17,10 @@ use serde_json::Value;
 fn envelope(output: &std::process::Output) -> Value {
     serde_json::from_str(stderr_of(output).trim())
         .unwrap_or_else(|e| panic!("stderr is not one JSON envelope ({e}): {output:?}"))
+}
+
+fn shell_word(arg: &str) -> String {
+    format_invocation(&[arg.into()])
 }
 
 /// The registry's row count, the length of every complete scorecard.
@@ -181,7 +186,8 @@ fn the_template_to_add_a_root_keeps_the_runs_roots() {
     assert_eq!(
         envelope["next_step"]["template"],
         Value::from(format!(
-            "anc web {target} --ca-cert {other} --output json --ca-cert <FILE>"
+            "anc web {target} --ca-cert {} --output json --ca-cert <FILE>",
+            shell_word(other)
         ))
     );
 }
@@ -225,7 +231,10 @@ fn the_command_to_try_again_keeps_the_runs_roots() {
     let envelope = envelope(&output);
     assert_eq!(envelope["error"], "target-unreachable");
     let command = envelope["next_step"]["command"].as_str().unwrap();
-    assert!(command.contains(&format!(" --ca-cert {ca}")), "{command}");
+    assert!(
+        command.contains(&format!(" --ca-cert {}", shell_word(ca))),
+        "{command}"
+    );
 }
 
 #[test]

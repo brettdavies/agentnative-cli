@@ -22,7 +22,9 @@ use agentnative::web_audit::engine::RunOutcome;
 use agentnative::web_audit::handlers::default_handlers;
 use agentnative::web_audit::registry::CHECKS;
 use agentnative::web_audit::scorecard::{ScorecardStatus, to_wire_json};
-use common::corpus::{Case, Golden, SentRequest, corpus_dir, load_cases, replay};
+use common::corpus::{
+    Case, Golden, SentRequest, corpus_dir, load_cases, recorded_requests, replay,
+};
 use common::ledger::{
     compare_with_ledger, corpus_divergences, divergences_against, divergences_of, element,
     golden_text, load_ledger, reproduced_case, request_differences, requests_differ,
@@ -217,7 +219,10 @@ fn a_mutated_golden_fails_the_comparison() {
         expected.insert("spec_version".to_string()),
         "the anchor element must be one the engine reproduces"
     );
-    assert_eq!(divergences_against(case, &mutated), expected);
+    assert_eq!(
+        divergences_against(case, &mutated, &recorded_requests(&case.name)),
+        expected
+    );
 }
 
 #[test]
@@ -230,7 +235,10 @@ fn a_field_only_the_engine_writes_is_a_divergence() {
         .expect("a scorecard object")
         .remove("spec_version");
     let without = serde_json::to_string_pretty(&golden).unwrap();
-    assert!(divergences_against(case, &without).contains("spec_version"));
+    assert!(
+        divergences_against(case, &without, &recorded_requests(&case.name))
+            .contains("spec_version")
+    );
 }
 
 fn sent(url: &str) -> SentRequest {
@@ -297,6 +305,16 @@ fn a_request_the_replay_does_not_reproduce_reads_as_the_requests_element() {
     let dropped = recorded.iter().next().cloned().unwrap();
     recorded.remove(&dropped);
     assert!(requests_differ(&replayed, &recorded));
+    let golden = golden_text(&case.name);
+    let whole: BTreeSet<SentRequest> = replayed.iter().cloned().collect();
+    let mut expected = divergences_against(case, &golden, &whole);
+    assert!(!expected.contains(common::ledger::REQUESTS));
+    expected.insert(common::ledger::REQUESTS.to_string());
+    assert_eq!(
+        divergences_against(case, &golden, &recorded),
+        expected,
+        "a missing request adds the requests element and nothing else"
+    );
 
     let actual = BTreeSet::from([element(&case.name, common::ledger::REQUESTS)]);
     assert_eq!(

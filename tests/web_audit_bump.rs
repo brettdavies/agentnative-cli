@@ -2681,12 +2681,40 @@ fn the_gate_says_to_land_the_site_pr_when_site_dev_has_not_received_what_the_pin
     let (out, code) = tree.gate();
     assert_eq!(code, Some(1), "{out}");
     assert!(out.contains("yet. Fix: land the site PR"), "{out}");
+    assert!(
+        out.contains(&format!(
+            "no {SITE_BUILD} src/data/web-audit/contract/test yet"
+        )),
+        "every path site dev lacks: {out}"
+    );
     assert!(out.contains(HANDLING_DOCS), "{out}");
 
     tree.advance_site_dev(SITE_FILES[0]);
     tree.advance_site_dev(SITE_FILES[1]);
     let (out, _) = tree.gate();
     assert!(!out.contains("land the site PR"), "{out}");
+}
+
+#[test]
+fn the_gate_says_site_dev_dropped_a_path_it_held_when_the_pin_is_off_dev() {
+    let tree = GateTree::new(Some("# header only\n"), true, Some(ALL_PORTED));
+    tree.advance_site_dev(SITE_FILES[0]);
+    tree.advance_site_dev(SITE_FILES[1]);
+    run_git(&tree.site, &["rm", "-r", "--quiet", "--", SITE_BUILD]);
+    let removed = commit(&tree.site, "refactor: the contract moves away (#6)");
+    tree.pin_off_site_dev();
+    let (out, code) = tree.gate();
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.contains("fail\tweb-audit-pin: site dev dropped a vendored path"),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("removed {SITE_BUILD} (at {})", &removed[..12])),
+        "{out}"
+    );
+    assert!(!out.contains("land the site PR"), "{out}");
+    assert!(out.contains(HANDLING_DOCS), "{out}");
 }
 
 #[test]

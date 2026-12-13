@@ -147,14 +147,28 @@ elif hardened_git -C "$site" merge-base --is-ancestor "$pin" refs/heads/dev 2>/d
   fi
 else
   # Until site dev holds what the sync reads, a bump run waits, so running it alone fixes nothing.
-  undelivered=""
+  # A path site dev held and then dropped is a site change no site PR will carry, and the
+  # bump fails on it in the sync.
+  undelivered=()
+  dropped=()
   while IFS= read -r site_path; do
-    hardened_git -C "$site" cat-file -e "refs/heads/dev:$site_path" 2>/dev/null || undelivered="$site_path"
+    hardened_git -C "$site" cat-file -e "refs/heads/dev:$site_path" 2>/dev/null && continue
+    last="$(hardened_git -C "$site" log -1 --format=%H refs/heads/dev -- "$site_path")"
+    if [[ -z $last ]]; then
+      undelivered+=("$site_path")
+    else
+      dropped+=("$site_path (at ${last:0:12})")
+    fi
   done < <(bash "$REPO_ROOT/scripts/sync-web-audit.sh" --site-paths)
-  if [[ -n $undelivered ]]; then
+  if ((${#undelivered[@]})); then
     report fail "web-audit-pin: the site pin is not on site dev" \
-      "$pin is not reachable from site dev, and site dev has no $undelivered yet. Fix: land the site PR that carries it, then gh workflow run web-audit-bump.yml --ref dev and merge the PR it opens. Docs: $DOCS"
-  else
+      "$pin is not reachable from site dev, and site dev has no ${undelivered[*]} yet. Fix: land the site PR that carries it, then gh workflow run web-audit-bump.yml --ref dev and merge the PR it opens. Docs: $DOCS"
+  fi
+  if ((${#dropped[@]})); then
+    report fail "web-audit-pin: site dev dropped a vendored path" \
+      "$pin is not reachable from site dev, and site dev removed ${dropped[*]}, which the sync reads. Fix: restore it on site dev, or land a port that stops reading it in scripts/sync-web-audit.sh; then gh workflow run web-audit-bump.yml --ref dev and merge the PR it opens. Docs: $DOCS"
+  fi
+  if ((${#undelivered[@]} + ${#dropped[@]} == 0)); then
     report fail "web-audit-pin: the site pin is not on site dev" \
       "$pin is not reachable from site dev. Fix: gh workflow run web-audit-bump.yml --ref dev, then merge the PR it opens. When the open bump PR ($BUMP_PRS) carries port commits the workflow stands down, so finish the port and merge that PR, then run the workflow again. Docs: $DOCS"
   fi

@@ -178,12 +178,21 @@ pub fn request_differences(sent: &[SentRequest], recorded: &BTreeSet<SentRequest
 
 /// The elements of one scenario the engine does not reproduce.
 pub fn divergences_of(case: &Case) -> BTreeSet<String> {
-    divergences_against(case, &golden_text(&case.name))
+    divergences_against(
+        case,
+        &golden_text(&case.name),
+        &recorded_requests(&case.name),
+    )
 }
 
-/// The same, against `want_text` in place of a scored scenario's golden document.
-/// An unreachable scenario's golden is its reason, read from `case`.
-pub fn divergences_against(case: &Case, want_text: &str) -> BTreeSet<String> {
+/// The same, against `want_text` in place of a scored scenario's golden document
+/// and `recorded` in place of its `requests.json`. An unreachable scenario's
+/// golden is its reason, read from `case`.
+pub fn divergences_against(
+    case: &Case,
+    want_text: &str,
+    recorded: &BTreeSet<SentRequest>,
+) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let transport = transport_for(&case.scenario);
     let outcome = replay_on(
@@ -192,7 +201,7 @@ pub fn divergences_against(case: &Case, want_text: &str) -> BTreeSet<String> {
         transport.clone(),
     );
     let sent: Vec<SentRequest> = transport.requests().iter().map(SentRequest::from).collect();
-    if requests_differ(&sent, &recorded_requests(&case.name)) {
+    if requests_differ(&sent, recorded) {
         out.insert(REQUESTS.to_string());
     }
     match (&case.golden, outcome) {

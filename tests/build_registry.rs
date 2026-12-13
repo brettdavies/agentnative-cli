@@ -271,10 +271,80 @@ fn an_enumerated_value_this_build_does_not_know_fails_naming_the_check() {
     }
 }
 
+fn ard_with(rule: &Value) -> Value {
+    json!({
+        "retained": "ard",
+        "manifest_required": rule,
+        "entry_required": rule,
+        "locators": rule,
+        "representative_queries": { "min": 2, "max": 5 },
+    })
+}
+
 #[test]
 fn a_with_value_a_ported_handler_could_only_misread_fails_naming_the_check() {
     let rule = json!([{ "field": "name", "type": ["string"] }]);
+    let ard = ard_with(&rule);
+    let ard_but = |edit: &dyn Fn(&mut Value)| {
+        let mut with = ard.clone();
+        edit(&mut with);
+        with
+    };
+    let ard_without = |param: &str| {
+        ard_but(&|with| {
+            with.as_object_mut().unwrap().remove(param);
+        })
+    };
     for (what, handler, eval, with, named) in [
+        (
+            "an ard check with no eval",
+            "ard-manifest",
+            None,
+            ard.clone(),
+            "needs eval",
+        ),
+        (
+            "an ard check on the card",
+            "ard-manifest",
+            Some("retained-document"),
+            ard_but(&|with| with["retained"] = json!("server-card")),
+            "needs eval",
+        ),
+        (
+            "an ard check with no manifest_required",
+            "ard-manifest",
+            Some("retained-document"),
+            ard_without("manifest_required"),
+            "with.manifest_required",
+        ),
+        (
+            "an ard check with no entry_required",
+            "ard-manifest",
+            Some("retained-document"),
+            ard_without("entry_required"),
+            "with.entry_required",
+        ),
+        (
+            "an ard check with no locators",
+            "ard-manifest",
+            Some("retained-document"),
+            ard_without("locators"),
+            "with.locators",
+        ),
+        (
+            "an ard check with no query bounds",
+            "ard-manifest",
+            Some("retained-document"),
+            ard_without("representative_queries"),
+            "with.representative_queries",
+        ),
+        (
+            "an ard check with min over max",
+            "ard-manifest",
+            Some("retained-document"),
+            ard_but(&|with| with["representative_queries"] = json!({ "min": 5, "max": 2 })),
+            "with.representative_queries",
+        ),
         (
             "an api op",
             "api-hygiene",
@@ -404,6 +474,7 @@ fn a_with_a_ported_handler_can_read_builds() {
             Some("retained-document"),
             json!({ "retained": "server-card", "required": rule, "remote_required": rule }),
         ),
+        ("ard-manifest", Some("retained-document"), ard_with(&rule)),
     ] {
         let mut one = check();
         one["handler"] = json!(handler);

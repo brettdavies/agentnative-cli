@@ -6,12 +6,12 @@
 mod common;
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use agentnative::web_audit::audit_resolver::AuditResolver;
+use agentnative::web_audit::audit_resolver::{AuditResolver, ConnectResolver};
 use agentnative::web_audit::engine::FetchHandle;
 use agentnative::web_audit::engine::site_pair::{ResolveSite, resolve_site};
 use agentnative::web_audit::fetch::redirect::{validate_hop, validate_target};
@@ -19,8 +19,14 @@ use agentnative::web_audit::fetch::trust::{TrustClass, TrustConfig, load_ca_file
 use agentnative::web_audit::fetch::{FetchInit, FetchOptions, Fetcher};
 use agentnative::web_audit::locality::{Locality, Resolver, classify_host};
 use agentnative::web_audit::mock::{MockResponse, MockRule, MockTransport};
-use agentnative::web_audit::transport::{Request, Transport, TransportError, UreqTransport};
+use agentnative::web_audit::transport::{
+    Request, Response, Transport, TransportError, UreqTransport,
+};
 use common::RawResponse;
+use ureq::Timeout;
+use ureq::config::Config;
+use ureq::unversioned::resolver::Resolver as _;
+use ureq::unversioned::transport::{NextTimeout, time};
 
 const UA: &str = "anc-web-audit-test/0 (+https://anc.dev/audit)";
 const PUBLIC: &str = "93.184.216.34";
@@ -73,6 +79,56 @@ fn audit(script: Script) -> (Arc<Script>, Arc<AuditResolver>) {
 
 fn transport(resolver: &Arc<AuditResolver>) -> UreqTransport {
     UreqTransport::with_resolver(UA, None, TrustConfig::default(), Arc::clone(resolver))
+}
+
+/// A transport that asks the connection's resolver, as a production transport's
+/// agents do, which addresses each request would be dialed at, records them, and
+/// dials none: a test whose first answer is a public address stays off the network.
+struct DialRecorder {
+    connect: ConnectResolver,
+    dialed: Mutex<Vec<(String, Vec<SocketAddr>)>>,
+}
+
+impl DialRecorder {
+    fn new(resolver: &Arc<AuditResolver>) -> Self {
+        DialRecorder {
+            connect: ConnectResolver(Arc::clone(resolver)),
+            dialed: Mutex::default(),
+        }
+    }
+
+    /// The addresses requests for `host` were to be dialed at, in request order.
+    fn dialed(&self, host: &str) -> Vec<SocketAddr> {
+        let dialed = self.dialed.lock().unwrap();
+        dialed
+            .iter()
+            .filter(|(h, _)| h == host)
+            .flat_map(|(_, addrs)| addrs.iter().copied())
+            .collect()
+    }
+}
+
+impl Transport for DialRecorder {
+    fn send(&self, request: &Request) -> Result<Response, TransportError> {
+        let uri: ureq::http::Uri = request.url.parse().expect("a request URL");
+        let host = uri.host().unwrap_or_default().to_string();
+        let timeout = NextTimeout {
+            after: time::Duration::Exact(request.timeout),
+            reason: Timeout::Global,
+            ..NextTimeout::default()
+        };
+        let addrs = self
+            .connect
+            .resolve(&uri, &Config::default(), timeout)
+            .map_err(|e| TransportError::Network(e.to_string()))?;
+        self.dialed
+            .lock()
+            .unwrap()
+            .push((host, addrs.iter().copied().collect()));
+        Err(TransportError::Verbatim(
+            "dialing is refused here".to_string(),
+        ))
+    }
 }
 
 /// The request production sends for a host classed local: it goes through the
@@ -153,11 +209,16 @@ fn a_name_classified_public_never_connects_to_a_private_second_answer() {
         classify_host("rebind.example", &*resolver).unwrap(),
         Locality::Public
     );
-    let url = format!("http://rebind.example:{}/", origin.addr.port());
-    let result = transport(&resolver).send(&plain_get(url, Duration::from_millis(300)));
-    assert!(
-        result.is_err(),
-        "the classified public address does not answer on this port"
+    let port = origin.addr.port();
+    let dials = DialRecorder::new(&resolver);
+    let _ = dials.send(&plain_get(
+        format!("http://rebind.example:{port}/"),
+        Duration::from_millis(300),
+    ));
+    assert_eq!(
+        dials.dialed("rebind.example"),
+        vec![SocketAddr::new(PUBLIC.parse().unwrap(), port)],
+        "the connection is dialed at the classified public address"
     );
     assert!(
         origin.hits().is_empty(),
@@ -178,7 +239,8 @@ fn a_sibling_classified_public_never_connects_to_a_private_second_answer() {
             .answering("apex.example", &[&[PUBLIC]])
             .answering("www.apex.example", &[&[PUBLIC], &[LOOPBACK]]),
     );
-    let fetch = FetchHandle::over_ureq(transport(&resolver), UA);
+    let dials = Arc::new(DialRecorder::new(&resolver));
+    let fetch = FetchHandle::new(dials.clone(), resolver.clone(), UA);
     let domain = format!("apex.example:{port}");
     resolve_site(&ResolveSite {
         fetch: &fetch,
@@ -188,14 +250,15 @@ fn a_sibling_classified_public_never_connects_to_a_private_second_answer() {
         sibling_wait: Duration::from_secs(2),
         target_locality: Some(Locality::Public),
     });
-    let settled = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < settled {
-        assert!(
-            rebound.accept().is_err(),
-            "the sibling's private second answer must never be contacted"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    assert_eq!(
+        dials.dialed("www.apex.example"),
+        vec![SocketAddr::new(PUBLIC.parse().unwrap(), port)],
+        "the sibling is dialed at the address its class came from"
+    );
+    assert!(
+        rebound.accept().is_err(),
+        "the sibling's private second answer must never be contacted"
+    );
     assert_eq!(script.lookups("www.apex.example"), 1);
 }
 

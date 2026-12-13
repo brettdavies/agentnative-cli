@@ -42,6 +42,8 @@ pub struct CheckEntry {
     pub breadcrumb: &'static str,
     /// What to do about a miss, in one line.
     pub hint: &'static str,
+    /// Whether this build runs the check. An unported one skips wherever it applies.
+    pub ported: bool,
 }
 
 impl From<&'static WebCheck> for CheckEntry {
@@ -64,6 +66,7 @@ impl From<&'static WebCheck> for CheckEntry {
             weight: check.weight,
             breadcrumb: check.breadcrumb,
             hint: check.hint,
+            ported: check.is_ported(),
         }
     }
 }
@@ -191,6 +194,20 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+    use crate::web_audit::registry::{EvalBinding, HandlerBinding};
+
+    #[test]
+    fn each_entry_says_whether_this_build_runs_the_check() {
+        let rendered = render_checks();
+        let parsed: Value = serde_json::from_str(&rendered).unwrap();
+        let entries = parsed["checks"].as_array().unwrap();
+        assert_eq!(entries.len(), CHECKS.len());
+        for (entry, check) in entries.iter().zip(CHECKS) {
+            let ported = !matches!(check.handler, HandlerBinding::Unsupported(_))
+                && !matches!(check.eval, Some(EvalBinding::Unsupported(_)));
+            assert_eq!(entry["ported"], Value::from(ported), "{}", check.id);
+        }
+    }
 
     #[test]
     fn the_checks_document_lists_every_registry_id_in_order() {

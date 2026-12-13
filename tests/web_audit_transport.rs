@@ -716,13 +716,13 @@ fn public_target_routes_through_the_proxy() {
     let proxy = common::spawn_connect_proxy(|_| RawResponse::new(200, &[], b"via proxy"));
     let transport = UreqTransport::with_proxy(UA, Some(proxy_to(&proxy)));
     let resp = transport
-        .send(&request("http://198.51.100.1/probe", 5000, true))
+        .send(&request("http://93.184.216.34/probe", 5000, true))
         .expect("response through proxy");
     assert_eq!(resp.status, 200);
     let hits = proxy.hits();
     assert_eq!(hits.len(), 2, "a CONNECT and the tunneled request");
     assert_eq!(hits[0].method, "CONNECT");
-    assert_eq!(hits[0].target, "198.51.100.1:80");
+    assert_eq!(hits[0].target, "93.184.216.34:80");
     assert_eq!(hits[1].target, "/probe");
 }
 

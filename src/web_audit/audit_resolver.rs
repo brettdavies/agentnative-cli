@@ -284,7 +284,7 @@ mod tests {
     }
 
     fn public(_: usize) -> Result<Vec<IpAddr>, String> {
-        Ok(vec!["203.0.113.7".parse().unwrap()])
+        Ok(vec!["93.184.216.34".parse().unwrap()])
     }
 
     fn connect_answer(

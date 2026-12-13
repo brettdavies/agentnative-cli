@@ -422,8 +422,9 @@ mod tests {
     }
 
     #[test]
-    fn a_local_target_leaving_for_a_site_reserved_range_carries_the_site_reason() {
-        let current = Url::parse("http://localhost:8787/a").unwrap();
+    fn a_public_target_never_follows_a_redirect_into_a_site_reserved_range() {
+        let current = Url::parse("https://example.com/a").unwrap();
+        let local = Url::parse("http://localhost:8787/a").unwrap();
         for (ip, range) in [
             ("192.0.0.8", "192.0.0.0/24"),
             ("192.0.2.1", "192.0.2.0/24"),
@@ -434,18 +435,15 @@ mod tests {
             ("239.255.255.250", "224.0.0.0/4"),
             ("255.255.255.255", "240.0.0.0/4"),
         ] {
-            let err = validate_hop(
-                &format!("http://{ip}/"),
-                &current,
-                Locality::Local,
-                1,
-                &PanicResolver,
-            )
-            .unwrap_err();
+            let hop = format!("http://{ip}/");
+            let err =
+                validate_hop(&hop, &current, Locality::Public, 1, &PanicResolver).unwrap_err();
             assert_eq!(
                 err,
                 format!("blocked: ipv4 {ip} is in blocked range {range} (redirect hop 1)")
             );
+            let taken = validate_hop(&hop, &local, Locality::Local, 1, &PanicResolver).unwrap();
+            assert_eq!(taken.class, Locality::Local, "{ip}");
         }
     }
 

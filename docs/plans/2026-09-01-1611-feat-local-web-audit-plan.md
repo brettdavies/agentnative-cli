@@ -3067,6 +3067,14 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   every finding sent upstream as canon text. Two fixes from #301's close-out also merged: #370 (c270ba2), a test that
   fails when code outside the audit resolver builds a `SystemResolver`, and #371 (e57027e), which raises a sibling
   probe's panic on the insecure-scheme early return. Left before the cut: the bump that clears #367's ledger entries.
+- 2026-12-14: the last release prep merged to `dev`, with Brett's approval and `dev` CI and `web-audit-bump` green on
+  each. #372 (d2f2103): CONCEPTS.md's web-audit terms and CLAUDE.md's two-level probe limit. #373 (97e9c98): the re-pin
+  to site `dev` 7ae48a6 (site #674 refuses single-label hosts); it deletes the `pair-single-label-no-pair` scenario and
+  #367's four ledger entries, so the divergence ledger is empty. Stack #376: #374 (85678d6) makes `p4-try-parse` skip
+  `#[cfg(test)]` code unless `--include-tests`, adds a repository `.anc.toml` declaring `web` and `emit` as domain verbs,
+  and fails `tests/dogfood.rs` on a warn row, so anc's audit of itself exits 0 as the README sample shows; #375 (cf9a21b)
+  corrects the SYNCS.md backport drift check. Both reviews ended at round 1 with no P0 or P1. Nothing is left before the
+  cut except the site release going live first.
 
 ## GSTACK REVIEW REPORT
 

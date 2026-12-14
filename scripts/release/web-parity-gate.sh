@@ -11,6 +11,7 @@
 #   web-audit-unported  a vendored check binds Unsupported
 #   web-audit-pin       the vendored pin is not reachable from site dev
 #   web-audit-stale     site dev moved a vendored input past the pin
+#   web-audit-gate      the tree has no src/web_audit/
 # RELEASES.md's "Handling a bump PR" section explains each one.
 #
 # Callers: scripts/release/smoke.sh in the manual preflight, and
@@ -73,9 +74,12 @@ done
 }
 
 failed=""
+# The conditions below describe a tree that ships src/web_audit/, so one without it
+# stops here.
 if [[ ! -d "$REPO_ROOT/src/web_audit" ]]; then
-  report skip "web audit parity" "this release tree strips anc web, so nothing it ships can differ"
-  exit 0
+  report fail "web-audit-gate: the tree has no src/web_audit/" \
+    "the default build ships anc web, so every release tree carries its source. Fix: re-cut the release branch from dev without removing src/web_audit/, then rerun. Docs: $DOCS"
+  exit 1
 fi
 
 # shellcheck source=scripts/hardened-git.sh disable=SC1091

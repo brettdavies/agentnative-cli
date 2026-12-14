@@ -3028,6 +3028,17 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   on never go out. A Mac under background QoS reproduces it at #291's head and at its old base 7c023ef. The fix is a
   test-only commit on #291 that places the late wave by construction; #291 merges once its macOS job passes with no test
   skipped.
+- 2026-12-13: C8 #291's deadline fix is 55d94c0. The root answers at once, the deadline is twice the per-check timeout,
+  so the second probe wave starts inside the last stretch because no timer fires early, and the error row read is
+  `llms-txt`, in the wave that runs its full timeout. It passed 20 Linux runs and failed with the engine's timeout bound
+  removed. On the Mac, the same tree passed 60 of 60 runs plain and 60 of 60 under background QoS. The learning is
+  solutions 31e70fe. In the macOS and Windows job, `tests/web_audit_bump.rs` runs on Linux only (0a5f273), because its
+  scripts need bash 4.4 and run only on the Ubuntu runner, and `bundled_roots_verify_a_public_https_endpoint` is ignored
+  on every OS, as on `dev`. Brett approved the merge with both known.
+- 2026-12-13: C8 #291 and C9 #306 merged to `dev` through `gh stack merge` (443be98, 3abd326). GitHub restacked #306
+  onto `dev` at 97cefb2 with both commits unchanged. `dev` CI and `web-audit-bump` passed on each. The bump that the
+  0666db8 push started opened #367 at site `dev` 5ce98f0, with four ledger entries from site #668
+  (`pair-single-label-no-pair`).
 
 ## GSTACK REVIEW REPORT
 

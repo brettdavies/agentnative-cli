@@ -3055,6 +3055,11 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   says the contracts differ and changes no row, and that a failed read prints no note. The read stays off under
   `--quiet` (6ae7928). Not in scope: unreachable-cause kinds, the note's label and a next step, a positive-control proxy
   test. KTD9's deadline reads 1.5 seconds, as the code and README do.
+- 2026-12-13: C7 #301 merged to `dev` as c3e6aa7 at afe2b67, the review fixes included, with Brett's approval; `dev` CI
+  and `web-audit-bump` passed on it. Every CLI PR in the go-live stack is on `dev`. Left before the release that carries
+  `anc web`: the bump that clears #367's four ledger entries once the site refuses single-label hosts, the release docs
+  and parity gate that still describe a tree stripping `src/web_audit` (slot agentnative-cli/1, branch
+  `fix/release-docs-web-default`), and the release canon re-vendor from agent-skills (slot agentnative-cli/2).
 
 ## GSTACK REVIEW REPORT
 

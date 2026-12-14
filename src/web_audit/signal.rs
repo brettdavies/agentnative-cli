@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use super::fetch::{FetchInit, FetchOptions, Fetcher};
 use super::locality::{Locality, Resolver, classify_host};
 use super::registry::{AUDIT_USER_AGENT, CONTRACT_FINGERPRINT, SITE_SHA};
-use super::transport::Transport;
+use super::transport::{Transport, UreqTransport};
 
 /// Where anc.dev serves its web-audit identity.
 pub const VERSION_SIGNAL_URL: &str = "https://anc.dev/api/web-audit/version";
@@ -142,6 +142,14 @@ impl PendingCheck {
             let _ = sender.send(check);
         });
         PendingCheck { answer, deadline }
+    }
+
+    /// Start the check over the audit's transport, classifying through the
+    /// resolver that transport connects with, so the check's classification of
+    /// the target is the audit's.
+    pub fn over(target_url: &str, transport: Arc<UreqTransport>) -> Self {
+        let resolver = transport.resolver();
+        Self::start(target_url, transport, resolver)
     }
 
     /// The answer, waiting only for what is left of the deadline. A stalled

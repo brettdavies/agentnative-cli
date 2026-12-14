@@ -47,8 +47,6 @@ use agentnative::web_audit::fetch::{proxy, trust};
 #[cfg(feature = "web")]
 use agentnative::web_audit::handlers::default_handlers;
 #[cfg(feature = "web")]
-use agentnative::web_audit::locality::SystemResolver;
-#[cfg(feature = "web")]
 use agentnative::web_audit::registry::{AUDIT_USER_AGENT, check_by_id};
 #[cfg(feature = "web")]
 use agentnative::web_audit::scorecard::to_wire_json;
@@ -1370,8 +1368,8 @@ fn run_web(run: WebRun) -> Result<i32, AppError> {
     ));
     // A quiet run shows no note and cannot be verbose, so nothing would read the
     // answer.
-    let contract_check = (!run.quiet)
-        .then(|| PendingCheck::start(&normalized, transport.clone(), Arc::new(SystemResolver)));
+    let contract_check =
+        (!run.quiet).then(|| PendingCheck::over(&normalized, Arc::clone(&transport)));
     let resolver = transport.resolver();
     let fetch = FetchHandle::new(transport, resolver, AUDIT_USER_AGENT);
     let fetch = match credential {

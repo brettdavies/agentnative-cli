@@ -11,14 +11,18 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use agentnative::web_audit::fetch::trust::TrustClass;
-use agentnative::web_audit::locality::Resolver;
+use agentnative::web_audit::audit_resolver::AuditResolver;
+use agentnative::web_audit::engine::FetchHandle;
+use agentnative::web_audit::fetch::trust::{TrustClass, TrustConfig};
+use agentnative::web_audit::locality::{Locality, Resolver};
 use agentnative::web_audit::mock::{MockResponse, MockRule, MockTransport};
 use agentnative::web_audit::registry::{AUDIT_USER_AGENT, CONTRACT_FINGERPRINT};
 use agentnative::web_audit::signal::{
     ContractCheck, NotChecked, PendingCheck, SIGNAL_TIMEOUT, VERSION_SIGNAL_URL, check_contract,
 };
-use agentnative::web_audit::transport::{Request, Response, Transport, TransportError};
+use agentnative::web_audit::transport::{
+    Request, Response, Transport, TransportError, UreqTransport,
+};
 use common::web_cli::{anc, fixture_site, host_of, stderr_of, stdout_of};
 
 struct Answers(&'static str);
@@ -488,4 +492,49 @@ fn a_quiet_run_on_a_public_target_sends_no_read() {
             "a quiet run read the signal: {seen:?}"
         );
     }
+}
+
+/// Answers each lookup with the next address, the last repeating, as a name
+/// behind split-horizon or rebinding DNS can.
+struct Shifting(Mutex<Vec<IpAddr>>);
+
+impl Shifting {
+    fn new(answers: &[&str]) -> Self {
+        Shifting(Mutex::new(
+            answers.iter().rev().map(|a| a.parse().unwrap()).collect(),
+        ))
+    }
+}
+
+impl Resolver for Shifting {
+    fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>, String> {
+        let mut answers = self.0.lock().expect("answers lock");
+        let next = if answers.len() > 1 {
+            answers.pop()
+        } else {
+            answers.last().copied()
+        };
+        Ok(next.into_iter().collect())
+    }
+}
+
+#[test]
+fn the_check_classifies_the_target_by_the_audits_own_lookup() {
+    let resolver = Arc::new(AuditResolver::new(Arc::new(Shifting::new(&[
+        "127.0.0.1",
+        "93.184.216.34",
+    ]))));
+    let transport = Arc::new(UreqTransport::with_resolver(
+        AUDIT_USER_AGENT,
+        None,
+        TrustConfig::default(),
+        resolver,
+    ));
+    let audit = FetchHandle::new(transport.clone(), transport.resolver(), AUDIT_USER_AGENT);
+    assert_eq!(audit.classify("split.example").unwrap(), Locality::Local);
+    assert_eq!(
+        PendingCheck::over("https://split.example/", transport).result(),
+        ContractCheck::NotChecked(NotChecked::NotPublic),
+        "the audit classed the target local, so the check must not read anc.dev"
+    );
 }

@@ -605,13 +605,7 @@ bash scripts/sync-skill-fixture.sh && git diff src/skill_install/skill.json
 #    a newer release, so the bundle moves every time.
 cargo update -p webpki-roots && git diff Cargo.lock | rg webpki-roots
 
-# 5. Merge the open web-audit bump PR to dev before cutting the branch, if there is
-#    one. web-audit-bump.yml opens it whenever agentnative-site's dev head changes a
-#    vendored input. This prints what a bump would take right now, without opening
-#    anything:
-bash scripts/web-audit-bump.sh --dry-run
-
-# 6. Refresh the top-level domain list bare `anc <name>` routes against. A stale copy
+# 5. Refresh the top-level domain list bare `anc <name>` routes against. A stale copy
 #    fails safe, because a new domain stays offline and `anc web <name>` reaches it,
 #    but a release is when a user would next see the new one route. Refresh Linguist's
 #    extensions with it: read the diff for a new name that is also a top-level domain,
@@ -620,7 +614,7 @@ bash scripts/sync-tlds.sh && git diff --stat src/web_audit/tlds-alpha-by-domain.
 bash scripts/sync-linguist-extensions.sh && git diff src/web_audit/linguist-extensions.txt
 ```
 
-A difference from steps 2 through 6 is content `dev` did not carry; preflight's diff-B lists it for review, and the backport
+A difference from steps 2 through 5 is content `dev` did not carry; preflight's diff-B lists it for review, and the backport
 brings it to `dev` after the release. `scripts/release/preflight.sh mechanics` checks the `Cargo.toml` version against
 `anc --version` and the top section of `CHANGELOG.md`.
 

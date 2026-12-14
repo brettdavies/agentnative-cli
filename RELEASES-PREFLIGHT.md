@@ -184,6 +184,17 @@ against the previous release before tagging; `scripts/check-surface-bump.sh` hol
   `spec_version` field in the scorecard lies.
 - [ ] The record at `https://anc.dev/skill.json` resolves, and the archive URL it names downloads. Every destination in
   `src/skill_install/skill.json` matches the record's site copy (`scripts/sync-skill-fixture.sh --check`).
+- [ ] No web-audit bump is waiting. `web-audit-bump.yml` opens a PR from `bot/web-audit-bump` whenever
+  agentnative-site's `dev` head changes a vendored input; merge it to `dev` before the cut. On `dev`, this prints what a
+  bump would take right now, or `nothing to bump`, without opening anything:
+
+  ```bash
+  bash scripts/web-audit-bump.sh --dry-run
+  ```
+
+  It compares the vendored paths and the divergence ledger with `HEAD`, so on the staged release branch, where `HEAD` is
+  `main`, it refuses whenever `dev` has changed either since the last release, and its `fix:` line would take that
+  change out of the release.
 
 The release binary from `cargo build --release` answers `emit web-checks` for the parity gate; a
 `--no-default-features` binary cannot.

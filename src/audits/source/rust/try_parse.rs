@@ -5,6 +5,8 @@
 //!
 //! Only flags `.parse().unwrap()` — `.parse().expect()` is not flagged because
 //! the developer has already considered the error case and provided a message.
+//! A call inside a `#[cfg(test)]`-gated item counts only when the run reads
+//! test code (`--include-tests`), as for `code-unwrap`.
 
 use std::sync::LazyLock;
 
@@ -14,11 +16,11 @@ use ast_grep_language::Rust;
 use crate::audit::Audit;
 use crate::audits::source::pass::{self, Scanner, SourceFile, SourceScan};
 use crate::project::{Language, Project};
-use crate::source::locations_each;
 use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence};
 
-static PATTERNS: LazyLock<[Pattern; 1]> =
-    LazyLock::new(|| [Pattern::new("$RECV.parse().unwrap()", Rust)]);
+use super::unwrap::is_test_gated;
+
+static PATTERN: LazyLock<Pattern> = LazyLock::new(|| Pattern::new("$RECV.parse().unwrap()", Rust));
 
 /// Audit trait implementation for parse-unwrap detection.
 #[derive(Debug)]
@@ -93,20 +95,26 @@ impl SourceScan<Rust> for TryParseAudit {
 
 /// Audit one file for `.parse().unwrap()`.
 pub(crate) fn audit_try_parse(file: &SourceFile<'_, Rust>) -> AuditStatus {
-    let all_matches: Vec<_> = locations_each(&file.root(), &*PATTERNS, &file.label())
-        .into_iter()
-        .flatten()
+    let label = file.label();
+    let evidence: Vec<String> = file
+        .root()
+        .find_all(&*PATTERN)
+        .filter(|m| file.include_tests() || !is_test_gated(m))
+        .map(|m| {
+            let pos = m.start_pos();
+            format!(
+                "{label}:{}:{} — {}",
+                pos.line() + 1,
+                pos.column(&m) + 1,
+                m.text()
+            )
+        })
         .collect();
 
-    if all_matches.is_empty() {
+    if evidence.is_empty() {
         AuditStatus::Pass
     } else {
-        let evidence = all_matches
-            .iter()
-            .map(|m| format!("{}:{}:{} — {}", m.file, m.line, m.column, m.text))
-            .collect::<Vec<_>>()
-            .join("\n");
-        AuditStatus::Warn(evidence)
+        AuditStatus::Warn(evidence.join("\n"))
     }
 }
 
@@ -179,6 +187,62 @@ fn main() {
             assert_eq!(evidence.lines().count(), 2);
         } else {
             panic!("Expected Warn");
+        }
+    }
+
+    #[test]
+    fn a_parse_unwrap_in_an_inline_test_module_counts_only_with_include_tests() {
+        let source = r#"
+fn parse_port(s: &str) -> Result<u16, std::num::ParseIntError> {
+    s.parse()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn parses() {
+        let port: u16 = "8080".parse().unwrap();
+        assert_eq!(port, 8080);
+    }
+}
+"#;
+        assert_eq!(
+            audit_try_parse(&pass::rust(source, "src/config.rs")),
+            AuditStatus::Pass
+        );
+
+        let file = SourceFile::parse(std::path::Path::new("src/config.rs"), source, Rust, true);
+        match audit_try_parse(&file) {
+            AuditStatus::Warn(evidence) => {
+                assert!(evidence.contains("src/config.rs:10:"), "{evidence}")
+            }
+            other => panic!("expected Warn, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_parse_unwrap_outside_test_code_warns_beside_a_test_module() {
+        let source = r#"
+#[cfg(test)]
+mod parse_tests;
+
+fn main() {
+    let port: u16 = args[1].parse().unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    fn fixture() -> u16 {
+        "8080".parse().unwrap()
+    }
+}
+"#;
+        match audit_try_parse(&pass::rust(source, "src/main.rs")) {
+            AuditStatus::Warn(evidence) => {
+                assert_eq!(evidence.lines().count(), 1, "{evidence}");
+                assert!(evidence.starts_with("src/main.rs:6:"), "{evidence}");
+            }
+            other => panic!("expected Warn, got {other:?}"),
         }
     }
 

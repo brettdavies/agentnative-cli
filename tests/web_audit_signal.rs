@@ -538,3 +538,50 @@ fn the_check_classifies_the_target_by_the_audits_own_lookup() {
         "the audit classed the target local, so the check must not read anc.dev"
     );
 }
+
+#[test]
+fn no_external_dns_withholds_the_read_on_a_public_target() {
+    const PUBLIC_LITERAL: &str = "93.184.216.34";
+    let (url, seen) = refusing_proxy();
+    anc_through(&url)
+        .args([
+            "web",
+            PUBLIC_LITERAL,
+            "--no-external-dns",
+            "--output",
+            "json",
+        ])
+        .output()
+        .expect("anc runs");
+    let seen = seen.lock().expect("recorded");
+    assert!(
+        seen.iter().any(|line| line.contains(PUBLIC_LITERAL)),
+        "the audit did not go through the proxy: {seen:?}"
+    );
+    assert!(
+        !seen.iter().any(|line| line.contains("anc.dev")),
+        "--no-external-dns read the signal: {seen:?}"
+    );
+}
+
+#[test]
+fn verbose_says_no_external_dns_withheld_the_read() {
+    let server = fixture_site();
+    let assert = anc()
+        .args([
+            "web",
+            &host_of(&server),
+            "--no-external-dns",
+            "--output",
+            "json",
+            "--verbose",
+        ])
+        .assert();
+    let stderr = stderr_of(assert.get_output());
+    assert!(
+        stderr
+            .lines()
+            .any(|l| l == "verbose: anc.dev contract: not checked (withheld by --no-external-dns)"),
+        "{stderr}"
+    );
+}

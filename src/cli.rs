@@ -315,11 +315,11 @@ A missing path, a command not on PATH, or a non-executable file also exits 2."))
     /// For a public target a run also reads
     /// `https://anc.dev/api/web-audit/version`, to say when this build's
     /// web-audit contract differs from the one anc.dev serves. A local or
-    /// private target's run never contacts anc.dev, and `--no-follow` does not
-    /// withhold the read. A failed read says nothing. With `--output json` or
-    /// `--check`, a difference prints `warning: contract-differs: ...` on stderr
-    /// and `--verbose` prints `verbose: anc.dev contract: ...` there. A `--quiet`
-    /// run sends no read.
+    /// private target's run never contacts anc.dev, `--no-external-dns`
+    /// withholds the read, and `--no-follow` does not. A failed read says
+    /// nothing. With `--output json` or `--check`, a difference prints
+    /// `warning: contract-differs: ...` on stderr and `--verbose` prints
+    /// `verbose: anc.dev contract: ...` there. A `--quiet` run sends no read.
     ///
     /// An MCP endpoint that requires sign-in reports its session and
     /// handshake rows `n_a` (`auth-required`) unless the run presents a
@@ -398,9 +398,9 @@ certificate also exits 3, and so does a check the deadline cut short."))]
         /// Withhold the DNS-over-HTTPS checks for any target, so anc sends the
         /// target's hostname to no public DNS-over-HTTPS resolver. Those rows
         /// report `n_a`. The system resolver still looks the name up to connect.
-        /// Use it for an internal host on a routable address, which reads as
-        /// public. It and `--external-dns` override each other, and the last
-        /// one wins.
+        /// It also withholds the anc.dev contract read. Use it for an internal
+        /// host on a routable address, which reads as public. It and
+        /// `--external-dns` override each other, and the last one wins.
         #[arg(long, overrides_with = "external_dns")]
         no_external_dns: bool,
 

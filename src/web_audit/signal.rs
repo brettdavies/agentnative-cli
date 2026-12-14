@@ -56,6 +56,8 @@ pub enum NotChecked {
     NoFingerprint,
     /// No answer arrived within the check's deadline.
     NoAnswer,
+    /// `--no-external-dns` withheld the read, so the run contacted no one else.
+    Withheld,
 }
 
 impl fmt::Display for NotChecked {
@@ -68,6 +70,7 @@ impl fmt::Display for NotChecked {
             NotChecked::Unreadable => f.write_str("unreadable answer"),
             NotChecked::NoFingerprint => f.write_str("no contract_fingerprint in the answer"),
             NotChecked::NoAnswer => f.write_str("no answer in time"),
+            NotChecked::Withheld => f.write_str("withheld by --no-external-dns"),
         }
     }
 }
@@ -150,6 +153,17 @@ impl PendingCheck {
     pub fn over(target_url: &str, transport: Arc<UreqTransport>) -> Self {
         let resolver = transport.resolver();
         Self::start(target_url, transport, resolver)
+    }
+
+    /// A check withheld by `--no-external-dns`: no thread starts and no request
+    /// goes out.
+    pub fn withheld() -> Self {
+        let (sender, answer) = mpsc::channel();
+        let _ = sender.send(ContractCheck::NotChecked(NotChecked::Withheld));
+        PendingCheck {
+            answer,
+            deadline: Instant::now(),
+        }
     }
 
     /// The answer, waiting only for what is left of the deadline. A stalled

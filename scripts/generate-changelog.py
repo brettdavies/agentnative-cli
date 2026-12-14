@@ -1,5 +1,5 @@
 #!/usr/bin/env -S PYTHONDONTWRITEBYTECODE=1 uv run --script
-# Canonical version: 2026.12.10 (generic)
+# Canonical version: 2026.12.11 (generic)
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -11,7 +11,7 @@ Usage:
     generate-changelog.py --check [repo-path]
     generate-changelog.py --dry-run [--tag vX.Y.Z] [repo-path]
     generate-changelog.py --print-tag [--tag TAG] [repo-path]
-    generate-changelog.py --from-dev-prs [--dev-branch dev] [--tag vX.Y.Z] [repo-path]
+    generate-changelog.py --from-dev-prs [--dry-run] [--dev-branch dev] [--tag vX.Y.Z] [repo-path]
     generate-changelog.py --crate NAME --tag NAME-vX.Y.Z [repo-path]
     generate-changelog.py --audit-sections [--crate NAME] [--tag TAG] [repo-path]
     generate-changelog.py --bump [--crate NAME] [--tag TAG] [repo-path]
@@ -26,7 +26,8 @@ Options:
                    per-PR history. No git-cliff run. Ends by printing the
                    closing references for the release PR body: `Fixes #N` for
                    each issue those PRs' bodies close, an `unread:` line
-                   naming any PR GitHub did not return, or `none`.
+                   naming any PR GitHub did not return, or `none`. With
+                   --dry-run they follow the report.
     --dev-branch   Integration branch --from-dev-prs reads (default: dev).
     --audit-sections
                    List the PRs --from-dev-prs would read whose entry would
@@ -61,6 +62,9 @@ Options:
                    lint config or formatter rewraps the file), "would
                    change" when the content differs. Requires an existing
                    CHANGELOG.md.
+
+--check, --audit-sections, --bump, --print-tag and --from-dev-prs each name a
+mode, so a run takes at most one of them.
 
 Version detection: the branch name must match release/vN.N.N (with optional
 suffix like release/v1.0.5-ci-migration). Pass --tag when not on a release
@@ -1057,6 +1061,16 @@ def closing_references(
     return sorted(issues), unread
 
 
+def print_closing_references(issues: list[int], unread: list[int]) -> None:
+    """The release PR body's closing block, on stdout."""
+    print("\nClosing references for the release PR body:")
+    lines = [f"Fixes #{issue}" for issue in issues]
+    if unread:
+        numbers = ", ".join(f"#{num}" for num in unread)
+        lines.append(f"unread: {numbers} (GitHub returned no PR, so check by hand)")
+    print("\n".join(lines) or "none")
+
+
 def audit_sections_mode(
     args,
     cliff_toml: Path,
@@ -1181,18 +1195,12 @@ def from_dev_prs_mode(
             )
 
         if dry_run_original is not None:
-            return report_dry_run(dry_run_original, changelog.read_text())
+            status = report_dry_run(dry_run_original, changelog.read_text())
+            print_closing_references(closes, unread)
+            return status
 
         print(f"Updated {changelog} from {len(pr_nums)} PRs merged into {args.dev_branch}")
-        print("\nNext steps:")
-        print(f"  git add {changelog}")
-        print("  git commit -m 'docs: update CHANGELOG.md'")
-        print("\nClosing references for the release PR body:")
-        lines = [f"Fixes #{issue}" for issue in closes]
-        if unread:
-            numbers = ", ".join(f"#{num}" for num in unread)
-            lines.append(f"unread: {numbers} (GitHub returned no PR, so check by hand)")
-        print("\n".join(lines) or "none")
+        print_closing_references(closes, unread)
         return 0
     finally:
         if dry_run_original is not None:
@@ -1328,23 +1336,14 @@ def bump_mode(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--check", action="store_true")
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help=(
-            "Run regen against the current CHANGELOG.md and restore the original on exit. "
-            "Exit 0 if idempotent, 1 with a unified diff if it would drift. The first "
-            "stderr line names whitespace-only drift as line wrapping (a lint config or "
-            "formatter rewraps the file) and anything else as regen drift."
-        ),
-    )
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check", action="store_true")
+    modes.add_argument(
         "--print-tag",
         action="store_true",
         help="Print the resolved version tag and exit (no git-cliff run).",
     )
-    parser.add_argument(
+    modes.add_argument(
         "--from-dev-prs",
         action="store_true",
         help=(
@@ -1353,8 +1352,7 @@ def main() -> int:
             "by printing the issues those PRs close, for the release PR body."
         ),
     )
-    parser.add_argument("--dev-branch", default="dev")
-    parser.add_argument(
+    modes.add_argument(
         "--audit-sections",
         action="store_true",
         help=(
@@ -1363,7 +1361,7 @@ def main() -> int:
             "when any does. A section left empty passes. Writes nothing."
         ),
     )
-    parser.add_argument(
+    modes.add_argument(
         "--bump",
         action="store_true",
         help=(
@@ -1374,6 +1372,18 @@ def main() -> int:
             "### Breaking changes as a minor. Writes nothing."
         ),
     )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help=(
+            "Run regen against the current CHANGELOG.md and restore the original on exit. "
+            "Exit 0 if idempotent, 1 with a unified diff if it would drift. The first "
+            "stderr line names whitespace-only drift as line wrapping (a lint config or "
+            "formatter rewraps the file) and anything else as regen drift. With "
+            "--from-dev-prs, the closing references follow the report."
+        ),
+    )
+    parser.add_argument("--dev-branch", default="dev")
     parser.add_argument("--tag")
     parser.add_argument(
         "--crate",

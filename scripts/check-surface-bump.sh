@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.07 (rust)
+# Canonical version: 2026.12.11 (rust)
 #
 # Fail a pull request whose changelog block uses a heading outside the six, or
 # whose CLI surface grows while the block names no minor-or-higher section (or,
@@ -149,7 +149,7 @@ schemas() {
   [ "$#" -gt 0 ] || return 0
   if ! { err=$(cd "$tree" && printf '%s\0' "$@" | xargs -0 jq -r --arg dir "$SCHEMA_DIR" "$SCHEMA_LINES" 2>&1 >&3); } 3>&1; then
     while IFS= read -r file; do
-      jq empty "$tree/$file" || die "cannot read $tree/$file as JSON"
+      jq empty "$tree/$file" || die "cannot read $tree/$file as JSON" "fix the JSON in $tree/$file, or make it readable, then rerun"
     done < <(schema_files "$tree" 2>/dev/null)
     die "jq could not read the schemas under $tree/$SCHEMA_DIR, though each one parses alone: $err" \
       "rerun once; if the same error repeats, check jq --version, since this step needs jq 1.5 or later"
@@ -204,7 +204,8 @@ for name in base_names:
 if base_names != head_names or len(matched) != len(base_names):
     for name in head_names:
         out.write(b"h\t" + listed(name) + b"\n")
-' "$1" "$2") || die "could not compare the schema files under $1 and $2"
+' "$1" "$2") || die "could not compare the schema files under $1 and $2" \
+    "fix the python3 error above, check that both trees are readable, then rerun"
   while IFS= read -r line; do
     case "${line:0:1}" in
       b) base_files+=("${line:2}") ;;
@@ -217,7 +218,10 @@ if base_names != head_names or len(matched) != len(base_names):
 # with `first`, the first line alone, which shows the file describes a command.
 cli() {
   local tree="$1" completions="$1/completions/$BIN.bash" first="${2:-}" cli
-  [ -f "$completions" ] || die "no completions/$BIN.bash under $tree; set BIN in this script"
+  [ -d "$tree" ] || die "no such directory: $tree" "pass the path of a checked-out tree"
+  [ -f "$completions" ] || die "no completions/$BIN.bash under $tree" \
+    "set BIN in this script to the binary whose completions/<name>.bash the tree ships"
+  [ -r "$completions" ] || die "cannot read $completions" "make it readable, then rerun"
 
   # clap_complete writes one `case "${cmd}"` arm per command path, labelled
   # with the words joined by `__subcmd__`; each arm lists its words in
@@ -243,7 +247,8 @@ cli() {
             flag = ""; next
         }
     ' "$completions")
-  [ -n "$cli" ] || die "found no commands in $completions; did the clap_complete output format change?"
+  [ -n "$cli" ] || die "found no commands in $completions; did the clap_complete output format change?" \
+    "regenerate the completions; if they are current, update the parser in cli() in this script"
   printf '%s\n' "$cli"
 }
 
@@ -251,7 +256,8 @@ cli() {
 matrix() {
   [ -f "$1/$MATRIX" ] || return 0
   jq -r '.rows[] | "matrix\trequirement\t\(.id)", (.verifiers[]? | "matrix\taudit\t\(.audit_id)")' \
-    "$1/$MATRIX" || die "cannot read $1/$MATRIX as JSON"
+    "$1/$MATRIX" || die "cannot read $1/$MATRIX as JSON" \
+      "regenerate it with anc emit coverage-matrix in that tree, then rerun"
 }
 
 # surface <tree>: one line per contract element, unsorted.
@@ -387,14 +393,14 @@ PY
 list() {
   local total
   total=$(wc -l <<<"$1")
-  sed -n "1,${LISTED}s/^/  /p" <<<"$1" >&2
-  [ "$total" -le "$LISTED" ] || echo "  ... and $((total - LISTED)) more" >&2
+  sed -n "1,${LISTED}s/^/  /p" <<<"$1"
+  [ "$total" -le "$LISTED" ] || echo "  ... and $((total - LISTED)) more"
 }
 
 check() {
   local base="$1" head="$2" body="$3" base_surface head_surface added added_cli removed block outside fenced sections rc=0
   local base_files=() head_files=() cli_same="" base_unlisted="" head_unlisted=""
-  [ -f "$body" ] || die "no PR body at $body"
+  [ -f "$body" ] || die "no PR body at $body" "pass the path of a file holding the PR description"
   compare "$base" "$head"
   # Matching completions describe the same CLI on both sides, so only the base
   # side reads them, and only to its first command, which the format check needs.
@@ -421,7 +427,8 @@ check() {
   added=$(LC_ALL=C comm -13 <(printf '%s\n' "$base_surface") <(printf '%s\n' "$head_surface"))
   removed=$(LC_ALL=C comm -23 <(printf '%s\n' "$base_surface") <(printf '%s\n' "$head_surface"))
   block=$(changelog_block "$head" "$body") \
-    || die "could not read the changelog block with $head/scripts/generate-changelog.py"
+    || die "could not read the changelog block with $head/scripts/generate-changelog.py" \
+      "fix the error above in that script, in $head/$MANIFEST, or in $body, then rerun"
   sections=$(awk -F'\t' '$1 == "bullet" { print $2 }' <<<"$block")
 
   if [ -z "$added$removed" ]; then
@@ -434,7 +441,7 @@ check() {
       list "$removed"
     else
       annotate error "the $BIN surface lost entries, and ### Breaking changes has no bullet starting \"Remove\""
-      list "$removed"
+      list "$removed" >&2
       echo "fix: add a ### Breaking changes bullet starting \"Remove\" that names the removal; a rename, a retype, or a widened type (a string that may now be null) counts as a removal here, so open its bullet with \"Remove\" and name what replaces it" >&2
       rc=1
     fi
@@ -450,12 +457,12 @@ check() {
       list "$added"
     elif [ -z "$added_cli" ]; then
       annotate error "the $BIN schemas grew, so the changelog block needs a bullet under ### Added (or ### Deprecated or ### Breaking changes), or under ### Fixed when the schema catches up to output the binary already prints"
-      list "$added"
+      list "$added" >&2
       echo "fix: file a new field or document under ### Added, ### Deprecated, or ### Breaking changes, and a schema catching up to documented output under ### Fixed" >&2
       rc=1
     else
       annotate error "the $BIN surface grew, so the changelog block needs a bullet under ### Added (or ### Deprecated or ### Breaking changes); an addition is a minor"
-      list "$added"
+      list "$added" >&2
       echo "fix: file the addition under ### Added, ### Deprecated, or ### Breaking changes" >&2
       rc=1
     fi
@@ -483,19 +490,21 @@ case "${1:-}" in
     ;;
 esac
 
-command -v jq >/dev/null || die "jq is not installed"
+command -v jq >/dev/null || die "jq is not installed" "install jq, then rerun"
 
 case "${1:-}" in
   surface)
-    [ "$#" -eq 2 ] || die "usage: $0 surface <tree>"
+    [ "$#" -eq 2 ] || die "usage: $0 surface <tree>" "pass one tree; --help describes it"
     surface "$2"
     ;;
   check)
-    [ "$#" -eq 4 ] || die "usage: $0 check <base-tree> <head-tree> <pr-body-file>"
-    command -v python3 >/dev/null || die "python3 is not installed"
+    [ "$#" -eq 4 ] || die "usage: $0 check <base-tree> <head-tree> <pr-body-file>" \
+      "pass both trees and the PR body file; --help describes them"
+    command -v python3 >/dev/null || die "python3 is not installed" "install python3, then rerun"
     check "$2" "$3" "$4"
     ;;
   *)
-    die "usage: $0 surface <tree> | check <base-tree> <head-tree> <pr-body-file>"
+    die "usage: $0 surface <tree> | check <base-tree> <head-tree> <pr-body-file>" \
+      "name surface or check; --help describes both"
     ;;
 esac

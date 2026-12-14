@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.11.25 (generic)
+# Canonical version: 2026.12.11 (generic)
 #
 # Build the release branch: a clean descendant of main carrying dev's tree.
 #
@@ -54,6 +54,14 @@ set -euo pipefail
 # shellcheck disable=SC1091  # sibling _lib.sh, always vendored alongside
 . "$(dirname "$0")/_lib.sh"
 
+# A script re-vendored beside an older _lib.sh would die on the first argument
+# it refuses, with exit 127 where a usage error is 2.
+declare -F require_value usage_error >/dev/null || {
+  echo "scripts/release/_lib.sh is older than this script" >&2
+  echo "fix: refresh it from github-repo-setup's templates/scripts/release/_lib.sh" >&2
+  exit 2
+}
+
 # usage [CODE]: prints the header and exits CODE, 2 (a usage error) by default;
 # --help passes 0.
 usage() {
@@ -77,14 +85,17 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --base)
+      require_value "$1" $#
       BASE="$2"
       shift 2
       ;;
     --head)
+      require_value "$1" $#
       HEAD_BRANCH="$2"
       shift 2
       ;;
     --branch)
+      require_value "$1" $#
       BRANCH="$2"
       shift 2
       ;;
@@ -97,22 +108,20 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h | --help) usage 0 ;;
-    -*)
-      echo "unknown flag: $1" >&2
-      usage
-      ;;
+    -*) usage_error "unknown flag: $1" "see this script's --help for the flags it takes" ;;
     *)
-      [[ -n "$VERSION" ]] && {
-        echo "unexpected argument: $1" >&2
-        usage
-      }
+      [[ -z "$VERSION" ]] || usage_error "unexpected argument: $1" "pass one version; see this script's --help"
       VERSION="$1"
       shift
       ;;
   esac
 done
 
-[[ -n "$VERSION" || -n "${SITE_VERSION_BASE:-}" ]] || usage
+[[ -n "$VERSION" || -n "${SITE_VERSION_BASE:-}" ]] || {
+  echo "no version given" >&2
+  echo "fix: name the version to cut, X.Y.Z; scripts/generate-changelog.py --bump prints the computed one" >&2
+  usage
+}
 VERSION="${VERSION#v}"
 [[ -z "$VERSION" || "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] || {
   echo "version must be X.Y.Z (optionally with a -pre or +build suffix), got: $VERSION" >&2

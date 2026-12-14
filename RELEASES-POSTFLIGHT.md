@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.12.10 (generic) -->
+<!-- Canonical version: 2026.12.11 (generic) -->
 # Post-release verification: `agentnative`
 
 Operational post-flight checklist. Runs **after** the `release/v<version> → main` PR merges and you push the tag

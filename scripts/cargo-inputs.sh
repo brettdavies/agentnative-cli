@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.11.05 (rust)
+# Canonical version: 2026.12.11 (rust)
 #
 # Filter changed paths down to the ones that can change what cargo builds,
 # tests, documents, or packages. Reads paths on stdin, one per line, and prints
@@ -67,14 +67,27 @@
 # skip the Rust battery on this verdict, and a wrong skip costs more than a
 # wrong run, which is why matching errs toward an input.
 #
-# Exit codes: 0 = filtered (the output may be empty). Any non-zero exit means
-# the classifier failed and its output is no verdict: 2 outside a git work tree,
+# Exit codes: 0 = filtered (the output may be empty), or this header printed for
+# -h or --help. Any non-zero exit means the classifier failed and its output is no
+# verdict: 2 for any other argument or outside a git work tree,
 # and otherwise the failing step's own code, such as 2 from GNU sed on an
 # unreadable scripts/cargo-inputs.paths or 123 from GNU xargs when a tracked Rust
 # source cannot be read; other implementations may use other codes. The pre-push
 # hook (`needs_cargo` in github-repo-setup's hooks library) and CI's change-scope
 # job then run the Rust battery, whatever the code.
 set -euo pipefail
+
+case "${1:-}" in
+  -h | --help)
+    awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"
+    exit 0
+    ;;
+esac
+[ "$#" -eq 0 ] || {
+  echo "cargo-inputs: takes no arguments; it reads paths on stdin, one per line" >&2
+  echo "fix: pipe the changed paths in, for example: git diff --no-renames --name-only origin/main | $0" >&2
+  exit 2
+}
 
 root=$(git rev-parse --show-toplevel 2>/dev/null) || {
   echo "cargo-inputs: not inside a git work tree" >&2

@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.12.10 (generic) -->
+<!-- Canonical version: 2026.12.12 (generic) -->
 <!-- canonical: version-scheme semver -->
 # Releasing `agentnative`
 
@@ -214,9 +214,9 @@ gh pr create --base main --head release/v0.2.0 --title "release: v0.2.0" --body-
 The release PR repeats those references because GitHub honors a closing keyword only when its PR merges into the default
 branch: a feature PR's `Fixes #N` does nothing on its merge into `dev`, and the issue closes when the release PR merges
 into `main`. An `unread:` line names PRs GitHub did not return: read each one and add what it closes. When the cut's
-output is gone, `scripts/generate-changelog.py --from-dev-prs --tag v<version>` on the release branch prints the
-references again. That run also rewrites the version's changelog section, so commit any hand edit first, then
-`git restore` the changelog its `Updated` line names.
+output is gone, `scripts/generate-changelog.py --from-dev-prs --dry-run --tag v<version>` on the release branch prints
+the references again and writes nothing. It exits 1 when the branch's changelog section differs from what the PR bodies
+produce, and prints the references either way.
 
 The script asserts `dev`'s tree onto the `main` base with `git read-tree -u --reset`, one operation that carries the
 deletions too, so a file `main` carries and `dev` deleted or moved cannot ship. It strips the paths `guard-main-docs`
@@ -280,24 +280,25 @@ git log --oneline dev --not origin/main
 # 3. Cherry-pick the ones to ship. Docs commits stay on dev.
 git cherry-pick <sha1> <sha2> ...
 
-# 4. Triple-diff verification.
+# 4. Triple-diff verification. An empty pattern matches every path, so each
+#    check that reads GUARDED stops on `: "${GUARDED:?}"` when it is empty.
 GUARDED="$(scripts/release/guarded-paths.sh)"
 
 git diff origin/main..HEAD --stat                                              # A: ship surface
-git diff HEAD..origin/dev --name-only | grep -Ev "$GUARDED" || echo "(none)"   # B: no missed picks
+: "${GUARDED:?}" && git diff HEAD..origin/dev --name-only | grep -Ev "$GUARDED" || echo "(none)"   # B: no missed picks
 git diff origin/dev..origin/main --stat | tail -5                              # C: phantom-commits sanity
 
 # Re-confirm no guarded paths leaked. --diff-filter=ACMR for the same reason as the
 # overlay's check B: a deletion of a guarded path main still carries is cleanup, not a
 # leak, and an unfiltered grep aborts a correct release over it.
-git diff origin/main..HEAD --diff-filter=ACMR --name-only \
+: "${GUARDED:?}" && git diff origin/main..HEAD --diff-filter=ACMR --name-only \
   | grep -E "$GUARDED" \
   && echo "LEAKED: reset and redo" || echo "(clean)"
 
 # D: what this release ADDS to main (see the overlay's check D for why).
 # `--no-renames` lists a doc moved from one main carries as added; rename detection
 # would report it as R, and the A filter would drop it.
-git diff --no-renames origin/main..HEAD --diff-filter=A --name-only | grep -E '(^docs/|\.md$)' | grep -Ev "$GUARDED" || echo "(none unguarded)"
+: "${GUARDED:?}" && git diff --no-renames origin/main..HEAD --diff-filter=A --name-only | grep -E '(^docs/|\.md$)' | grep -Ev "$GUARDED" || echo "(none unguarded)"
 
 # Patch-id cherry check (noisy in squash-merge workflow; triage per-line).
 git cherry HEAD origin/dev | grep '^+' || echo "(none)"
@@ -322,15 +323,21 @@ same paths.
 Resolution (the standard `git rm` is denied by repo policy; use the plumbing form):
 
 ```bash
-# 1. Mark every unmerged guarded path as deleted in the index.
-git update-index --remove $(git diff --name-only --diff-filter=U)
-
-# 2. Trash the orphan worktree files left by the rename target side.
-gio trash docs/plans/<leftover-paths>.md
-
-# 3. Continue the cherry-pick.
+# An empty pattern matches every path, so `:?` stops the listing if the helper printed nothing.
+GUARDED="$(scripts/release/guarded-paths.sh)"
+: "${GUARDED:?}" && git diff --name-only --diff-filter=U | grep -E "$GUARDED" | while IFS= read -r p; do
+  # A DD conflict has no file to trash. -L covers a dangling symlink, which --remove would stage.
+  { [ ! -e "$p" ] && [ ! -L "$p" ] || trash "$p"; } && git update-index --remove "$p"
+done
 git cherry-pick --continue --no-edit
 ```
+
+The order matters: while a file is still on disk, `git update-index --remove` stages its content as an addition,
+and the guarded path ships in the release commit. A conflict on any path outside the guarded set stays unmerged,
+and `--continue` stops on it for a person to resolve.
+
+If `--continue` still lists a guarded path, trash its file if one is on disk, run `git update-index --remove` on the
+path, and run `--continue` again.
 
 Repeat per conflicting commit. After all picks land, run `git ls-files docs/plans/ docs/brainstorms/`. If anything
 remains, drop it with the same two-step pattern and commit as
@@ -431,12 +438,16 @@ So a change `dev` makes after the cut stays on `dev`, a revert or deletion inclu
 the previous tag's copy, or any copy `dev` had, however old, reads as dev-only too. Carry such an edit to `dev` in a `dev`
 PR before the next cut, or that cut ships `dev`'s copy again.
 
-`--only PATH` (repeatable) adopts exactly the release-prep or contested paths it names, and no other discovered path; a
-guarded, undiverged, dev-only, or misspelled path is refused with exit 64. The version carriers and changelog are synced
-either way. Resolve anything left out by hand. `--dry-run` fast-forwards the local `dev`, prints the dev-only and
-contested paths and the paths it would sync, creates no branch, and returns to the branch it started on, as does any run
-that stops before its commit. The script reads `dev`'s history, so a shallow clone is refused with exit 65
-(`git fetch --unshallow origin` deepens it).
+`--only PATH` (repeatable) adopts exactly the release-prep or contested paths it names, and no other discovered path,
+and lists the contested paths it does not name as withheld; a guarded, undiverged, dev-only, or misspelled path is
+refused with exit 64. The version carriers and changelog are synced either way. Resolve anything left out by hand.
+`--dry-run` fast-forwards the local `dev`, prints the dev-only and contested paths and the paths it would sync on
+stdout, creates no branch, and returns to the branch it started on, as does any run that stops before its commit. A
+checkout with no local `dev` gets one for the run, and a run that stops before its commit deletes it again. The script
+reads `dev`'s history, so a shallow clone is refused with exit 65 (`git fetch --unshallow origin` deepens it). It exits
+66 when the tag is not found or is not reachable from `origin/main`, 67 when the GitHub Release is missing, still a
+draft, or not readable by `gh`, 68 when the sync branch already exists locally or on `origin`, and 1 when
+`scripts/release/guarded-paths.sh` prints no pattern.
 
 The offline lock refresh needs every crate in the local registry cache. When the lock does not resolve, the script stops
 with exit 70 before committing and leaves `dev` as it found it; run `cargo fetch` and re-run. Without `cargo` on `PATH`
@@ -447,18 +458,22 @@ committing, when the sync carried `CHANGELOG.md` and `git-cliff` is installed, t
 differ (a PR body edited after the release, or a difference in line wrapping only). The warning does not block the
 backport.
 
-The script opens a PR against `dev`; merge it once CI is green. The postflight backport gate looks for its
+The script opens a PR against `dev`, its body listing each changed path under Modified, Created, or Deleted with why it
+is in the sync; merge it once CI is green. The postflight backport gate looks for its
 `chore(release): sync dev after <tag>` subject on `dev`. Never merge `main` into `dev` or push to `dev` directly: the
 squash-merged histories share no recent ancestry, so the merge conflicts on every file both sides touched, and a direct
 push bypasses `dev`'s required checks.
 
-The backport is idempotent: re-running on a `dev` already in sync exits 0 and leaves no branch or PR behind.
+The backport is idempotent: re-running on a `dev` already in sync exits 0, leaves no branch or PR behind, and counts the
+dev-only and contested paths that stay as `dev` has them.
 
 After it merges, confirm the branches actually converged. This is what catches a contested path nobody resolved:
 
 ```bash
 git fetch origin
-git diff --name-only origin/dev origin/main | grep -Ev "$(scripts/release/guarded-paths.sh)" || echo "(converged)"
+# An empty pattern matches every path, so each check that reads GUARDED stops on `: "${GUARDED:?}"` when it is empty.
+GUARDED="$(scripts/release/guarded-paths.sh)"
+: "${GUARDED:?}" && git diff --name-only origin/dev origin/main | grep -Ev "$GUARDED" || echo "(converged)"
 ```
 
 → Rationale: [`RELEASES-RATIONALE.md` § Release pipeline](./RELEASES-RATIONALE.md#release-pipeline).

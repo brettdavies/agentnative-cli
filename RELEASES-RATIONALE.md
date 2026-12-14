@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.12.10 (generic) -->
+<!-- Canonical version: 2026.12.11 (generic) -->
 # Releases rationale
 
 Companion to [`RELEASES.md`](./RELEASES.md). RELEASES.md is the runbook (commands, paths, decision tables). This file
@@ -331,8 +331,7 @@ with no archive for the tap to pin, so the formula bump for that release would s
 
 The `EmbarkStudios/cargo-deny-action` container image is pulled from Docker Hub at job start. Docker Hub timeouts
 periodically cause this step to fail before any real work runs. Recovery: `gh run rerun <id> --failed`. Don't treat the
-first red as a real advisory failure until the second attempt also fails. Bird sprint PR35 hit this and a rerun resolved
-it.
+first red as a real advisory failure until the second attempt also fails.
 
 ## Spec-vendor pipeline
 

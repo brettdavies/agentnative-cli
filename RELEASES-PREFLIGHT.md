@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.11.25 (generic) -->
+<!-- Canonical version: 2026.12.12 (generic) -->
 # Pre-release verification: `agentnative`
 
 Operational pre-flight checklist. Walk it before step 1 of
@@ -81,8 +81,10 @@ LAST_TAG=$(git tag --list 'v[0-9]*' --sort=-version:refname | head -n 1)
 SINCE=$(git log origin/dev --format='%H %s' \
   | grep -E -m1 "^[0-9a-f]+ chore\(release\): (sync dev after|backport) ${LAST_TAG//./\\.}( |$)" | cut -d' ' -f1)
 git log "$SINCE..origin/dev" --oneline                          # commits going out
-git diff "$LAST_TAG" origin/dev --name-only \
-  | grep -Ev "$(scripts/release/guarded-paths.sh)"              # file-level scope: what ships
+# An empty pattern matches every path, so each check that reads GUARDED stops on `: "${GUARDED:?}"` when it is empty.
+GUARDED="$(scripts/release/guarded-paths.sh)"
+: "${GUARDED:?}" && git diff "$LAST_TAG" origin/dev --name-only \
+  | grep -Ev "$GUARDED"                                         # file-level scope: what ships
 git diff "$LAST_TAG" origin/dev -- src/scorecard/               # JSON-shape surface
 git log "$SINCE..origin/dev" --grep '^[a-z]\+\(([^)]*)\)\?!:' --oneline   # Conventional-Commits breaking markers, scoped or not
 ```
@@ -267,8 +269,9 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
   resolve per `RELEASES.md` § Cherry-pick conflicts on guarded paths.
 
   ```bash
+  # An empty pattern matches every path, so each check that reads GUARDED stops on `: "${GUARDED:?}"` when it is empty.
   GUARDED="$(scripts/release/guarded-paths.sh)"
-  git diff origin/main..HEAD --diff-filter=ACMR --name-only | grep -E "$GUARDED" && echo "LEAKED: reset and redo" || echo "(clean)"
+  : "${GUARDED:?}" && git diff origin/main..HEAD --diff-filter=ACMR --name-only | grep -E "$GUARDED" && echo "LEAKED: reset and redo" || echo "(clean)"
   ```
 
 - [ ] **Every doc this release adds to `main` is meant to ship.** The leak check is blind to a category nobody
@@ -278,7 +281,7 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
   and the `A` filter would drop it.
 
   ```bash
-  git diff --no-renames origin/main..HEAD --diff-filter=A --name-only | grep -E '(^docs/|\.md$)' | grep -Ev "$GUARDED"
+  : "${GUARDED:?}" && git diff --no-renames origin/main..HEAD --diff-filter=A --name-only | grep -E '(^docs/|\.md$)' | grep -Ev "$GUARDED"
   ```
 
 - [ ] `CHANGELOG.md` versioned section has no `[Unreleased]` placeholder and matches the bumped version.

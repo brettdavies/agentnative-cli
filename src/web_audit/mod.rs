@@ -43,6 +43,8 @@ pub mod render;
 pub mod score;
 pub mod scorecard;
 #[cfg(feature = "web")]
+pub mod signal;
+#[cfg(feature = "web")]
 pub mod site_origins;
 #[cfg(feature = "web")]
 pub mod target;

@@ -426,9 +426,9 @@ extension, such as `notes.xyz`, with or without a line number (`Foo.xyz:12`). Pa
 A bare target says what it ran as. One that answers prints `warning: routed-to-web: <message>` on stderr, unless `-q` is
 set, and a bare name that ends without a scorecard says in its error that a local path by that name does not exist. Its
 next step keeps the form you typed, so a retry stays bare and sends no token. A web run's stderr warnings all take the
-form `warning: <code>: <message>`, with `non-comparable`, `routed-to-web`, and `token-not-sent` as the codes;
-`routed-to-web` also carries the notice that a bare target left `ANC_WEB_TOKEN` unread, which `-q` does not hide and
-which names the command that sends it.
+form `warning: <code>: <message>`, with `non-comparable`, `routed-to-web`, `token-not-sent`, and `contract-differs` as
+the codes; `routed-to-web` also carries the notice that a bare target left `ANC_WEB_TOKEN` unread, which `-q` does not
+hide and which names the command that sends it.
 
 The report leads with the verdict, then the MUST misses, then the SHOULD and MAY misses. Each miss carries the fix:
 
@@ -501,6 +501,18 @@ to the target's class, the two hosts are one site, as on anc.dev: the checks run
 (`target_url`), `tool.name` is the bare host, and `site_hosts` lists both hosts, bare first. A redirect between the two
 hosts of that site stays on the site, and neither host counts as declared. When the target gives no answer and its
 sibling does, the unreachable error names the sibling.
+
+A run against a public target also sends one `GET https://anc.dev/api/web-audit/version`, beside the audit, to say when
+this build's web-audit contract differs from the one anc.dev serves; a verdict here can then differ from anc.dev's. A
+connection-level failure retries it, up to three attempts inside its deadline. The request names nothing about the
+target and carries no token, `--no-external-dns` withholds it, and `--no-follow` does not. A failed read prints no note,
+and `--verbose` says why. A run waits for the answer at most 1.5 seconds from its start. A difference prints a `Note:`
+in a text report and `warning: contract-differs: ...` on stderr with `--output json` or `--check`. `--verbose` states
+the result (`same`, `differs`, or `not checked` with its reason) under the report's header, or as `verbose: anc.dev
+contract: ...` on stderr in those two modes. A `--quiet` run sends no request, so it never says the contracts differ; it
+withholds the read without changing any row, where `--no-external-dns` also turns the `dns-aid` row `n_a`. A local or
+private target's run never contacts anc.dev, and neither does an `http://` target's. An internal host on a routable
+address reads as public, so its run does, unless it passes `--no-external-dns`.
 
 An MCP endpoint that answers a token-less request with 401 gets one more read: its RFC 9728 protected-resource metadata,
 on the endpoint's own host and over https, at most once per audit. The read goes to the URL the 401's

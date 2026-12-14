@@ -18,6 +18,8 @@ pub enum WarningCode {
     RoutedToWeb,
     /// The run held a token and sent it nowhere.
     TokenNotSent,
+    /// This build's web-audit contract differs from the one anc.dev serves.
+    ContractDiffers,
 }
 
 impl WarningCode {
@@ -28,6 +30,7 @@ impl WarningCode {
             Self::NonComparable => "non-comparable",
             Self::RoutedToWeb => "routed-to-web",
             Self::TokenNotSent => "token-not-sent",
+            Self::ContractDiffers => "contract-differs",
         }
     }
 }
@@ -323,6 +326,10 @@ mod tests {
         assert_eq!(
             warning_line(WarningCode::TokenNotSent, "message"),
             "warning: token-not-sent: message"
+        );
+        assert_eq!(
+            warning_line(WarningCode::ContractDiffers, "message"),
+            "warning: contract-differs: message"
         );
     }
 

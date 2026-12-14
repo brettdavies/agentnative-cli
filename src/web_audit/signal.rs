@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use super::fetch::{FetchInit, FetchOptions, Fetcher};
 use super::locality::{Locality, Resolver, classify_host};
 use super::registry::{AUDIT_USER_AGENT, CONTRACT_FINGERPRINT, SITE_SHA};
+use super::render::{WarningCode, warning_line};
 use super::transport::{Transport, UreqTransport};
 
 /// Where anc.dev serves its web-audit identity.
@@ -106,7 +107,7 @@ impl ContractCheck {
     pub fn stderr_lines(self, verbose: bool) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(note) = self.note() {
-            lines.push(format!("warning: contract-differs: {note}"));
+            lines.push(warning_line(WarningCode::ContractDiffers, &note));
         }
         if verbose {
             lines.push(format!("verbose: anc.dev contract: {self}"));

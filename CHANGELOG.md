@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.1] - 2026-12-14
+
+### Changed
+
+- Update `anc web`'s checks, fixes and settings to match agentnative-site `39b0e04`. by @brettdavies in [#379](https://github.com/brettdavies/agentnative-cli/pull/379)
+- Change the error for a missing path whose name ends in `.bazel`, `.cedar`, `.clle`, `.compact`, `.dax`, `.dml`, `.goose`, `.kerml`, `.lsf`, `.maple`, `.mill`, `.pkg`, `.pl1`, `.pli`, `.sysml`, `.veryl`, `.vim9`, or `.wsb`: GitHub Linguist lists these as file extensions, so the error no longer suggests `anc web <name>`. A name ending in `.sk` still routes to `anc web`. by @brettdavies in [#381](https://github.com/brettdavies/agentnative-cli/pull/381)
+
+### Fixed
+
+- Fix `p4-exit-codes`, `p7-naked-println`, `p4-process-exit`, `p1-headless-auth`, and `p7-output-clamping` flagging code inside an inline `#[cfg(test)]` item. Test code counts only with `--include-tests`, as it already did for `code-unwrap`, `p4-try-parse`, and `p1-prompt-tty-source`. by @brettdavies in [#380](https://github.com/brettdavies/agentnative-cli/pull/380)
+- Fix `#![cfg(test)]` at the top of a file or module, which gated nothing for `p4-try-parse` and `p1-prompt-tty-source` and only the next item for `code-unwrap`. It gates the whole file or module for every audit that skips test code.
+
+**Full Changelog**: [v0.9.0...v0.9.1](https://github.com/brettdavies/agentnative-cli/compare/v0.9.0...v0.9.1)
+
 ## [0.9.0] - 2026-12-14
 
 ### Breaking changes

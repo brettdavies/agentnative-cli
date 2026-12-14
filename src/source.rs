@@ -46,13 +46,15 @@ pub fn any_match<'r, D: Doc>(
     })
 }
 
-/// Every match of each of `patterns` under `root`, labeled `file`, from one
-/// walk: one list per pattern in `patterns` order, each in tree order, the
-/// same lists one `find_all` per pattern returns.
-pub fn locations_each<D: Doc>(
-    root: &Node<'_, D>,
+/// Every match of each of `patterns` under `root` that passes `accept`,
+/// labeled `file`, from one walk: one list per pattern in `patterns` order,
+/// each in tree order, the same lists one filtered `find_all` per pattern
+/// returns.
+pub fn locations_each<'r, D: Doc>(
+    root: &Node<'r, D>,
     patterns: &[Pattern],
     file: &str,
+    accept: impl Fn(&NodeMatch<'r, D>) -> bool,
 ) -> Vec<Vec<SourceLocation>> {
     let could_match = kind_filter(patterns);
     let mut found: Vec<Vec<SourceLocation>> = patterns.iter().map(|_| Vec::new()).collect();
@@ -61,7 +63,7 @@ pub fn locations_each<D: Doc>(
             if !could_match(index, node.kind_id()) {
                 continue;
             }
-            if let Some(m) = pattern.match_node(node.clone()) {
+            if let Some(m) = pattern.match_node(node.clone()).filter(&accept) {
                 let pos = m.start_pos();
                 out.push(SourceLocation {
                     file: file.to_string(),
@@ -96,7 +98,12 @@ mod tests {
 
     fn rust_locations(source: &str, patterns: &[&str]) -> Vec<Vec<SourceLocation>> {
         let patterns: Vec<Pattern> = patterns.iter().map(|p| Pattern::new(p, Rust)).collect();
-        locations_each(&Rust.ast_grep(source).root(), &patterns, "src/main.rs")
+        locations_each(
+            &Rust.ast_grep(source).root(),
+            &patterns,
+            "src/main.rs",
+            |_| true,
+        )
     }
 
     #[test]

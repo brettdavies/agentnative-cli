@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.11 (generic)
+# Canonical version: 2026.12.14 (generic)
 #
 # Run release preflight gates against the current checkout.
 #
@@ -72,9 +72,17 @@ RELEASE_TAKES_ACCESS_TOKEN=1
 # A hand-merged skeleton can outpace a vendored library: delegate_to_subscript in
 # an older one reads a flag as the script's path and reports nothing, which passes,
 # and one without take_access_token leaves the Access token in the environment.
+# --help reads this file alone, so it answers even then.
 declare -F take_access_token surface_reachable usage_error require_value >/dev/null || {
+  case " $* " in
+    *" -h "* | *" --help "*)
+      unset CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET
+      awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
+      exit 0
+      ;;
+  esac
   echo "scripts/release/_lib.sh is older than this script" >&2
-  echo "fix: refresh it from github-repo-setup's templates/scripts/release/_lib.sh" >&2
+  echo "fix: refresh it from github-repo-setup's copy: cp ~/.claude/skills/github-repo-setup/templates/scripts/release/_lib.sh scripts/release/_lib.sh" >&2
   exit 2
 }
 
@@ -253,11 +261,12 @@ gate_surface_smoke() {
   if ! repo_declares_surface && skip_unvendored "$surface_script"; then
     return
   fi
-  header "Surface smoke (delegated to surface-smoke.sh)"
   if ! repo_declares_surface && [[ ! -e "$surface_script" && ! -L "$surface_script" ]]; then
-    gate_fail "surface-smoke" "the repo declares no deployed URL and ships no surface-smoke.sh, so this gate never ran" "vendor surface-smoke.sh and set STAGING_URL_DEFAULT in scripts/release/release.env, or run all, which skips it"
+    header "Surface smoke"
+    gate_fail "surface-smoke" "the repo declares no deployed URL and ships no surface-smoke.sh, so this gate never ran" "vendor surface-smoke.sh and set STAGING_URL_DEFAULT in scripts/release/release.env, or run all, which skips it: $0 all"
     return
   fi
+  header "Surface smoke (delegated to surface-smoke.sh)"
   subscript_runnable "$surface_script" || return 0
   # Project picks the local URL the surface runs against; common defaults:
   #   bunx wrangler dev   → http://localhost:8787
@@ -270,6 +279,9 @@ gate_surface_smoke() {
   if [[ -z "$url" ]]; then
     url="${LOCAL_URL:-http://localhost:8787}"
     surface_reachable "$url" || return 0
+    # The token is for a deployed staging host, so the local server gets none.
+    delegate_to_subscript "$surface_script" "$url"
+    return
   fi
   delegate_to_subscript --with-access-token "$surface_script" "$url"
 }
@@ -604,7 +616,7 @@ gate_mechanics() {
   # that removes a guarded doc main still carries from before the guard existed
   # lists the removal too, and that is cleanup, not a leak.
   local leaked
-  leaked=$(git diff --diff-filter=ACMR "$ship_base..HEAD" --name-only 2>/dev/null | grep -E "$guarded" || true)
+  leaked=$(git diff -z --diff-filter=ACMR "$ship_base..HEAD" --name-only 2>/dev/null | LC_ALL=C tr '\n\0' '\001\n' | LC_ALL=C grep -E "$guarded" || true)
   if [[ -z "$leaked" ]]; then
     gate_pass "leak check (guarded paths): clean"
   else
@@ -618,7 +630,8 @@ gate_mechanics() {
   # because rename detection reports a doc moved from one main carries as R,
   # and the A filter then drops it.
   local added_docs
-  added_docs=$(git diff --no-renames "$ship_base..HEAD" --diff-filter=A --name-only 2>/dev/null | grep -E '(^docs/|\.md$)' | grep -Ev "$guarded" || true)
+  added_docs=$(git diff -z --no-renames "$ship_base..HEAD" --diff-filter=A --name-only 2>/dev/null | LC_ALL=C tr '\n\0' '\001\n' \
+    | LC_ALL=C grep -E '(^docs/|\.md$)' | LC_ALL=C grep -Ev "$guarded" || true)
   if [[ -z "$added_docs" ]]; then
     gate_pass "no unguarded docs newly added to main"
   else
@@ -636,8 +649,8 @@ gate_mechanics() {
   if git rev-parse --verify --quiet origin/dev >/dev/null 2>&1; then
     local missed against="${stamp_sha:-origin/dev}" label="origin/dev"
     [[ -z "$stamp_sha" ]] || label="${stamp_sha:0:12}, the commit the stamp names"
-    missed=$(git diff "HEAD..$against" --name-only 2>/dev/null | grep -Ev "$guarded" \
-      | grep -Ev '^((.*/)?(Cargo\.toml|Cargo\.lock|package\.json|package-lock\.json|bun\.lock|pyproject\.toml|uv\.lock|VERSION|CHANGELOG\.md))$' || true)
+    missed=$(git diff -z "HEAD..$against" --name-only 2>/dev/null | LC_ALL=C tr '\n\0' '\001\n' | LC_ALL=C grep -Ev "$guarded" \
+      | LC_ALL=C grep -Ev '^((.*/)?(Cargo\.toml|Cargo\.lock|package\.json|package-lock\.json|bun\.lock|pyproject\.toml|uv\.lock|VERSION|CHANGELOG\.md))$' || true)
     if [[ -z "$missed" ]]; then
       gate_pass "diff-B: no missed picks vs $label"
     else
@@ -666,7 +679,7 @@ while [[ $# -gt 0 ]]; do
   # shellcheck disable=SC2034
   case "$1" in
     --smoke-home)
-      require_value "$1" $#
+      require_value "$1" $# "${2-}"
       SMOKE_HOME="$2"
       shift 2
       ;;
@@ -675,12 +688,12 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --tag)
-      require_value "$1" $#
+      require_value "$1" $# "${2-}"
       LAST_TAG="$2"
       shift 2
       ;;
     --staging-url)
-      require_value "$1" $#
+      require_value "$1" $# "${2-}"
       STAGING_URL="$2"
       shift 2
       ;;

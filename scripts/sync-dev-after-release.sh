@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.12 (generic)
+# Canonical version: 2026.12.14 (generic)
 #
 # Backport release artifacts from main to dev after a release tag publishes.
 #
@@ -64,9 +64,11 @@
 #
 # The dev-only and contested paths and the paths being synced go to stdout,
 # errors and warnings to stderr, and git prints its own messages to either
-# stream. A dry run creates no
-# branch: a checkout with no local dev gets one for the run, and a run that
-# stops before its commit, a dry run included, deletes it.
+# stream.
+#
+# A dry run creates no sync branch. A checkout with no local dev gets one for
+# the run, and a run that stops before its commit, a dry run included, deletes
+# it.
 #
 # Idempotent: safe to re-run. If dev already matches main on every synced
 # file, the script exits 0 without creating a branch or PR, and counts the
@@ -75,7 +77,8 @@
 #
 # Exit codes:
 #   0   synced and the PR opened, a dry run reported, or dev already in sync
-#   1   scripts/release/guarded-paths.sh printed no pattern
+#   1   a command failed, such as gh pr create, sourcing scripts/release/_lib.sh,
+#       or a pre-commit hook rejecting the sync commit
 #   64  usage: a bad flag or argument, a version in no release form, or an
 #       --only path that is dev-only or not a diverged, unguarded path
 #   65  the working tree is not clean, or the clone is shallow
@@ -84,6 +87,7 @@
 #   68  the sync branch already exists locally or on origin
 #   69  cargo (a repo with a Cargo.lock) or gh is not on PATH
 #   70  Cargo.lock does not resolve against the synced manifests
+#   78  scripts/release/guarded-paths.sh printed no pattern
 # Any other non-zero status is a failed command's own.
 
 set -euo pipefail
@@ -94,15 +98,20 @@ INCLUDE_CONTESTED=false
 DRY_RUN=false
 ONLY=()
 
+# _lib.sh is sourced only once the arguments are read, so its usage_error is not
+# available to them.
+refuse_usage() {
+  printf 'error: %s\nfix: %s\n' "$1" "$2" >&2
+  exit 64
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --include-contested) INCLUDE_CONTESTED=true ;;
     --dry-run) DRY_RUN=true ;;
     --only)
-      [[ $# -ge 2 ]] || {
-        echo "error: --only needs a path" >&2
-        exit 64
-      }
+      [[ $# -ge 2 && "$2" != --* && "$2" != -h ]] || refuse_usage "--only needs a path${2:+, got the flag $2}" \
+        "pass a diverged path after --only, for example: $0 v1.2.3 --only README.md --dry-run"
       ONLY+=("$2")
       shift
       ;;
@@ -111,15 +120,9 @@ while [[ $# -gt 0 ]]; do
       awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
       exit 0
       ;;
-    -*)
-      echo "error: unknown flag $1" >&2
-      exit 64
-      ;;
+    -*) refuse_usage "unknown flag $1" "run $0 --help for the flags it takes" ;;
     *)
-      if [[ -n "$VERSION" ]]; then
-        echo "error: unexpected argument $1" >&2
-        exit 64
-      fi
+      [[ -z "$VERSION" ]] || refuse_usage "unexpected argument $1" "pass one version; run $0 --help for the arguments it takes"
       VERSION="$1"
       ;;
   esac
@@ -127,7 +130,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "$VERSION" ]]; then
-  echo "$USAGE" >&2
+  printf '%s\nfix: pass the released tag, for example: %s v1.2.3 --dry-run\n' "$USAGE" "$0" >&2
   exit 64
 fi
 VERSION_NO_V="${VERSION#v}"
@@ -143,8 +146,8 @@ cd "$REPO_ROOT"
 . scripts/release/_lib.sh
 
 if [[ ! "$VERSION" =~ $RELEASE_TAG_RE ]]; then
-  echo "error: version must be a vMAJOR.MINOR.PATCH, a site stamp vBASE.EPOCH-gSHA7, or bare CalVer YYYY.MM.DD[.N] tag (got: $VERSION); for example: $0 v1.2.3" >&2
-  exit 64
+  refuse_usage "version must be a vMAJOR.MINOR.PATCH, a site stamp vBASE.EPOCH-gSHA7, or bare CalVer YYYY.MM.DD[.N] tag (got: $VERSION)" \
+    "pass the released tag, for example: $0 v1.2.3 --dry-run"
 fi
 
 if [[ -n "$(git status --porcelain)" ]]; then
@@ -353,11 +356,11 @@ done < <(changelog_paths | sort -u)
 # no guarded paths simply matches nothing.
 GUARDED='^$'
 if [[ -x scripts/release/guarded-paths.sh ]]; then
-  GUARDED="$(scripts/release/guarded-paths.sh)"
   # An empty pattern matches every path, so the sync would adopt nothing and report success.
-  if [[ -z "$GUARDED" ]]; then
-    echo "error: scripts/release/guarded-paths.sh printed no pattern -- run it by hand and fix it, then re-run" >&2
-    exit 1
+  if ! GUARDED="$(scripts/release/guarded-paths.sh)" || [[ -z "$GUARDED" ]]; then
+    echo "error: scripts/release/guarded-paths.sh printed no pattern -- the sync cannot tell which paths are guarded" >&2
+    echo "fix: run scripts/release/guarded-paths.sh, fix what it reports, then rerun the sync" >&2
+    exit 78
   fi
 fi
 
@@ -469,11 +472,12 @@ if [[ ${#ONLY[@]} -gt 0 ]]; then
         if [[ "$cand" == "$want" ]]; then
           echo "error: --only $want is dev-only: main's copy is one dev already had, so taking it would revert dev" >&2
           echo "  $DEV_ONLY_HINT" >&2
+          echo "fix: run $0 $VERSION --dry-run to list the paths --only takes" >&2
           exit 64
         fi
       done
-      echo "error: --only $want is not a diverged, unguarded path" >&2
-      exit 64
+      refuse_usage "--only $want is not a diverged, unguarded path" \
+        "run $0 $VERSION --dry-run to list the paths --only takes"
     fi
   done
 fi
@@ -563,6 +567,7 @@ for path in "${SYNC_PATHS[@]}"; do
 done
 
 COMMIT_MSG_FILE="$(mktemp -t "sync-dev-after-${VERSION}-commit.XXXXXX")"
+trap 'rm -f "$COMMIT_MSG_FILE"; discard_sync' EXIT
 cat >"$COMMIT_MSG_FILE" <<EOF
 chore(release): backport $VERSION artifacts to dev
 
@@ -636,6 +641,15 @@ sync_note() {
   fi
 }
 
+# code_span TEXT: TEXT as a markdown code span, fenced by one backtick more than
+# the longest run it holds, and padded when it starts or ends with one.
+code_span() {
+  local text=${1//[[:cntrl:]]/?} ticks='`'
+  while [[ "$text" == *"$ticks"* ]]; do ticks+='`'; done
+  [[ "$text" != '`'* && "$text" != *'`' ]] || text=" $text "
+  printf '%s%s%s' "$ticks" "$text" "$ticks"
+}
+
 # file_list BULLET...: one bullet per line, or the PR template's empty entry.
 file_list() {
   if [[ $# -eq 0 ]]; then
@@ -652,8 +666,7 @@ DELETED=()
 CHANGED=()
 while IFS= read -r -d '' change && IFS= read -r -d '' path; do
   CHANGED+=("$path")
-  # shellcheck disable=SC2016  # markdown code spans, not expansions
-  bullet="$(printf -- '- `%s` (%s)' "$path" "$(sync_note "$change" "$path")")"
+  bullet="$(printf -- '- %s (%s)' "$(code_span "$path")" "$(sync_note "$change" "$path")")"
   case "$change" in
     A) CREATED+=("$bullet") ;;
     D) DELETED+=("$bullet") ;;
@@ -667,10 +680,10 @@ for path in "${SYNC_PATHS[@]}"; do
     SYNCED+=("$path")
   fi
 done
-# Backticks below are markdown code spans in the PR body, not expansions.
-# shellcheck disable=SC2016
-SYNC_LIST="$(printf '`%s`, ' "${SYNCED[@]}")"
-SYNC_LIST="${SYNC_LIST%, }"
+SYNC_LIST=""
+for path in "${SYNCED[@]}"; do
+  SYNC_LIST+="${SYNC_LIST:+, }$(code_span "$path")"
+done
 
 cat >"$PR_BODY_FILE" <<EOF
 ## Summary

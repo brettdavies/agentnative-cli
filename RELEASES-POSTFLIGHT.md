@@ -120,8 +120,8 @@ Run once the tag is pushed.
   adopted. Of the rest, a path `dev` left alone since that tag is release-prep and adopted, and a path `dev` changed too
   is contested: the script lists it and leaves it out. `--include-contested` adopts every contested path, and
   `--only PATH` (repeatable) adopts exactly the release-prep or contested paths it names. Preview the set with
-  `--dry-run`, which creates no branch and returns to the branch it started on. Keeps the next release's PREFLIGHT `diff-B`
-  step quiet so a real missed change stands out instead of hiding in expected divergence noise.
+  `--dry-run`, which creates no sync branch and returns to the branch it started on. Keeps the next release's PREFLIGHT
+  `diff-B` step quiet so a real missed change stands out instead of hiding in expected divergence noise.
 
   The gate (`scripts/release/postflight.sh backport`) is signal-agnostic about which files moved: it looks for the
   subject the script gives the backport, `chore(release): sync dev after <tag>` (its PR title and squash commit) or

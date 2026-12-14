@@ -1,5 +1,5 @@
 #!/usr/bin/env -S PYTHONDONTWRITEBYTECODE=1 uv run --script
-# Canonical version: 2026.12.11 (generic)
+# Canonical version: 2026.12.14 (generic)
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -27,7 +27,10 @@ Options:
                    closing references for the release PR body: `Fixes #N` for
                    each issue those PRs' bodies close, an `unread:` line
                    naming any PR GitHub did not return, or `none`. With
-                   --dry-run they follow the report.
+                   --dry-run they follow the report, the regen writes a
+                   temporary copy, never CHANGELOG.md, and the exit is 70
+                   when the run crashes, so 1 still means drift or a refused
+                   setup.
     --dev-branch   Integration branch --from-dev-prs reads (default: dev).
     --audit-sections
                    List the PRs --from-dev-prs would read whose entry would
@@ -94,9 +97,12 @@ from fnmatch import fnmatch
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
+import tempfile
 import tomllib
+import traceback
 from pathlib import Path
 
 # The six headings of references/versioning.md in github-repo-setup, emitted in
@@ -1148,10 +1154,15 @@ def from_dev_prs_mode(
     ensure_github_token()
 
     dry_run_original: str | None = None
+    scratch: tempfile.TemporaryDirectory | None = None
     if args.dry_run:
         if not changelog.exists():
             fail("--dry-run requires an existing CHANGELOG.md to compare against")
         dry_run_original = changelog.read_text()
+        # The regen writes a copy, so a run killed partway leaves CHANGELOG.md as it was.
+        scratch = tempfile.TemporaryDirectory()
+        changelog = Path(scratch.name) / changelog.name
+        changelog.write_text(dry_run_original)
 
     try:
         prev = previous_tag(tag, prefix)
@@ -1203,8 +1214,8 @@ def from_dev_prs_mode(
         print_closing_references(closes, unread)
         return 0
     finally:
-        if dry_run_original is not None:
-            changelog.write_text(dry_run_original)
+        if scratch is not None:
+            scratch.cleanup()
 
 
 BUMP_RANK = {"patch": 0, "minor": 1, "major": 2}
@@ -1380,7 +1391,8 @@ def main() -> int:
             "Exit 0 if idempotent, 1 with a unified diff if it would drift. The first "
             "stderr line names whitespace-only drift as line wrapping (a lint config or "
             "formatter rewraps the file) and anything else as regen drift. With "
-            "--from-dev-prs, the closing references follow the report."
+            "--from-dev-prs, the regen writes a temporary copy, the closing references "
+            "follow the report, and the exit is 70 when the run crashes."
         ),
     )
     parser.add_argument("--dev-branch", default="dev")
@@ -1397,7 +1409,23 @@ def main() -> int:
     )
     parser.add_argument("repo_path", nargs="?", default=".")
     args = parser.parse_args()
+    if not (args.from_dev_prs and args.dry_run):
+        return run_mode(args)
+    # Exit 1 tells this run's caller the changelog drifted, so a crash takes its own code.
+    try:
+        return run_mode(args)
+    except Exception:
+        traceback.print_exc()
+        print(
+            "error: the dry run crashed before it could compare (exit 70, not drift); "
+            "CHANGELOG.md is unchanged\n"
+            f"fix: correct what the traceback above names, then rerun: {shlex.join(sys.argv)}",
+            file=sys.stderr,
+        )
+        return 70
 
+
+def run_mode(args: argparse.Namespace) -> int:
     repo = Path(args.repo_path).resolve()
     # One git-cliff config for the workspace. Its `[git]` defaults describe the
     # binary's line; a member overrides the scope through CLI flags below.

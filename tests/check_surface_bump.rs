@@ -1,8 +1,10 @@
 //! Pins what `scripts/check-surface-bump.sh`, the required changelog-bump
 //! gate, counts as anc's surface: a schema bump that moves only `$id` and
 //! `examples` is not a removal, and every requirement and audit ID in
-//! `coverage/matrix.json` is surface. Each case builds a base and a head tree
-//! from the committed files, edits the head, and runs the gate on both.
+//! `coverage/matrix.json` is surface, so a new one needs a minor section and
+//! never passes under `### Fixed`, which takes growth in the schemas alone.
+//! Each case builds a base and a head tree from the committed files, edits the
+//! head, and runs the gate on both.
 
 #![cfg(unix)]
 
@@ -18,9 +20,10 @@ fn repo_root() -> PathBuf {
 
 /// Every file the gate reads from a tree; the changelog parser and the
 /// manifest are read from the head tree only, but both trees carry them.
-const TREE_FILES: [&str; 5] = [
+const TREE_FILES: [&str; 6] = [
     "completions/anc.bash",
     "schema/scorecard.schema.json",
+    "schema/web-scorecard.schema.json",
     "coverage/matrix.json",
     "scripts/generate-changelog.py",
     "Cargo.toml",
@@ -130,6 +133,12 @@ fn a_new_requirement_or_audit_id_is_surface() {
     assert!(
         stderr.contains("p9-must-new-requirement") && stderr.contains("p9-new-audit"),
         "both new IDs are listed:\n{stderr}"
+    );
+
+    let (code, stderr) = trees.check("Fixed");
+    assert_eq!(
+        code, 1,
+        "a new ID filed under Fixed must fail; only schema growth may use Fixed:\n{stderr}"
     );
 
     let (code, stderr) = trees.check("Added");

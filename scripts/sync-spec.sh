@@ -49,10 +49,7 @@
 #                    unreachable. Default: $HOME/dev/agentnative-spec
 #
 # Resync cadence: rerun after every new agentnative-spec tag. The default
-# API query picks up new tags automatically. Spec's
-# `repository_dispatch:spec-release` event already fires to this repo on
-# tag publish — a consumer-side handler that auto-PRs the resync is
-# tracked as follow-up work.
+# API query picks up new tags automatically. The resync is manual.
 #
 # Stale orphan files in src/principles/spec/principles/ (e.g., from a spec
 # rename) are accepted; `git status` surfaces them at commit time.

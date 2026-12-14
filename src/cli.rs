@@ -1,34 +1,28 @@
-use clap::builder::FalseyValueParser;
-use clap::{Parser, Subcommand, ValueEnum, ValueHint};
+use std::ffi::OsString;
+
+use clap::builder::{FalseyValueParser, Resettable};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum, ValueHint};
 use clap_complete::Shell;
 
+use crate::argv::{asks_quiet, asks_verbose};
 use crate::principles::registry::ExceptionCategory;
 use crate::skill_install::SkillHost;
 
-const TOP_AFTER_HELP: &str = "Examples:
-  anc audit .                          # human scorecard for the current project
-  anc audit . --output json            # JSON envelope for agents (--json works too)
-  anc audit --command rg               # audit a PATH-resolved binary by name
-  anc emit coverage-matrix             # emit the spec coverage matrix
-  anc emit schema                      # print the scorecard JSON Schema
-  anc skill install claude_code          # install the bundle into Claude Code
+/// The environment variable that stands in for `--quiet`.
+pub const QUIET_ENV: &str = "AGENTNATIVE_QUIET";
 
-When the first argument is not a subcommand, `audit` is inserted automatically:
-  anc .                  ≡  anc audit .
-  anc --command rg       ≡  anc audit --command rg
-
-Exit codes:
-  0  clean   1  warnings only   2  failures or usage error   3  could not check
-
-Bare `anc` (no arguments) prints this help and exits 2 — a deliberate guard
-that prevents recursive self-invocation when agentnative audits itself.";
-
-const EMIT_AFTER_HELP: &str = "Examples:
-  anc emit coverage-matrix                            # write docs/coverage-matrix.md + coverage/matrix.json
-  anc emit coverage-matrix --check                    # CI drift guard (non-zero on mismatch)
-  anc emit coverage-matrix --out /tmp/cov.md          # custom output path
-  anc emit schema                                     # print the scorecard JSON Schema to stdout
-  anc emit schema | jq '.title'                       # pipe into jq for inspection";
+/// Which bare tokens route to `web`, for both help texts. A macro so their
+/// `concat!` can take it.
+#[cfg(feature = "web")]
+macro_rules! routing_rule {
+    () => {
+        "A bare token routes with a scheme; with a port on localhost, an IP address, or a
+name under .internal, .home.arpa, .local or .lan; or, with or without a port, as a
+dotted name on a top-level domain whose last label does not read as a file
+extension. A path that exists always wins, so `anc ./anc.dev` audits the directory;
+a directory named web needs `anc ./web`."
+    };
+}
 
 #[derive(Parser)]
 #[command(name = "anc", version, about = "The agent-native CLI linter")]
@@ -42,28 +36,74 @@ Default output format is text; color and progress affordances auto-detect the TT
 
 Input model: targets are passed as positional path arguments or via `--command <name>`. Stdin is not consumed; `-` is reserved and behaves like a literal filename rather than a stdin sentinel."
 )]
-#[command(after_help = TOP_AFTER_HELP)]
+#[cfg_attr(
+    feature = "web",
+    command(after_help = concat!("Examples:
+  anc audit .                          # human scorecard for the current project
+  anc audit . --output json            # JSON envelope for agents (--json works too)
+  anc audit --command rg               # audit a PATH-resolved binary by name
+  anc web localhost:8787               # audit a website, from this machine
+  anc web anc.dev --output json        # the web scorecard for agents
+  anc emit coverage-matrix             # emit the spec coverage matrix
+  anc emit schema                      # print the scorecard JSON Schema
+  anc skill install claude_code          # install the bundle into Claude Code
+
+When the first argument is not a subcommand, one is inserted automatically —
+`web` when the argument reads as a network target, `audit` otherwise:
+  anc .                  ≡  anc audit .
+  anc --command rg       ≡  anc audit --command rg
+  anc anc.dev            ≡  anc web anc.dev
+  anc localhost:8787     ≡  anc web localhost:8787
+", routing_rule!(), "
+
+Exit codes of `anc audit` and `anc web`:
+  0  clean   1  warnings only   2  failures or usage error   3  could not check
+
+Bare `anc` (no arguments) prints this help and exits 2 — a deliberate guard
+that prevents recursive self-invocation when agentnative audits itself."))
+)]
+#[cfg_attr(
+    not(feature = "web"),
+    command(after_help = "Examples:
+  anc audit .                          # human scorecard for the current project
+  anc audit . --output json            # JSON envelope for agents (--json works too)
+  anc audit --command rg               # audit a PATH-resolved binary by name
+  anc emit coverage-matrix             # emit the spec coverage matrix
+  anc emit schema                      # print the scorecard JSON Schema
+  anc skill install claude_code          # install the bundle into Claude Code
+
+When the first argument is not a subcommand, `audit` is inserted automatically:
+  anc .                  ≡  anc audit .
+  anc --command rg       ≡  anc audit --command rg
+
+Exit codes of `anc audit`:
+  0  clean   1  warnings only   2  failures or usage error   3  could not check
+
+Bare `anc` (no arguments) prints this help and exits 2 — a deliberate guard
+that prevents recursive self-invocation when agentnative audits itself.")
+)]
 #[derive(Debug)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Commands>,
 
     /// Suppress non-essential output. Default: false (warnings and progress
-    /// notes are written to stderr). `AGENTNATIVE_QUIET` turns it on for any
+    /// notes are written to stderr). Cannot be combined with `--verbose`, and
+    /// overrides `AGENTNATIVE_VERBOSE`. `AGENTNATIVE_QUIET` turns it on for any
     /// value but `0`, `false`, `no`, `off`, or empty.
     #[arg(
         long,
         short = 'q',
         global = true,
-        env = "AGENTNATIVE_QUIET",
+        env = QUIET_ENV,
         value_parser = FalseyValueParser::new()
     )]
     pub quiet: bool,
 
     /// Escalate diagnostic detail. `-v` is shorthand for `--verbose`.
-    /// Mutually exclusive with `--quiet`; the last flag on the command line
-    /// wins when both appear. `AGENTNATIVE_VERBOSE` turns it on for any value
-    /// but `0`, `false`, `no`, `off`, or empty.
+    /// Cannot be combined with `--quiet`, and overrides `AGENTNATIVE_QUIET`.
+    /// `AGENTNATIVE_VERBOSE` turns it on for any value but `0`, `false`, `no`,
+    /// `off`, or empty.
     #[arg(
         long,
         short = 'v',
@@ -132,6 +172,25 @@ fn existing_dir(value: &str) -> Result<std::path::PathBuf, String> {
     }
 }
 
+impl Cli {
+    /// Parse `argv`, where an explicit `--verbose` or `--quiet` overrides what only
+    /// the other's variable set. clap counts an environment value as given and
+    /// refuses the pair, so for that case the other flag loses its variable.
+    pub fn parse_argv(argv: &[OsString]) -> Result<Self, clap::Error> {
+        let mut command = Self::command();
+        let overridden = match (asks_verbose(argv), asks_quiet(argv)) {
+            (true, false) => Some("quiet"),
+            (false, true) => Some("verbose"),
+            _ => None,
+        };
+        if let Some(flag) = overridden {
+            command = command.mut_arg(flag, |arg| arg.env(Resettable::Reset));
+        }
+        let mut matches = command.try_get_matches_from_mut(argv)?;
+        Self::from_arg_matches_mut(&mut matches).map_err(|e| e.format(&mut command))
+    }
+}
+
 #[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Audit a CLI project or binary for agent-readiness
@@ -155,7 +214,9 @@ Defaults: path = `.`, output = text, no principle filter.
 
 Config: anc applies every `.anc.toml` from the target's repository root down to the target, over `~/.anc.toml`. A binary is located by its real file, symlinks resolved. AGENTNATIVE_HOME_CONFIG relocates `~/.anc.toml`. Where anc looks, merging, and the hint: https://github.com/brettdavies/agentnative-cli#configuration-anctoml
 
-", crate::exit_table!()))]
+", crate::exit_table!(), "
+
+A missing path, a command not on PATH, or a non-executable file also exits 2."))]
     Audit {
         /// Path to project directory or binary
         #[arg(default_value = ".")]
@@ -234,13 +295,182 @@ Config: anc applies every `.anc.toml` from the target's repository root down to 
         #[arg(long, value_name = "CATEGORY")]
         audit_profile: Option<AuditProfile>,
     },
+    #[cfg(feature = "web")]
+    /// Audit a website for agent-readiness
+    ///
+    /// Runs the anc.dev web-audit registry against a target from this
+    /// machine, so a localhost, private or internal site the hosted auditor
+    /// cannot reach is auditable where it runs. Every probe is issued from
+    /// here. Besides the target, it contacts the target's `www.` or bare
+    /// sibling, with one request that reads only the status and only when
+    /// the sibling resolves to the target's address class; the hosts the
+    /// target declares (an MCP endpoint a server card names, wire-probed
+    /// only after that host publishes a document naming it; an API host the
+    /// api-catalog anchors), within the host, request, and time limits the
+    /// site publishes, unless `--no-follow` is set; and the public DNS
+    /// resolvers the `dns-aid` check queries, which are withheld for a
+    /// target not known to be public unless `--external-dns` is set, and for any
+    /// target with `--no-external-dns`.
+    ///
+    /// For a public target a run also reads
+    /// `https://anc.dev/api/web-audit/version`, to say when this build's
+    /// web-audit contract differs from the one anc.dev serves. A local or
+    /// private target's run never contacts anc.dev, `--no-external-dns`
+    /// withholds the read, and `--no-follow` does not. A failed read prints no
+    /// note, and `--verbose` says why. A difference prints a `Note:` in a text
+    /// report; with `--output json` or `--check` it prints
+    /// `warning: contract-differs: ...` on stderr, and `--verbose` prints
+    /// `verbose: anc.dev contract: ...` there. A `--quiet` run sends no read, so
+    /// it never says the contracts differ, and it changes no row.
+    ///
+    /// An MCP endpoint that requires sign-in reports its session and
+    /// handshake rows `n_a` (`auth-required`) unless the run presents a
+    /// bearer token for it. A token is sent only when its own channel names
+    /// the URL host it belongs to, a hostname with an optional port. Set the
+    /// two for the one invocation, rather than exporting them:
+    /// `ANC_WEB_TOKEN=<token> ANC_WEB_TOKEN_HOST=<host> anc web <target>`, or
+    /// pipe it in: `--token-stdin --token-host <host>`. `--token-host` does not
+    /// bind `ANC_WEB_TOKEN`, because an audited site can suggest that flag;
+    /// given beside `ANC_WEB_TOKEN_HOST`, it must name the same host. The token
+    /// goes only to the audited MCP endpoint's handshake and session requests,
+    /// and only when the endpoint of record is on exactly that host: the
+    /// audited site's own endpoint, or, when the site has none, one it declares
+    /// on a host that confirms it. It never goes to any other host, a metadata
+    /// document, a sign-in server, or the request that checks a token-less
+    /// client is refused. Otherwise the token is not sent: the run prints
+    /// `warning: token-not-sent: <message>` on stderr and continues without it.
+    /// It is never printed, and every process anc starts runs without
+    /// `ANC_WEB_TOKEN` or `ANC_WEB_TOKEN_HOST`. Only a run that names `web`
+    /// reads `ANC_WEB_TOKEN`: a bare `anc <target>` can be a typo, so it sends
+    /// no token and, when the target answers, says so on stderr.
+    ///
+    /// Each run reports two scores: relative scores the site relative to
+    /// the checks that apply to this site; global measures it against a
+    /// maximally agent-ready site.
+    #[command(after_help = concat!("Examples:
+  anc web localhost:8787                       # a local dev server, over https like any target
+  anc web https://anc.dev                      # a public site
+  anc web staging.internal:8080 --verbose      # list every passing row too
+  anc web anc.dev --output json                # the scorecard on stdout, nothing else
+  anc web anc.dev --check llms-txt             # gate a script on one check
+  anc web anc.dev --site-type api              # score only the checks an API answers for
+  anc web anc.dev --no-follow                  # the site alone, no host it declares
+  anc web intranet.test --ca-cert ca.pem       # also trust a private CA's root
+  anc web mcp.example.com --token-host mcp.example.com --token-stdin < token
+                                               # sign in to the MCP endpoint there
+  anc emit web-checks                          # every check id, offline
+  anc emit web-remediation                     # the whole fix catalog, offline
+
+When the first argument looks like a network target, `web` is inserted
+automatically:
+  anc anc.dev        ≡  anc web anc.dev
+  anc localhost:8787 ≡  anc web localhost:8787
+", routing_rule!(), "
+
+", crate::exit_table!(), "
+
+A check fails on a MUST miss and warns on a SHOULD or MAY miss.
+A target that is invalid, not https, unreachable, or serving an untrusted
+certificate also exits 3, and so does a check the deadline cut short."))]
+    Web {
+        /// Target URL or host. A scheme-less target defaults to https,
+        /// localhost included: every run sends HTTPS only, and an http://
+        /// target ends unreachable before any request goes out.
+        #[arg(value_hint = ValueHint::Url)]
+        target: String,
+
+        /// Score only the checks that apply to this kind of site. Omitted,
+        /// every check applies, matching the hosted auditor's default.
+        #[arg(long, value_name = "KIND")]
+        site_type: Option<SiteType>,
+
+        /// Report one check by id and exit with that row's code. Run
+        /// `anc emit web-checks` for the full list of ids.
+        #[arg(long, value_name = "ID")]
+        check: Option<String>,
+
+        /// Let the DNS-over-HTTPS checks query public resolvers even when
+        /// the target is not known to be public. Without it those rows report
+        /// `n_a` rather than sending the target's hostname to a third
+        /// party. It and `--no-external-dns` override each other, and the
+        /// last one wins.
+        #[arg(long, overrides_with = "no_external_dns")]
+        external_dns: bool,
+
+        /// Withhold the DNS-over-HTTPS checks for any target, so anc sends the
+        /// target's hostname to no public DNS-over-HTTPS resolver. Those rows
+        /// report `n_a`. The system resolver still looks the name up to connect.
+        /// It also withholds the anc.dev contract read. Use it for an internal
+        /// host on a routable address, which reads as public. It and
+        /// `--external-dns` override each other, and the last one wins.
+        #[arg(long, overrides_with = "external_dns")]
+        no_external_dns: bool,
+
+        /// Leave unrequested every host the target's discovery documents
+        /// declare. Rows that depend on a declared host report `n_a`
+        /// (`follow-disabled`), and the scorecard records
+        /// `follow_declarations: false`. The target's `www.` or bare
+        /// sibling is still asked for its root, and the two still audit as
+        /// one site when one redirects to the other and the sibling
+        /// resolves to the target's address class.
+        #[arg(long)]
+        no_follow: bool,
+
+        /// Also trust the root certificates in this PEM file, for any
+        /// target. Repeat for several files. A local or private target
+        /// already trusts the OS trust store; a public target trusts the
+        /// bundled Mozilla roots. Chain and hostname checks always run.
+        #[arg(long = "ca-cert", value_name = "FILE", value_hint = ValueHint::FilePath)]
+        ca_cert: Vec<std::path::PathBuf>,
+
+        /// Read a bearer token for the audited MCP endpoint from the first
+        /// line of stdin, in place of `ANC_WEB_TOKEN`. The token goes only
+        /// to that endpoint's handshake and session requests, and only when
+        /// `--token-host` names its host.
+        #[arg(long)]
+        token_stdin: bool,
+
+        /// The URL host a token on stdin belongs to: a hostname with an optional
+        /// port, such as `mcp.example.com` or `localhost:8787`, with no scheme,
+        /// path, query, or userinfo. No port means 443. The token goes only to
+        /// an MCP endpoint of record on exactly this host, and a declared host
+        /// has to confirm the endpoint first. It does not bind `ANC_WEB_TOKEN`,
+        /// which `ANC_WEB_TOKEN_HOST` binds; given beside that variable, it must
+        /// name the same host.
+        #[arg(long, value_name = "HOST", display_order = 6)]
+        token_host: Option<String>,
+
+        /// Output format
+        #[arg(long, default_value = "text")]
+        output: OutputFormat,
+    },
     /// Generate shell completions
     Completions {
         /// Shell to generate for
         shell: Shell,
     },
     /// Render build artifacts (coverage matrix, scorecard schema)
-    #[command(after_help = EMIT_AFTER_HELP)]
+    #[cfg_attr(
+        feature = "web",
+        command(after_help = "Examples:
+  anc emit coverage-matrix                            # write docs/coverage-matrix.md + coverage/matrix.json
+  anc emit coverage-matrix --check                    # CI drift guard (non-zero on mismatch)
+  anc emit coverage-matrix --out /tmp/cov.md          # custom output path
+  anc emit schema                                     # print the scorecard JSON Schema to stdout
+  anc emit schema | jq '.title'                       # pipe into jq for inspection
+  anc emit web-checks | jq -r '.checks[].id'          # every `anc web --check` id
+  anc emit web-schema                                 # the web-scorecard JSON Schema
+  anc emit web-remediation                            # the web-audit fix catalog")
+    )]
+    #[cfg_attr(
+        not(feature = "web"),
+        command(after_help = "Examples:
+  anc emit coverage-matrix                            # write docs/coverage-matrix.md + coverage/matrix.json
+  anc emit coverage-matrix --check                    # CI drift guard (non-zero on mismatch)
+  anc emit coverage-matrix --out /tmp/cov.md          # custom output path
+  anc emit schema                                     # print the scorecard JSON Schema to stdout
+  anc emit schema | jq '.title'                       # pipe into jq for inspection")
+    )]
     Emit {
         #[command(subcommand)]
         artifact: EmitKind,
@@ -272,17 +502,16 @@ pub enum SkillCmd {
     /// `https://anc.dev/skill` gives a download, a SHA-256 check, and an
     /// extraction for any destination.
     Install {
-        /// Target host (claude_code, codex, cursor, opencode). Required
-        /// unless `--all` is set.
+        /// Target host. Required unless `--all` is set.
         host: Option<SkillHost>,
 
         /// Install into every known host in one invocation.
         #[arg(long, conflicts_with = "host")]
         all: bool,
 
-        /// Read the package record and print the install command, writing
-        /// nothing. Captures cleanly via `eval $(anc skill install --dry-run
-        /// <host>)`.
+        /// Read the package record, check that the install could write where
+        /// it goes, and print the install command, writing nothing. Captures
+        /// cleanly via `eval $(anc skill install --dry-run <host>)`.
         #[arg(long)]
         dry_run: bool,
 
@@ -302,8 +531,8 @@ pub enum SkillCmd {
         #[arg(long, conflicts_with = "host")]
         all: bool,
 
-        /// Read the package record and print the update command, writing
-        /// nothing.
+        /// Read the package record, check that the update could write where it
+        /// goes, and print the update command, writing nothing.
         #[arg(long)]
         dry_run: bool,
 
@@ -340,6 +569,50 @@ pub enum EmitKind {
     /// sample output. The schema is the same document committed at
     /// `schema/scorecard.schema.json` in this repo.
     Schema,
+    #[cfg(feature = "web")]
+    /// Print the compiled web-audit check registry as JSON.
+    ///
+    /// Every id `anc web --check <id>` accepts, with the label, category,
+    /// tier, keyword, principle, site types and hint the run scores it
+    /// against. Compiled into the binary from the vendored anc.dev
+    /// registry, so it needs no network.
+    WebChecks,
+    #[cfg(feature = "web")]
+    /// Print the web-scorecard JSON Schema (draft 2020-12) to stdout.
+    ///
+    /// The contract `anc web --output json` emits, which is the same
+    /// document the hosted auditor's scorecards validate against.
+    WebSchema,
+    #[cfg(feature = "web")]
+    /// Print the web-audit fix catalog as JSON.
+    ///
+    /// One entry per check: the goal, the markdown fix and its doc links,
+    /// the same text `anc web` prints under a failing row. Compiled in, so
+    /// an agent can read the whole catalog offline.
+    WebRemediation,
+}
+
+#[cfg(feature = "web")]
+/// `--site-type content|api` — which family of checks applies. Mirrors the
+/// hosted auditor's caller-supplied `site_type`, which is never detected:
+/// omitting it applies every check.
+#[derive(Clone, Copy, Debug, ValueEnum, PartialEq, Eq)]
+#[value(rename_all = "kebab-case")]
+pub enum SiteType {
+    /// A documentation or content site.
+    Content,
+    /// An API.
+    Api,
+}
+
+#[cfg(feature = "web")]
+impl From<SiteType> for crate::web_audit::scorecard::DeclaredSiteType {
+    fn from(t: SiteType) -> Self {
+        match t {
+            SiteType::Content => crate::web_audit::scorecard::DeclaredSiteType::Content,
+            SiteType::Api => crate::web_audit::scorecard::DeclaredSiteType::Api,
+        }
+    }
 }
 
 #[derive(Debug, Clone, ValueEnum)]
@@ -386,6 +659,38 @@ mod tests {
     use super::*;
     use crate::principles::registry::ALL_EXCEPTION_CATEGORIES;
     use clap::ValueEnum;
+
+    #[cfg(feature = "web")]
+    fn external_dns_flags(args: &[&str]) -> (bool, bool) {
+        let argv = ["anc", "web", "anc.dev"].iter().chain(args);
+        match Cli::try_parse_from(argv)
+            .expect("a valid invocation")
+            .command
+        {
+            Some(Commands::Web {
+                external_dns,
+                no_external_dns,
+                ..
+            }) => (external_dns, no_external_dns),
+            _ => panic!("expected the web subcommand"),
+        }
+    }
+
+    #[cfg(feature = "web")]
+    #[test]
+    fn the_last_external_dns_flag_wins() {
+        assert_eq!(external_dns_flags(&[]), (false, false));
+        assert_eq!(external_dns_flags(&["--external-dns"]), (true, false));
+        assert_eq!(external_dns_flags(&["--no-external-dns"]), (false, true));
+        assert_eq!(
+            external_dns_flags(&["--external-dns", "--no-external-dns"]),
+            (false, true)
+        );
+        assert_eq!(
+            external_dns_flags(&["--no-external-dns", "--external-dns"]),
+            (true, false)
+        );
+    }
 
     /// Every CLI `AuditProfile` variant must map to a distinct
     /// `ExceptionCategory`, and every `ExceptionCategory` must be

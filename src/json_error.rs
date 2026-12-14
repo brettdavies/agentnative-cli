@@ -1,6 +1,7 @@
 //! JSON envelope renderer for clap-level errors, help, and version output
 //! when the user requests JSON mode at the top level, and for the errors
-//! `anc audit` raises at run time.
+//! `anc audit` and `anc web` raise at run time. Both verbs share one
+//! [`NextStep`] shape, which the `anc skill` envelope carries too.
 //!
 //! Clap intercepts `--help`, `--version`, and parse failures before our
 //! orchestration sees them, so the only way to honor `--output json` for
@@ -12,7 +13,8 @@
 //!
 //! - error: `{"kind":"usage"|"runtime","error":"<reason>","message":"<full>",
 //!   "exit_code":2,"next_step":{"action":"<action>","command"|"template":"...",
-//!   "docs":"<url>"}}`, plus the offending value (`bin`, `argument`, `value`)
+//!   "docs":"<url>"}}`, plus the offending value (`bin`, `path`, `command`,
+//!   `argument`, `value`), the `host` of an `anc skill` error,
 //!   and the `candidates` of a binary-selection error when they apply
 //! - help:  `{"kind":"help","data":"<text>"}`
 //! - version: `{"kind":"version","data":{"name":"...","version":"..."}}`
@@ -65,10 +67,29 @@ pub fn json_mode_in_argv(argv: &[OsString]) -> bool {
 /// The README section listing every flag, linked from a `show-help` step.
 pub const CLI_REFERENCE_DOCS: &str = "https://github.com/brettdavies/agentnative-cli#cli-reference";
 
+/// Where a `report-bug` step sends what the rerun printed.
+pub const ISSUE_TRACKER: &str = "https://github.com/brettdavies/agentnative-cli/issues";
+
 /// The README section on how a directory audit picks its binary, linked from
 /// the binary-selection errors.
 pub const BIN_SELECTION_DOCS: &str =
     "https://github.com/brettdavies/agentnative-cli#one-binary-several-or-none";
+
+/// The README section on `anc web`, linked from its failure steps.
+pub const WEB_AUDIT_DOCS: &str =
+    "https://github.com/brettdavies/agentnative-cli#auditing-a-website";
+
+/// The README section on signing in to an MCP endpoint, linked from the token
+/// errors.
+pub const WEB_SIGN_IN_DOCS: &str =
+    "https://github.com/brettdavies/agentnative-cli#signing-in-to-an-mcp-endpoint";
+
+/// The README section on `anc skill install`, linked from its failure steps.
+pub const SKILL_INSTALL_DOCS: &str =
+    "https://github.com/brettdavies/agentnative-cli#install-the-skill";
+
+/// Where a hosted skill package or record that `anc` refuses is reported.
+pub const SKILL_ISSUES_DOCS: &str = "https://github.com/brettdavies/agentnative-site/issues";
 
 /// What the caller does next, carried by every error envelope as
 /// `next_step`. A step carries `command`, runnable verbatim by a non-TTY
@@ -97,9 +118,44 @@ pub enum NextAction {
     ChooseBin,
     /// Run `command`, the same invocation corrected.
     Rerun,
+    /// Run `command` once the target is up or its certificate passes: the same
+    /// invocation as typed, its roots included, with `--verbose`, which also lists
+    /// every passing row once the run completes, so a bare run stays bare; or, when
+    /// the hosted package could not be read, the failed host's `anc skill` command.
+    Retry,
+    /// Pass a target the verb can use: `command` is `anc audit --help` or
+    /// `anc web --help`, which prints the forms that verb accepts; for an `http`
+    /// target, the same invocation as typed on its `https` URL; or, when the
+    /// target's `www.` or bare sibling answered, the same invocation on it.
+    FixTarget,
+    /// Pick a real check id: `command` lists every id this build scores.
+    ListChecks,
+    /// Rerun trusting the server's CA: `template` holds the same invocation as
+    /// typed with `--ca-cert <FILE>`, the file being the CA's PEM certificate.
+    AddCaCert,
+    /// Change what `message` names on this machine (set `HOME`, install
+    /// `curl`, move a path away, or make a directory writable), then run
+    /// `command`, the failed host's `anc skill` command.
+    FixEnvironment,
+    /// Report it where `docs` points: the hosted skill package or its record
+    /// is not one this `anc` accepts, and nothing on this machine changes
+    /// that. `command` is the failed host's `anc skill` command, to run
+    /// once the package is fixed or `anc` is upgraded.
+    ReportIssue,
+    /// A bug in anc: run `command`, the same invocation with `--verbose`, or
+    /// `template` when it read a token from stdin, and report what it prints at
+    /// `docs`, the issue tracker.
+    ReportBug,
 }
 
 impl NextStep {
+    /// The same step, linking `docs` in place of its default section.
+    #[must_use]
+    pub fn with_docs(mut self, docs: &'static str) -> Self {
+        self.docs = Some(docs);
+        self
+    }
+
     pub fn show_help(command: String) -> Self {
         Self {
             action: NextAction::ShowHelp,
@@ -124,6 +180,74 @@ impl NextStep {
             command: Some(command),
             template: None,
             docs: Some(BIN_SELECTION_DOCS),
+        }
+    }
+
+    pub fn retry(command: String) -> Self {
+        Self::web(NextAction::Retry, command)
+    }
+
+    pub fn fix_target(command: String) -> Self {
+        Self::web(NextAction::FixTarget, command)
+    }
+
+    /// [`NextAction::FixTarget`] for a target `anc audit` cannot use.
+    pub fn audit_fix_target(command: String) -> Self {
+        Self::with_command(NextAction::FixTarget, command, CLI_REFERENCE_DOCS)
+    }
+
+    pub fn list_checks(command: String) -> Self {
+        Self::web(NextAction::ListChecks, command)
+    }
+
+    pub fn add_ca_cert(template: String) -> Self {
+        Self {
+            action: NextAction::AddCaCert,
+            command: None,
+            template: Some(template),
+            docs: Some(WEB_AUDIT_DOCS),
+        }
+    }
+
+    /// [`NextAction::Retry`] for an `anc skill` read of the hosted package.
+    pub fn skill_retry(command: String) -> Self {
+        Self::with_command(NextAction::Retry, command, SKILL_INSTALL_DOCS)
+    }
+
+    pub fn fix_environment(command: String) -> Self {
+        Self::with_command(NextAction::FixEnvironment, command, SKILL_INSTALL_DOCS)
+    }
+
+    pub fn report_issue(command: String) -> Self {
+        Self::with_command(NextAction::ReportIssue, command, SKILL_ISSUES_DOCS)
+    }
+
+    /// `rerun` runs as printed unless it reads a token from stdin, which whatever
+    /// supplied it has to supply again.
+    pub fn report_bug(rerun: String, token_on_stdin: bool) -> Self {
+        let (command, template) = if token_on_stdin {
+            (None, Some(format!("{rerun} < <TOKEN_FILE>")))
+        } else {
+            (Some(rerun), None)
+        };
+        Self {
+            action: NextAction::ReportBug,
+            command,
+            template,
+            docs: Some(ISSUE_TRACKER),
+        }
+    }
+
+    fn web(action: NextAction, command: String) -> Self {
+        Self::with_command(action, command, WEB_AUDIT_DOCS)
+    }
+
+    fn with_command(action: NextAction, command: String, docs: &'static str) -> Self {
+        Self {
+            action,
+            command: Some(command),
+            template: None,
+            docs: Some(docs),
         }
     }
 }
@@ -344,6 +468,10 @@ mod tests {
             NextStep::show_help("anc --help".into()),
             NextStep::choose_bin("anc audit . --bin <name>".into()),
             NextStep::rerun("anc audit ./x".into()),
+            NextStep::retry("anc web localhost:8787 --verbose".into()),
+            NextStep::fix_target("anc web --help".into()),
+            NextStep::list_checks("anc emit web-checks".into()),
+            NextStep::add_ca_cert("anc web localhost:8443 --ca-cert <FILE>".into()),
         ];
         for step in steps {
             assert!(
@@ -351,6 +479,48 @@ mod tests {
                 "{step:?}"
             );
         }
+    }
+
+    #[test]
+    fn web_and_audit_command_steps_serialize_the_same_keys() {
+        let keys = |step: &NextStep| -> Vec<String> {
+            serde_json::to_value(step)
+                .expect("a step serializes")
+                .as_object()
+                .expect("a step is a JSON object")
+                .keys()
+                .cloned()
+                .collect()
+        };
+        let audit = keys(&NextStep::show_help("anc audit --help".into()));
+        assert_eq!(audit, ["action", "command", "docs"]);
+        for step in [
+            NextStep::rerun("anc audit ./x".into()),
+            NextStep::retry("anc web localhost:8787 --verbose".into()),
+            NextStep::fix_target("anc web --help".into()),
+            NextStep::list_checks("anc emit web-checks".into()),
+        ] {
+            assert_eq!(keys(&step), audit, "{step:?}");
+        }
+    }
+
+    #[test]
+    fn web_actions_serialize_kebab_case() {
+        let action = |step: NextStep| serde_json::to_value(step).unwrap()["action"].clone();
+        assert_eq!(action(NextStep::retry("x".into())), "retry");
+        assert_eq!(action(NextStep::fix_target("x".into())), "fix-target");
+        assert_eq!(action(NextStep::list_checks("x".into())), "list-checks");
+        assert_eq!(action(NextStep::add_ca_cert("x".into())), "add-ca-cert");
+        assert_eq!(
+            action(NextStep::report_bug("x".into(), false)),
+            "report-bug"
+        );
+        let stdin = NextStep::report_bug("anc --verbose web x --token-stdin".into(), true);
+        assert_eq!(stdin.command, None);
+        assert_eq!(
+            stdin.template.as_deref(),
+            Some("anc --verbose web x --token-stdin < <TOKEN_FILE>")
+        );
     }
 
     #[test]

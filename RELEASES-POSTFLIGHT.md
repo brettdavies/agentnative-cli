@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.11.03 (generic) -->
+<!-- Canonical version: 2026.12.11 (generic) -->
 # Post-release verification: `agentnative`
 
 Operational post-flight checklist. Runs **after** the `release/v<version> → main` PR merges and you push the tag
@@ -23,8 +23,8 @@ toolchain and doesn't actually exercise the fresh-machine semantics. Drive those
 machine.
 
 `anc` is a single-env CLI, so `--env staging|prod` is irrelevant here: every gate behaves identically and the default
-(`prod`) is correct. The `surface-smoke` gate SKIPs because `scripts/release/surface-smoke.sh` is not vendored (no
-deployed HTTP surface).
+(`prod`) is correct. `scripts/release/surface-smoke.sh` is not vendored (no deployed HTTP surface), so under `all` the
+`surface-smoke` gate skips, and asked for by name it fails.
 
 Sub-commands let you re-run one verification in isolation:
 
@@ -85,8 +85,10 @@ Run once the tag is pushed.
   container.
 - [ ] **A release archive verifies against its attestation.** `release.yml` verifies every published file in its
   `verify-attestations` job and withholds the Homebrew dispatch when one fails; this is the same check from outside CI.
-  Download one archive of the release and run the command below. The reusable workflow is the signer, so `--repo` alone
-  fails; the `--signer-workflow` flag names it. Expect `Verification succeeded`. A failure with a green `release.yml`
+  Download one archive of the release and run the commands below. The reusable workflow is the signer, so `--repo` alone
+  fails; the `--signer-workflow` flag names it. The verdict is the exit status of `gh attestation verify`: 0 is a pass,
+  and a pass prints nothing when stdout is not a terminal. The `--format json` form prints the signer workflow and the
+  source commit, which must be the commit the last command prints for the tag. A failure with a green `release.yml`
   means the attestation jobs were skipped: check that `release.yml` still passes `attest: true` and grants
   `attestations: write`.
 
@@ -94,6 +96,11 @@ Run once the tag is pushed.
   gh release download v<X.Y.Z> --repo brettdavies/agentnative-cli --pattern 'agentnative-x86_64-unknown-linux-gnu.tar.gz'
   gh attestation verify agentnative-x86_64-unknown-linux-gnu.tar.gz --repo brettdavies/agentnative-cli \
     --signer-workflow brettdavies/.github/.github/workflows/rust-release.yml
+  echo "verify exit=$?"
+  gh attestation verify agentnative-x86_64-unknown-linux-gnu.tar.gz --repo brettdavies/agentnative-cli \
+    --signer-workflow brettdavies/.github/.github/workflows/rust-release.yml --format json \
+    --jq '.[].verificationResult.signature.certificate | "signer=\(.buildSignerURI)\ncommit=\(.sourceRepositoryDigest)"'
+  gh api repos/brettdavies/agentnative-cli/commits/v<X.Y.Z> --jq .sha
   ```
 
 - [ ] **Live site renders the new scorecard.** Click the `badge_url` and `scorecard_url` from a real emitted scorecard
@@ -109,19 +116,18 @@ Run once the tag is pushed.
   `scripts/sync-dev-after-release.sh vX.Y.Z` cuts `chore/sync-dev-after-vX.Y.Z`, writes the released version into
   `Cargo.toml`, refreshes the workspace entries in `Cargo.lock` offline, copies `CHANGELOG.md` from `main`, and opens
   the PR. Other release-only edits (generator config, README polish, `RELEASES.md` meta-edits) are discovered, not added
-  by hand: a path `main` changed since the previous release tag while `dev` left it alone is release-prep and adopted. A
-  path both branches changed since that tag is contested: the script lists it and leaves it out. `--include-contested`
-  adopts every contested path, and `--only PATH` (repeatable) adopts exactly the discovered paths it names. Preview the
-  set with `--dry-run`, which creates no branch and leaves the tree clean. Keeps the next release's PREFLIGHT `diff-B`
+  by hand: a path where `main` has the previous release tag's copy, or one `dev` ever had, is dev-only and never
+  adopted. Of the rest, a path `dev` left alone since that tag is release-prep and adopted, and a path `dev` changed too
+  is contested: the script lists it and leaves it out. `--include-contested` adopts every contested path, and
+  `--only PATH` (repeatable) adopts exactly the release-prep or contested paths it names. Preview the set with
+  `--dry-run`, which creates no branch and returns to the branch it started on. Keeps the next release's PREFLIGHT `diff-B`
   step quiet so a real missed change stands out instead of hiding in expected divergence noise.
 
   The gate (`scripts/release/postflight.sh backport`) is signal-agnostic about which files moved: it looks for the
   subject the script gives the backport, `chore(release): sync dev after <tag>` (its PR title and squash commit) or
   `chore(release): backport <tag> artifacts to dev` (its commit), first on `dev`'s first-parent history, so a backport
   committed without a PR counts, then among merged PRs to `dev`. A feature PR that only mentions the version does not
-  count. A release that withholds `anc web` takes the hand backport in
-  [`RELEASES.md` § After publish](./RELEASES.md#after-publish-sync-dev-with-the-release) under the same title, so the
-  gate finds it the same way. Its SKIP and FAIL name the sync command to run.
+  count. Its SKIP and FAIL name the sync command to run.
 
 ## Related docs
 

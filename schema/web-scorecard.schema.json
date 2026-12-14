@@ -1,0 +1,410 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anc.dev/web-scorecard-v0.5.schema.json",
+  "title": "agentnative web scorecard",
+  "description": "JSON Schema for `anc web --output json` scorecards (web schema version 0.5). The shape is the one anc.dev emits for a website audit: six visible categories, a seven-state status per check, and the two-score model (relative over the site's applicable checks, global over the whole registry). Independent of the CLI scorecard schema.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "spec_version",
+    "target_url",
+    "mcp_endpoint",
+    "mcp_discovery",
+    "tool",
+    "audience",
+    "audit_profile",
+    "site_type",
+    "public_listing",
+    "vantage",
+    "follow_declarations",
+    "declared_hosts",
+    "summary",
+    "coverage_summary",
+    "score_pct",
+    "score",
+    "categories",
+    "results"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "description": "Version of the web-scorecard envelope. Pre-launch additive; consumers feature-detect new fields rather than pin an exact value.",
+      "examples": ["0.5"]
+    },
+    "spec_version": {
+      "type": "string",
+      "description": "Version of the agentnative spec the run scored against."
+    },
+    "target_url": {
+      "type": "string",
+      "description": "The origin the checks ran against: scheme, host, and a trailing slash. On a folded site, the host the www/bare redirect lands on."
+    },
+    "mcp_endpoint": {
+      "type": ["string", "null"],
+      "description": "The discovered MCP endpoint, or null when none was found."
+    },
+    "mcp_discovery": {
+      "type": "array",
+      "description": "The discovery trail: each well-known card or common-path probe attempted, and what it returned.",
+      "items": {
+        "$ref": "#/$defs/EvidenceItem"
+      }
+    },
+    "tool": {
+      "$ref": "#/$defs/ToolIdentity"
+    },
+    "site_hosts": {
+      "type": "array",
+      "description": "Present only when one of the bare and www. hosts redirects to the other: both hosts, bare first. Absent means no fold was recorded: the pair did not fold, or the scorecard predates the field. The audited site is every host listed here, or the target_url host alone.",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "audience": {
+      "type": "null",
+      "description": "Always null for a web target; the audience classifier is a CLI concept."
+    },
+    "audit_profile": {
+      "type": "null",
+      "description": "Always null for a web target; audit profiles are a CLI concept."
+    },
+    "site_type": {
+      "type": ["string", "null"],
+      "enum": ["content", "api", null],
+      "description": "The declared site type the run scoped to, or null when everything ran."
+    },
+    "public_listing": {
+      "type": "boolean",
+      "description": "The submitter's opt-in to the public board listing. Always false for a local run."
+    },
+    "vantage": {
+      "$ref": "#/$defs/Vantage"
+    },
+    "follow_declarations": {
+      "type": "boolean",
+      "description": "Whether the audit followed the hosts the target declares (an api-catalog anchor, an MCP server card's remotes) beyond the audited origin."
+    },
+    "declared_hosts": {
+      "type": "array",
+      "description": "The declared-hosts trail, one entry per declared URL: the host, the surface that declared it, and whether the audit admitted it. When declared_hosts_omitted is present, the trail leaves that many entries out. Assembled from target-supplied values, so a consumer treats it as untrusted text.",
+      "items": {
+        "$ref": "#/$defs/EvidenceItem"
+      }
+    },
+    "declared_hosts_omitted": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Present only when declared_hosts leaves entries out: how many declared entries it omits. An entry is a declared URL, so an omitted entry can be on a host the trail already lists. The trail keeps every followed entry, every entry a request was sent to, and every entry whose evidence names a reason, then the first five others. Absent means the trail lists every declared entry, or the scorecard predates the field."
+    },
+    "summary": {
+      "$ref": "#/$defs/StatusTally"
+    },
+    "coverage_summary": {
+      "$ref": "#/$defs/CoverageSummary"
+    },
+    "score_pct": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "The headline relative score. Equals score.relative."
+    },
+    "score": {
+      "$ref": "#/$defs/Score"
+    },
+    "categories": {
+      "type": "array",
+      "description": "Per-category passed/counted rollups in display order.",
+      "items": {
+        "$ref": "#/$defs/CategoryRollup"
+      }
+    },
+    "results": {
+      "type": "array",
+      "description": "One row per check, in registry order.",
+      "items": {
+        "$ref": "#/$defs/ResultRow"
+      }
+    }
+  },
+  "$defs": {
+    "EvidenceItem": {
+      "type": "object",
+      "description": "A handler's structured evidence row. Open: keys depend on the probe.",
+      "additionalProperties": true
+    },
+    "ToolIdentity": {
+      "type": "object",
+      "required": ["name", "url"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The site's name: the audited host, or the bare domain when site_hosts is present."
+        },
+        "url": {
+          "type": "string",
+          "description": "The site's URL. Equals target_url unless site_hosts is present and the checks ran at the www. host."
+        }
+      }
+    },
+    "StatusTally": {
+      "type": "object",
+      "description": "Tally of every check by its final status.",
+      "required": ["pass", "noncompliant", "broken", "absent", "n_a", "skip", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "pass": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "noncompliant": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "broken": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "absent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "n_a": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "error": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "CoverageLevel": {
+      "type": "object",
+      "required": ["total", "verified"],
+      "additionalProperties": false,
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Scored rows at this level (n_a, skip and error excluded)."
+        },
+        "verified": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Passing rows at this level."
+        }
+      }
+    },
+    "CoverageSummary": {
+      "type": "object",
+      "required": ["must", "should", "may"],
+      "additionalProperties": false,
+      "properties": {
+        "must": {
+          "$ref": "#/$defs/CoverageLevel"
+        },
+        "should": {
+          "$ref": "#/$defs/CoverageLevel"
+        },
+        "may": {
+          "$ref": "#/$defs/CoverageLevel"
+        }
+      }
+    },
+    "Score": {
+      "type": "object",
+      "description": "The two-score pair. relative is earned points over this site's applicable maximum; global is earned points over the whole registry's maximum.",
+      "required": ["relative", "global"],
+      "additionalProperties": false,
+      "properties": {
+        "relative": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "global": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
+    "CategoryRollup": {
+      "type": "object",
+      "required": ["id", "name", "passed", "counted"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Category slug."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name."
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "counted": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Scored rows in the category; a category of only n_a rows reads 0."
+        }
+      }
+    },
+    "ResultRow": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "category",
+        "group",
+        "layer",
+        "keyword",
+        "tier",
+        "principle",
+        "status",
+        "evidence",
+        "hosts"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The check id from the registry; also the remediation-catalog key."
+        },
+        "label": {
+          "type": "string",
+          "description": "Human-readable check title."
+        },
+        "category": {
+          "type": "string",
+          "description": "The visible category slug, one of categories[].id."
+        },
+        "group": {
+          "type": "string",
+          "description": "Mirrors principle."
+        },
+        "layer": {
+          "type": "string",
+          "enum": ["web"]
+        },
+        "keyword": {
+          "type": "string",
+          "enum": ["must", "should", "may"],
+          "description": "Derived from tier."
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["required", "recommended", "optional"]
+        },
+        "principle": {
+          "type": "string",
+          "pattern": "^P[1-8]$",
+          "description": "Internal principle tag, kept as data."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pass", "noncompliant", "broken", "absent", "n_a", "skip", "error"],
+          "description": "noncompliant: works but violates a spec detail. broken: present but invalid, priced below absent. absent: not there. n_a, skip and error are excluded from both scores."
+        },
+        "na_reason": {
+          "type": "string",
+          "enum": [
+            "antecedent-unmet",
+            "optional-absent",
+            "posture-consistent",
+            "auth-required",
+            "declared-host-blocked",
+            "declared-host-unreachable",
+            "declared-host-budget-exceeded",
+            "follow-disabled",
+            "reciprocity-refused"
+          ],
+          "description": "Present only on n_a rows that carry a reason."
+        },
+        "unprobed": {
+          "type": "boolean",
+          "const": true,
+          "description": "Present only when true: the row settled from an antecedent the audit observed rather than from its own request."
+        },
+        "advisory": {
+          "type": "string",
+          "enum": ["superseded", "representative-queries"],
+          "description": "Present only on a pass row that passed short of what a spec recommends. superseded marks a server card in the SEP-1649 shape, which earns full credit while SEP-2127 is the shape to publish, or an ARD manifest found only at the legacy location /.well-known/ai-catalog.json, while /.well-known/ard.json is where to publish it. representative-queries marks an ARD manifest with an entry that does not carry 2 to 5 representativeQueries, which ARD v0.91 recommends."
+        },
+        "evidence": {
+          "type": ["string", "null"],
+          "description": "A compact summary of what the probe observed. A list the target supplied names its first five items, then `and <n> more`; a value the target supplied is cut at 200 UTF-16 units, with `...` after the cut. Assembled from target-supplied values, so a consumer treats it as untrusted text."
+        },
+        "hosts": {
+          "type": "array",
+          "description": "The distinct hosts the row's evidence was requested from, in evidence order; empty when no request counted.",
+          "items": {
+            "$ref": "#/$defs/RowHost"
+          }
+        },
+        "host": {
+          "type": "string",
+          "description": "Present only when hosts holds exactly one entry, holding that entry's host."
+        }
+      }
+    },
+    "RowHost": {
+      "type": "object",
+      "required": ["host"],
+      "additionalProperties": false,
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "The WHATWG host, port kept."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pass", "noncompliant", "broken", "absent", "n_a", "skip", "error"],
+          "description": "On a row over several targets, this host's own outcome."
+        },
+        "na_reason": {
+          "type": "string",
+          "enum": [
+            "antecedent-unmet",
+            "optional-absent",
+            "posture-consistent",
+            "auth-required",
+            "declared-host-blocked",
+            "declared-host-unreachable",
+            "declared-host-budget-exceeded",
+            "follow-disabled",
+            "reciprocity-refused"
+          ],
+          "description": "Why this host's outcome is n_a."
+        }
+      }
+    },
+    "Vantage": {
+      "type": "object",
+      "required": ["network", "credentialed"],
+      "additionalProperties": false,
+      "description": "Where the audit ran and whether it presented a credential: a score covers what an agent at that vantage can verify.",
+      "properties": {
+        "network": {
+          "type": "string",
+          "enum": ["public", "local"]
+        },
+        "credentialed": {
+          "type": "boolean",
+          "description": "A request of this run carried the token. A token the run held and did not send reads false."
+        }
+      }
+    }
+  }
+}

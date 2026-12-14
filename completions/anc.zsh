@@ -16,10 +16,10 @@ _anc() {
     local context curcontext="$curcontext" state line
     _arguments "${_arguments_options[@]}" : \
 '--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
-'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '--examples[Print a curated examples block and exit. Pairs with \`--output json\` (or \`--json\`) so structured-output consumers can fetch the examples without parsing the full \`--help\` body]' \
 '--json[Emit JSON output. Short alias for \`--output json\` on subcommands that support it. Per the agent-native convention (\`p2-should-json-aliases\`), the short form works alongside the canonical \`--output\` enum]' \
 '--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
@@ -52,10 +52,10 @@ diagnostic-only\:"Diagnostic tools (nvidia-smi, vmstat). No write operations, so
 '--binary[Run only behavioral audits (skip source analysis). To choose which binary a directory grades, use --bin]' \
 '--source[Run only source audits (skip behavioral)]' \
 '--include-tests[Include test code in source analysis]' \
-'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '--examples[Print a curated examples block and exit. Pairs with \`--output json\` (or \`--json\`) so structured-output consumers can fetch the examples without parsing the full \`--help\` body]' \
 '--json[Emit JSON output. Short alias for \`--output json\` on subcommands that support it. Per the agent-native convention (\`p2-should-json-aliases\`), the short form works alongside the canonical \`--output\` enum]' \
 '--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
@@ -64,13 +64,38 @@ diagnostic-only\:"Diagnostic tools (nvidia-smi, vmstat). No write operations, so
 '::path -- Path to project directory or binary:_files' \
 && ret=0
 ;;
+(web)
+_arguments "${_arguments_options[@]}" : \
+'--site-type=[Score only the checks that apply to this kind of site. Omitted, every check applies, matching the hosted auditor'\''s default]:KIND:((content\:"A documentation or content site"
+api\:"An API"))' \
+'--check=[Report one check by id and exit with that row'\''s code. Run \`anc emit web-checks\` for the full list of ids]:ID:_default' \
+'*--ca-cert=[Also trust the root certificates in this PEM file, for any target. Repeat for several files. A local or private target already trusts the OS trust store; a public target trusts the bundled Mozilla roots. Chain and hostname checks always run]:FILE:_files' \
+'--token-host=[The URL host a token on stdin belongs to\: a hostname with an optional port, such as \`mcp.example.com\` or \`localhost\:8787\`, with no scheme, path, query, or userinfo. No port means 443. The token goes only to an MCP endpoint of record on exactly this host, and a declared host has to confirm the endpoint first. It does not bind \`ANC_WEB_TOKEN\`, which \`ANC_WEB_TOKEN_HOST\` binds; given beside that variable, it must name the same host]:HOST:_default' \
+'--output=[Output format]:OUTPUT:(text json)' \
+'--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
+'--external-dns[Let the DNS-over-HTTPS checks query public resolvers even when the target is not known to be public. Without it those rows report \`n_a\` rather than sending the target'\''s hostname to a third party. It and \`--no-external-dns\` override each other, and the last one wins]' \
+'--no-external-dns[Withhold the DNS-over-HTTPS checks for any target, so anc sends the target'\''s hostname to no public DNS-over-HTTPS resolver. Those rows report \`n_a\`. The system resolver still looks the name up to connect. It also withholds the anc.dev contract read. Use it for an internal host on a routable address, which reads as public. It and \`--external-dns\` override each other, and the last one wins]' \
+'--no-follow[Leave unrequested every host the target'\''s discovery documents declare. Rows that depend on a declared host report \`n_a\` (\`follow-disabled\`), and the scorecard records \`follow_declarations\: false\`. The target'\''s \`www.\` or bare sibling is still asked for its root, and the two still audit as one site when one redirects to the other and the sibling resolves to the target'\''s address class]' \
+'--token-stdin[Read a bearer token for the audited MCP endpoint from the first line of stdin, in place of \`ANC_WEB_TOKEN\`. The token goes only to that endpoint'\''s handshake and session requests, and only when \`--token-host\` names its host]' \
+'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--examples[Print a curated examples block and exit. Pairs with \`--output json\` (or \`--json\`) so structured-output consumers can fetch the examples without parsing the full \`--help\` body]' \
+'--json[Emit JSON output. Short alias for \`--output json\` on subcommands that support it. Per the agent-native convention (\`p2-should-json-aliases\`), the short form works alongside the canonical \`--output\` enum]' \
+'--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':target -- Target URL or host. A scheme-less target defaults to https, localhost included\: every run sends HTTPS only, and an http\:// target ends unreachable before any request goes out:_urls' \
+&& ret=0
+;;
 (completions)
 _arguments "${_arguments_options[@]}" : \
 '--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
-'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '--examples[Print a curated examples block and exit. Pairs with \`--output json\` (or \`--json\`) so structured-output consumers can fetch the examples without parsing the full \`--help\` body]' \
 '--json[Emit JSON output. Short alias for \`--output json\` on subcommands that support it. Per the agent-native convention (\`p2-should-json-aliases\`), the short form works alongside the canonical \`--output\` enum]' \
 '--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
@@ -82,10 +107,10 @@ _arguments "${_arguments_options[@]}" : \
 (emit)
 _arguments "${_arguments_options[@]}" : \
 '--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
-'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '--examples[Print a curated examples block and exit. Pairs with \`--output json\` (or \`--json\`) so structured-output consumers can fetch the examples without parsing the full \`--help\` body]' \
 '--json[Emit JSON output. Short alias for \`--output json\` on subcommands that support it. Per the agent-native convention (\`p2-should-json-aliases\`), the short form works alongside the canonical \`--output\` enum]' \
 '--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
@@ -107,10 +132,10 @@ _arguments "${_arguments_options[@]}" : \
 '--json-out=[Path for the JSON artifact. Defaults to \`coverage/matrix.json\`]:PATH:_files' \
 '--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
 '--check[Exit non-zero when committed artifacts differ from rendered output. CI drift guard]' \
-'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '--examples[Print a curated examples block and exit. Pairs with \`--output json\` (or \`--json\`) so structured-output consumers can fetch the examples without parsing the full \`--help\` body]' \
 '--json[Emit JSON output. Short alias for \`--output json\` on subcommands that support it. Per the agent-native convention (\`p2-should-json-aliases\`), the short form works alongside the canonical \`--output\` enum]' \
 '--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
@@ -121,10 +146,52 @@ _arguments "${_arguments_options[@]}" : \
 (schema)
 _arguments "${_arguments_options[@]}" : \
 '--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
-'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--examples[Print a curated examples block and exit. Pairs with \`--output json\` (or \`--json\`) so structured-output consumers can fetch the examples without parsing the full \`--help\` body]' \
+'--json[Emit JSON output. Short alias for \`--output json\` on subcommands that support it. Per the agent-native convention (\`p2-should-json-aliases\`), the short form works alongside the canonical \`--output\` enum]' \
+'--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(web-checks)
+_arguments "${_arguments_options[@]}" : \
+'--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
+'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--examples[Print a curated examples block and exit. Pairs with \`--output json\` (or \`--json\`) so structured-output consumers can fetch the examples without parsing the full \`--help\` body]' \
+'--json[Emit JSON output. Short alias for \`--output json\` on subcommands that support it. Per the agent-native convention (\`p2-should-json-aliases\`), the short form works alongside the canonical \`--output\` enum]' \
+'--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(web-schema)
+_arguments "${_arguments_options[@]}" : \
+'--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
+'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--examples[Print a curated examples block and exit. Pairs with \`--output json\` (or \`--json\`) so structured-output consumers can fetch the examples without parsing the full \`--help\` body]' \
+'--json[Emit JSON output. Short alias for \`--output json\` on subcommands that support it. Per the agent-native convention (\`p2-should-json-aliases\`), the short form works alongside the canonical \`--output\` enum]' \
+'--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(web-remediation)
+_arguments "${_arguments_options[@]}" : \
+'--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
+'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '--examples[Print a curated examples block and exit. Pairs with \`--output json\` (or \`--json\`) so structured-output consumers can fetch the examples without parsing the full \`--help\` body]' \
 '--json[Emit JSON output. Short alias for \`--output json\` on subcommands that support it. Per the agent-native convention (\`p2-should-json-aliases\`), the short form works alongside the canonical \`--output\` enum]' \
 '--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
@@ -152,6 +219,18 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(web-checks)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(web-schema)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(web-remediation)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (help)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -167,10 +246,10 @@ esac
 (skill)
 _arguments "${_arguments_options[@]}" : \
 '--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
-'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '--examples[Print a curated examples block and exit. Pairs with \`--output json\` (or \`--json\`) so structured-output consumers can fetch the examples without parsing the full \`--help\` body]' \
 '--json[Emit JSON output. Short alias for \`--output json\` on subcommands that support it. Per the agent-native convention (\`p2-should-json-aliases\`), the short form works alongside the canonical \`--output\` enum]' \
 '--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
@@ -191,17 +270,17 @@ _arguments "${_arguments_options[@]}" : \
 '--output=[Output format for the result envelope]:OUTPUT:(text json)' \
 '--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
 '()--all[Install into every known host in one invocation]' \
-'--dry-run[Read the package record and print the install command, writing nothing. Captures cleanly via \`eval \$(anc skill install --dry-run <host>)\`]' \
-'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--dry-run[Read the package record, check that the install could write where it goes, and print the install command, writing nothing. Captures cleanly via \`eval \$(anc skill install --dry-run <host>)\`]' \
+'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '--examples[Print a curated examples block and exit. Pairs with \`--output json\` (or \`--json\`) so structured-output consumers can fetch the examples without parsing the full \`--help\` body]' \
 '--json[Emit JSON output. Short alias for \`--output json\` on subcommands that support it. Per the agent-native convention (\`p2-should-json-aliases\`), the short form works alongside the canonical \`--output\` enum]' \
 '--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
-'::host -- Target host (claude_code, codex, cursor, opencode). Required unless `--all` is set:(claude_code codex cursor factory kiro opencode)' \
+'::host -- Target host. Required unless `--all` is set:(claude_code codex cursor factory kiro opencode)' \
 && ret=0
 ;;
 (update)
@@ -209,11 +288,11 @@ _arguments "${_arguments_options[@]}" : \
 '--output=[Output format for the result envelope]:OUTPUT:(text json)' \
 '--color=[Color control for text output. \`auto\` (default) emits ANSI styling when stdout is a terminal and \`NO_COLOR\` is unset. \`always\` forces styling on; \`never\` strips it. Honors the \`NO_COLOR\` environment variable in \`auto\` mode (<https\://no-color.org/>)]:WHEN:(auto always never)' \
 '()--all[Refresh every known host in one invocation]' \
-'--dry-run[Read the package record and print the update command, writing nothing]' \
-'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
-'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Mutually exclusive with \`--quiet\`; the last flag on the command line wins when both appear. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--dry-run[Read the package record, check that the update could write where it goes, and print the update command, writing nothing]' \
+'-q[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'--quiet[Suppress non-essential output. Default\: false (warnings and progress notes are written to stderr). Cannot be combined with \`--verbose\`, and overrides \`AGENTNATIVE_VERBOSE\`. \`AGENTNATIVE_QUIET\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)-v[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
+'(-q --quiet)--verbose[Escalate diagnostic detail. \`-v\` is shorthand for \`--verbose\`. Cannot be combined with \`--quiet\`, and overrides \`AGENTNATIVE_QUIET\`. \`AGENTNATIVE_VERBOSE\` turns it on for any value but \`0\`, \`false\`, \`no\`, \`off\`, or empty]' \
 '--examples[Print a curated examples block and exit. Pairs with \`--output json\` (or \`--json\`) so structured-output consumers can fetch the examples without parsing the full \`--help\` body]' \
 '--json[Emit JSON output. Short alias for \`--output json\` on subcommands that support it. Per the agent-native convention (\`p2-should-json-aliases\`), the short form works alongside the canonical \`--output\` enum]' \
 '--raw[Strip section headers, evidence lines, summary line, and badge hint — emit only \`id<TAB>status\` per audit. Pipe-safe for grep, awk, and downstream tooling that wants the raw verdict stream without prose. Ignored in \`--output json\` mode]' \
@@ -270,6 +349,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(web)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (completions)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -291,6 +374,18 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (schema)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(web-checks)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(web-schema)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(web-remediation)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -339,6 +434,7 @@ esac
 _anc_commands() {
     local commands; commands=(
 'audit:Audit a CLI project or binary for agent-readiness' \
+'web:Audit a website for agent-readiness' \
 'completions:Generate shell completions' \
 'emit:Render build artifacts (coverage matrix, scorecard schema)' \
 'skill:Install or manage the agentnative skill bundle' \
@@ -361,6 +457,9 @@ _anc__subcmd__emit_commands() {
     local commands; commands=(
 'coverage-matrix:Render the spec coverage matrix (registry → audits → artifact)' \
 'schema:Print the scorecard JSON Schema (draft 2020-12) to stdout' \
+'web-checks:Print the compiled web-audit check registry as JSON' \
+'web-schema:Print the web-scorecard JSON Schema (draft 2020-12) to stdout' \
+'web-remediation:Print the web-audit fix catalog as JSON' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'anc emit commands' commands "$@"
@@ -375,6 +474,9 @@ _anc__subcmd__emit__subcmd__help_commands() {
     local commands; commands=(
 'coverage-matrix:Render the spec coverage matrix (registry → audits → artifact)' \
 'schema:Print the scorecard JSON Schema (draft 2020-12) to stdout' \
+'web-checks:Print the compiled web-audit check registry as JSON' \
+'web-schema:Print the web-scorecard JSON Schema (draft 2020-12) to stdout' \
+'web-remediation:Print the web-audit fix catalog as JSON' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'anc emit help commands' commands "$@"
@@ -394,15 +496,46 @@ _anc__subcmd__emit__subcmd__help__subcmd__schema_commands() {
     local commands; commands=()
     _describe -t commands 'anc emit help schema commands' commands "$@"
 }
+(( $+functions[_anc__subcmd__emit__subcmd__help__subcmd__web-checks_commands] )) ||
+_anc__subcmd__emit__subcmd__help__subcmd__web-checks_commands() {
+    local commands; commands=()
+    _describe -t commands 'anc emit help web-checks commands' commands "$@"
+}
+(( $+functions[_anc__subcmd__emit__subcmd__help__subcmd__web-remediation_commands] )) ||
+_anc__subcmd__emit__subcmd__help__subcmd__web-remediation_commands() {
+    local commands; commands=()
+    _describe -t commands 'anc emit help web-remediation commands' commands "$@"
+}
+(( $+functions[_anc__subcmd__emit__subcmd__help__subcmd__web-schema_commands] )) ||
+_anc__subcmd__emit__subcmd__help__subcmd__web-schema_commands() {
+    local commands; commands=()
+    _describe -t commands 'anc emit help web-schema commands' commands "$@"
+}
 (( $+functions[_anc__subcmd__emit__subcmd__schema_commands] )) ||
 _anc__subcmd__emit__subcmd__schema_commands() {
     local commands; commands=()
     _describe -t commands 'anc emit schema commands' commands "$@"
 }
+(( $+functions[_anc__subcmd__emit__subcmd__web-checks_commands] )) ||
+_anc__subcmd__emit__subcmd__web-checks_commands() {
+    local commands; commands=()
+    _describe -t commands 'anc emit web-checks commands' commands "$@"
+}
+(( $+functions[_anc__subcmd__emit__subcmd__web-remediation_commands] )) ||
+_anc__subcmd__emit__subcmd__web-remediation_commands() {
+    local commands; commands=()
+    _describe -t commands 'anc emit web-remediation commands' commands "$@"
+}
+(( $+functions[_anc__subcmd__emit__subcmd__web-schema_commands] )) ||
+_anc__subcmd__emit__subcmd__web-schema_commands() {
+    local commands; commands=()
+    _describe -t commands 'anc emit web-schema commands' commands "$@"
+}
 (( $+functions[_anc__subcmd__help_commands] )) ||
 _anc__subcmd__help_commands() {
     local commands; commands=(
 'audit:Audit a CLI project or binary for agent-readiness' \
+'web:Audit a website for agent-readiness' \
 'completions:Generate shell completions' \
 'emit:Render build artifacts (coverage matrix, scorecard schema)' \
 'skill:Install or manage the agentnative skill bundle' \
@@ -425,6 +558,9 @@ _anc__subcmd__help__subcmd__emit_commands() {
     local commands; commands=(
 'coverage-matrix:Render the spec coverage matrix (registry → audits → artifact)' \
 'schema:Print the scorecard JSON Schema (draft 2020-12) to stdout' \
+'web-checks:Print the compiled web-audit check registry as JSON' \
+'web-schema:Print the web-scorecard JSON Schema (draft 2020-12) to stdout' \
+'web-remediation:Print the web-audit fix catalog as JSON' \
     )
     _describe -t commands 'anc help emit commands' commands "$@"
 }
@@ -437,6 +573,21 @@ _anc__subcmd__help__subcmd__emit__subcmd__coverage-matrix_commands() {
 _anc__subcmd__help__subcmd__emit__subcmd__schema_commands() {
     local commands; commands=()
     _describe -t commands 'anc help emit schema commands' commands "$@"
+}
+(( $+functions[_anc__subcmd__help__subcmd__emit__subcmd__web-checks_commands] )) ||
+_anc__subcmd__help__subcmd__emit__subcmd__web-checks_commands() {
+    local commands; commands=()
+    _describe -t commands 'anc help emit web-checks commands' commands "$@"
+}
+(( $+functions[_anc__subcmd__help__subcmd__emit__subcmd__web-remediation_commands] )) ||
+_anc__subcmd__help__subcmd__emit__subcmd__web-remediation_commands() {
+    local commands; commands=()
+    _describe -t commands 'anc help emit web-remediation commands' commands "$@"
+}
+(( $+functions[_anc__subcmd__help__subcmd__emit__subcmd__web-schema_commands] )) ||
+_anc__subcmd__help__subcmd__emit__subcmd__web-schema_commands() {
+    local commands; commands=()
+    _describe -t commands 'anc help emit web-schema commands' commands "$@"
 }
 (( $+functions[_anc__subcmd__help__subcmd__help_commands] )) ||
 _anc__subcmd__help__subcmd__help_commands() {
@@ -460,6 +611,11 @@ _anc__subcmd__help__subcmd__skill__subcmd__install_commands() {
 _anc__subcmd__help__subcmd__skill__subcmd__update_commands() {
     local commands; commands=()
     _describe -t commands 'anc help skill update commands' commands "$@"
+}
+(( $+functions[_anc__subcmd__help__subcmd__web_commands] )) ||
+_anc__subcmd__help__subcmd__web_commands() {
+    local commands; commands=()
+    _describe -t commands 'anc help web commands' commands "$@"
 }
 (( $+functions[_anc__subcmd__skill_commands] )) ||
 _anc__subcmd__skill_commands() {
@@ -503,6 +659,11 @@ _anc__subcmd__skill__subcmd__install_commands() {
 _anc__subcmd__skill__subcmd__update_commands() {
     local commands; commands=()
     _describe -t commands 'anc skill update commands' commands "$@"
+}
+(( $+functions[_anc__subcmd__web_commands] )) ||
+_anc__subcmd__web_commands() {
+    local commands; commands=()
+    _describe -t commands 'anc web commands' commands "$@"
 }
 
 if [ "$funcstack[1]" = "_anc" ]; then

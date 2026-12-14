@@ -151,6 +151,9 @@ fn covers(&self) -> &'static [&'static str] {
 The drift detector (`dangling_cover_ids` in `src/principles/matrix.rs`) fails the build if any ID returned by `covers()`
 is missing from the registry, so typos surface at test time, not at render time.
 
+An audit whose covered rows can disagree gives a differing row its own status in `AuditResult.row_statuses`, keyed by
+one of its `covers()` ids; a debug assertion in `fan_out_per_row` (`src/scorecard/mod.rs`) fails on any other key.
+
 ## Coverage Matrix Artifact Lifecycle
 
 `anc emit coverage-matrix` emits two committed artifacts:
@@ -162,7 +165,7 @@ is missing from the registry, so typos surface at test time, not at render time.
 
 Both files are tracked in git, not `.gitignore`d. `anc emit coverage-matrix --check` exits non-zero when the committed
 artifacts disagree with the current registry + `covers()` declarations. The integration test
-`test_generate_coverage_matrix_drift_check_passes_on_committed_artifacts` mirrors this behavior so CI catches drift from
+`test_emit_coverage_matrix_drift_check_passes_on_committed_artifacts` mirrors this behavior so CI catches drift from
 either source.
 
 Regenerate whenever you add a requirement, change an audit's `covers()`, or rename an audit ID. The regeneration is a
@@ -190,7 +193,8 @@ Cumulative history:
 - `0.5`: `badge` block surfacing agent-native badge eligibility, embed snippet, and badge/scorecard URLs derived from
   the live run.
 - `0.6`: 7-status taxonomy (`opt_out` and `n_a` added to `status`), matching counters in `summary`, `tier` on each
-  result, one result per requirement row instead of per-`audit_id`, antecedent propagation for conditional rows.
+  result, one result per requirement row instead of per-`audit_id` (an audit that covers no requirement keeps one row
+  under its own id), antecedent propagation for conditional rows.
 - `0.7`: reserved bump for the role-based JSON-error-envelope validator reframe (PR #79). Shape unchanged from `0.6`.
 - `0.8`: optional `using_domain_verbs: bool` and `domain_match_count: usize` on each result row, populated when
   `p6-standard-names` Passes via per-CLI `.anc.toml [p6] domain_verbs` recognition; Pass evidence string is populated
@@ -354,8 +358,8 @@ read; `--proto` and `--proto-redir` set to `=https` (or `=http` for a loopback U
 redirect exits 47 where `--fail` alone would exit 0 on a 3xx; `--fail`; `--globoff`, so a URL is one request;
 `--silent --show-error`; `--max-filesize` (the record's 1 MiB cap, or the record's `size` for the archive); and
 `--max-time 60`. The user's proxy variables stay in the environment. A missing `curl` is `curl-not-found`. `SHA-256` is
-`sha2`, gunzip is `flate2`'s Rust backend, and the tar reader is in-process, so the default build carries no TLS stack
-and no C dependency.
+`sha2`, gunzip is `flate2`'s Rust backend, and the tar reader is in-process, so the skill verbs add no TLS stack and
+no C dependency of their own.
 
 **The record rules** (`record.rs`): `name` is `agent-native-cli`; `version` uses `[A-Za-z0-9.+-]`; `source.type` is
 `archive`; `source.digest` is `sha256:` and 64 lowercase hex digits; `source.size` is 1 to 16 MiB; and `source.url` is
@@ -383,11 +387,31 @@ the same URL rules as the record's archive URL: `https://`, or loopback `http://
 `tests/skill_install.rs::hosted` runs against a loopback server in the debug profile only.
 
 **Envelope.** `skill-install` and `skill-update` envelopes carry `url`, `digest`, and `version` once the record was read
-and accepted. `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`. The reasons are
-`destination-not-empty`, `destination-is-file`, `home-not-set`, `curl-not-found`, `record-unreadable`, `record-invalid`,
-`download-failed`, `digest-mismatch`, and `package-invalid`. The dry-run `command` is `anc skill <verb> <host>`, and
-`would_succeed` covers both the record and the destination. `--all` makes one record request and one archive request for
-every host.
+and accepted. `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`, and `1`, the status
+`anc` exits with, on `write-failed`. The reasons are `destination-not-empty`, `destination-is-file`, `home-not-set`,
+`curl-not-found`, `record-unreadable`, `record-invalid`, `download-failed`, `digest-mismatch`, `package-invalid`, and
+`write-failed`: a write beside the destination that failed (`stage::WriteError`), whether creating the directory the
+destination goes in, creating the download file, writing the staging directory, or the swap. Its envelope names the
+`path` the write was creating or moving, or on a dry run the directory the write would be in. `place` creates the
+directory the destination goes in for each host before it reads the package `--all` shares, and a download file that
+could not be created, or that `curl` could not write (exit 23), is not kept, so each host reports its own write. Every
+error envelope carries a `message` and a `next_step` (`json_error::NextStep`)
+whose `command` is `anc skill <verb> <host>` for the host that failed, with `--dry-run` on a dry run and without
+`--output` or `--all`. Its `action` is `retry` on `record-unreadable` and `download-failed` when `curl`'s exit is one a
+later run can clear (`CURL_TRANSIENT`), `report-issue` on `record-invalid`, `digest-mismatch`, `package-invalid`, and a
+refused redirect (exit 47), and `fix-environment` on every other reason and `curl` exit. A success carries neither. An
+I/O failure that is not such a write, such as reading the destination or the download, is an `AppError`: exit 2, with an
+`app-error` envelope on stderr under `--output json` whose `next_step` is `fix-environment` with that same `command`,
+for one host and under `--all` alike. `report_host_error` adds `host`, and `path` when `AppError::path` names one: the
+absolute path the destination check was reading, which is the link's target once `check_destination` has resolved a
+link. In text mode its `error:` line names the host when the run covers several hosts. `DestReadFailed`'s message ends
+with what to do. The dry-run `command`
+is `anc skill <verb> <host>`, and `would_succeed` covers
+the record, what the destination holds, and whether the directories the install writes in can be written:
+`stage::check_writes` asks `faccessat(AT_EACCESS)` on unix and checks only that each is a directory on Windows, and
+writes nothing. A directory it cannot write in is `write-failed`, with the live run's message. Free space and quota are
+not covered. `--all` makes one record request and one archive request for every host, and
+another archive request only after a host whose directory could not take the download.
 
 **Rules for changes touching skill install:**
 
@@ -410,8 +434,10 @@ agentnative. Three rules guard the probe:
 1. **Bare invocation prints help** (`cli.rs`): `arg_required_else_help = true` means children spawned with no args get
    instant help output instead of running `audit .`. This is also correct CLI behavior (P1 principle).
 2. **Safe probing only** (`json_output.rs`): Subcommands are probed with `--help`/`--version` suffixes only, never bare.
-   Bare `subcmd --output json` is unsafe for any CLI with side-effecting subcommands. The one call outside those
-   suffixes is a `.anc.toml [p2] json_probe`: `run_declared_probe` runs the declared arguments exactly as written,
+   Bare `subcmd --output json` is unsafe for any CLI with side-effecting subcommands. A command path two levels deep is
+   probed with `--help` alone (`validate_json_output`, `SAFE_SUFFIXES[..1]`), because `--version` is safe only where the
+   command defines it, and a parser that skips options it does not know would run the command. The one call outside
+   those suffixes is a `.anc.toml [p2] json_probe`: `run_declared_probe` runs the declared arguments exactly as written,
    through the same `BinaryRunner` (no shell, timeout, closed stdin), because the tool's repository or the operator
    chose them. An empty declaration declares nothing, so the bare invocation never runs. The JSON error audits' bad-flag
    probe of a subcommand ends in `--help` (`error_probe.rs`): a parser that rejects unknown flags stops at the bad flag,
@@ -435,10 +461,14 @@ agentnative. Three rules guard the probe:
 **Tests that audit this repository** go through `self_audit` in `tests/common/self_audit.rs`. A probe never audits: one
 `anc audit .` runs its probes one at a time, each `--help`, `-h`, `--version`, `-V`, the bad flag, or bare. The cost is
 the source layer, about 7 CPU-seconds per audit in a debug build, and libtest runs one test per core. `self_audit` runs
-each distinct invocation once per test binary, with `AGENTNATIVE_JOBS=1` so the source layer reads on one thread, and
-holds one of `SLOTS` (4) lock files in the system temp directory while it runs, so audits of this repository run four at
-a time across every test run on the machine. `tests/self_audit_guard.rs` fails on a spawn that passes `"."` from the
-package root without it.
+each distinct invocation once per test binary under `cargo test`, sharing the result in memory, and once per run under
+cargo-nextest, which CI uses and which starts a process per test: the first process to ask writes the result to
+`anc-test-self-audits/<NEXTEST_RUN_ID>/` in the system temp directory, in a file named by a hash of the arguments and
+the `anc` binary's path, size, and modification time, so no other build and no later run reads it, and the run's other
+processes wait on a lock beside it and read it. Each audit runs with `AGENTNATIVE_JOBS=1` so the source layer reads on
+one thread, and holds one of `SLOTS` (4) lock files in the system temp directory while it runs, so audits of this
+repository run four at a time across every test run on the machine. `tests/self_audit_guard.rs` fails on a spawn that
+passes `"."` from the package root without it.
 
 ## CI and Quality
 
@@ -449,13 +479,13 @@ manifest is the toolchain's "lockfile"). Bumping the toolchain is a reviewed PR 
 runtime `rustup update` anywhere. Policy: bump only after a new stable has aged ≥7 days (supply-chain quarantine).
 
 **Hooks:** both hooks source `scripts/hooks/_lib.sh` (github-repo-setup's hook library) and report every failing step,
-not just the first. `scripts/hooks/pre-push` mirrors CI: fmt, clippy with `-Dwarnings`, test and docs, MSRV, cargo-deny,
-shellcheck, shfmt, actionlint, workflow concurrency namespacing, the libc `#[cfg(unix)]` scan, and the Windows
-cross-clippy. It skips the cargo steps when the pushed range changes no cargo input, by `scripts/cargo-inputs.sh`, the
-classifier CI's `scope` job runs. `scripts/hooks/pre-commit` checks only the staged files: `cargo fmt` when a `.rs` file
-is staged, shellcheck, shfmt, actionlint, and markdownlint over the staged blobs, so the canonical config's `fix: true`
-never rewrites a file mid-commit. Tracked in git and activated via `core.hooksPath`. After cloning, run:
-`git config core.hooksPath scripts/hooks`
+not just the first. `scripts/hooks/pre-push` mirrors CI: fmt, clippy with `-Dwarnings`, test and docs for the default
+build and `--no-default-features`, MSRV, cargo-deny, shellcheck, shfmt, actionlint, workflow concurrency namespacing,
+the libc `#[cfg(unix)]` scan, and the Windows cross-clippy (both builds). It skips the cargo steps when the pushed range
+changes no cargo input, by `scripts/cargo-inputs.sh`, the classifier CI's `scope` job runs. `scripts/hooks/pre-commit`
+checks only the staged files: `cargo fmt` when a `.rs` file is staged, shellcheck, shfmt, actionlint, and markdownlint
+over the staged blobs, so the canonical config's `fix: true` never rewrites a file mid-commit. Tracked in git and
+activated via `core.hooksPath`. After cloning, run: `git config core.hooksPath scripts/hooks`
 
 **Windows compatibility:** Only `libc` belongs in `[target.'cfg(unix)'.dependencies]`. All SIGPIPE/signal code must be
 inside `#[cfg(unix)]` blocks. The pre-push hook checks this statically.

@@ -22,9 +22,17 @@ pub(crate) struct Meaning {
     /// definition this meaning (`-n, --lines` for a limit).
     pub long_names: &'static [&'static str],
     /// Words and phrases that name the meaning in a description, matched
-    /// as whole words and without case.
+    /// as whole words and without case. A [`GAP`] in a phrase matches up to
+    /// two words, so only a meaning whose phrases hold one reads past
+    /// consecutive words.
     pub words: &'static [&'static str],
 }
+
+/// Marks where a phrase lets up to [`GAP_WORDS`] words in: `print … version`
+/// matches "print the current version".
+pub(crate) const GAP: char = '…';
+
+const GAP_WORDS: usize = 2;
 
 impl Meaning {
     /// Whether `flag`'s definition means this, given the audit's accepted
@@ -146,16 +154,29 @@ pub(crate) fn first_sentence(definition: &str) -> Cow<'_, str> {
     }
 }
 
-/// Whether `text` holds any of `phrases` as whole words, without case.
+/// Whether `text` holds any of `phrases` as whole words, without case, with
+/// up to [`GAP_WORDS`] words where a phrase has a [`GAP`].
 pub(crate) fn names_any(text: &str, phrases: &[&str]) -> bool {
     let said = words(text);
     phrases.iter().any(|phrase| {
-        let wanted = words(phrase);
-        !wanted.is_empty()
-            && said
-                .windows(wanted.len())
-                .any(|run| run == wanted.as_slice())
+        let parts: Vec<Vec<String>> = phrase.split(GAP).map(words).collect();
+        !parts.iter().any(Vec::is_empty)
+            && (0..said.len()).any(|start| starts_with_parts(&said[start..], &parts))
     })
+}
+
+/// Whether `said` opens with `parts` in order, each part after the first
+/// following the one before it within [`GAP_WORDS`] words.
+fn starts_with_parts(said: &[String], parts: &[Vec<String>]) -> bool {
+    let Some((part, rest)) = parts.split_first() else {
+        return true;
+    };
+    said.starts_with(part)
+        && (rest.is_empty()
+            || (0..=GAP_WORDS).any(|gap| {
+                said.get(part.len() + gap..)
+                    .is_some_and(|after| starts_with_parts(after, rest))
+            }))
 }
 
 fn words(text: &str) -> Vec<String> {
@@ -220,6 +241,29 @@ mod tests {
             found("Options:\n  -v    Set the log-level.\n").as_deref(),
             Some("-v")
         );
+    }
+
+    /// A meaning whose phrases hold no gap matches as it always has: only
+    /// consecutive words.
+    #[test]
+    fn a_phrase_without_a_gap_still_needs_consecutive_words() {
+        assert_eq!(
+            found("Options:\n  -v <N>    Set the log output level.\n"),
+            None
+        );
+        assert!(!names_any("Set the log output level.", MEANING.words));
+        assert!(names_any("Set the log level.", MEANING.words));
+    }
+
+    #[test]
+    fn a_gap_lets_in_up_to_two_words() {
+        let phrases = &["print … version"];
+        assert!(names_any("Print version", phrases));
+        assert!(names_any("Print the version", phrases));
+        assert!(names_any("Print the current version", phrases));
+        assert!(!names_any("Print the very current version", phrases));
+        assert!(!names_any("version, then print", phrases));
+        assert!(!names_any("Print the versions", phrases));
     }
 
     #[test]

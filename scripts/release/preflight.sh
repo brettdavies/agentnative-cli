@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.11.03 (generic)
+# Canonical version: 2026.12.11 (generic)
 #
 # Run release preflight gates against the current checkout.
 #
@@ -10,8 +10,10 @@
 #   drift         Branch drift: what main carries that dev never received (delegated to drift.sh)
 #   surface       Establish surface: commits + diff vs last tag, breaking markers
 #   smoke         Real-CLI grading over every documented profile (delegated to smoke.sh)
+#   surface-smoke Delegated to surface-smoke.sh: the deployed staging URL, else the local server
 #   mechanics     Release mechanics sanity (version, lockfile, advisories, toolchain age, leak check,
-#                 unguarded docs added to main, diff-B vs origin/dev)
+#                 unguarded docs added to main, diff-B vs the commit a site's verified deploy
+#                 stamp names, else origin/dev)
 #   changelog-sections
 #                 No PR this release carries leaves its changelog entry to its title for want
 #                 of a ## Changelog section (generate-changelog.py --audit-sections)
@@ -32,6 +34,10 @@
 # Environment:
 #   CHANGELOG_PR_BASE   Branch whose merged PRs changelog-sections reads (default: dev, or main
 #                       when origin/dev does not exist)
+#   CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET
+#                       Access service token for a gated staging host. Set both for the one command;
+#                       the script restarts without them in its environment, so no child can read
+#                       them, and hands them to the surface smoke alone, on a pipe
 #
 # Exit codes:
 #   0 = all gates passed (or skipped with reason)
@@ -51,13 +57,29 @@
 
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-readonly REPO_ROOT
-
 # Shared output helpers, gate counters, dependency checks, 1Password helper,
-# SMOKE_HOME cleanup. Same _lib.sh as postflight.sh and surface-smoke.sh.
+# SMOKE_HOME cleanup. Same _lib.sh as postflight.sh and surface-smoke.sh. It comes
+# first, by parameter expansion rather than dirname, because sourcing it takes the
+# Access service token out of this process's environment, and no child may start
+# before that.
+RELEASE_DIR=${0%/*}
+[[ "$RELEASE_DIR" != "$0" ]] || RELEASE_DIR=.
+# shellcheck disable=SC2034  # read by _lib.sh
+RELEASE_TAKES_ACCESS_TOKEN=1
 # shellcheck disable=SC1091  # sibling _lib.sh, always vendored alongside
-. "$(dirname "$0")/_lib.sh"
+. "$RELEASE_DIR/_lib.sh"
+
+# A hand-merged skeleton can outpace a vendored library: delegate_to_subscript in
+# an older one reads a flag as the script's path and reports nothing, which passes,
+# and one without take_access_token leaves the Access token in the environment.
+declare -F take_access_token surface_reachable usage_error require_value >/dev/null || {
+  echo "scripts/release/_lib.sh is older than this script" >&2
+  echo "fix: refresh it from github-repo-setup's templates/scripts/release/_lib.sh" >&2
+  exit 2
+}
+
+REPO_ROOT="$(cd "$RELEASE_DIR/../.." && pwd)"
+readonly REPO_ROOT
 
 # Project-specific: path to the built release binary. Adjust per project.
 # Rust default: target/release/anc. Override BIN_PATH before invocation if needed.
@@ -205,9 +227,11 @@ gate_smoke() {
 gate_drift() {
   local drift_script
   drift_script="$(dirname "$0")/drift.sh"
-  [[ -x "$drift_script" ]] || return 0
   header "Branch drift (delegated to drift.sh)"
   if ! git rev-parse --verify --quiet origin/dev >/dev/null 2>&1; then
+    if [[ -e "$drift_script" || -L "$drift_script" ]]; then
+      subscript_runnable "$drift_script" || return 0
+    fi
     gate_skip "drift" "no origin/dev branch (single-branch repo)"
     return
   fi
@@ -224,10 +248,17 @@ gate_drift() {
 # instance; post-flight runs the SAME script against the deployed env.
 
 gate_surface_smoke() {
-  local surface_script
+  local surface_script url="${STAGING_URL:-${STAGING_URL_DEFAULT:-}}"
   surface_script="$(dirname "$0")/surface-smoke.sh"
-  [[ -x "$surface_script" ]] || return 0
+  if ! repo_declares_surface && skip_unvendored "$surface_script"; then
+    return
+  fi
   header "Surface smoke (delegated to surface-smoke.sh)"
+  if ! repo_declares_surface && [[ ! -e "$surface_script" && ! -L "$surface_script" ]]; then
+    gate_fail "surface-smoke" "the repo declares no deployed URL and ships no surface-smoke.sh, so this gate never ran" "vendor surface-smoke.sh and set STAGING_URL_DEFAULT in scripts/release/release.env, or run all, which skips it"
+    return
+  fi
+  subscript_runnable "$surface_script" || return 0
   # Project picks the local URL the surface runs against; common defaults:
   #   bunx wrangler dev   → http://localhost:8787
   #   uvicorn / fastapi   → http://localhost:8000
@@ -235,16 +266,12 @@ gate_surface_smoke() {
   # A deployed staging URL (--staging-url, else STAGING_URL_DEFAULT from
   # release.env, the same default postflight reads) is smoked as given: an
   # unreachable deployment is a failure, not a skip. Without one, the local
-  # server is the target, and a local server that is not running skips.
-  local url="${STAGING_URL:-${STAGING_URL_DEFAULT:-}}"
+  # server is the target, and surface_reachable decides when it is not running.
   if [[ -z "$url" ]]; then
     url="${LOCAL_URL:-http://localhost:8787}"
-    if ! curl -fsS --max-time 2 "$url/" >/dev/null 2>&1; then
-      gate_skip "surface-smoke" "local server not running at $url (start it and re-run)"
-      return
-    fi
+    surface_reachable "$url" || return 0
   fi
-  delegate_to_subscript "$surface_script" "$url"
+  delegate_to_subscript --with-access-token "$surface_script" "$url"
 }
 
 # Gate: mechanics ------------------------------------------------------------
@@ -385,12 +412,12 @@ gate_changelog_sections() {
 }
 
 # migration_guide_check CHANGELOG VERSION: a 1.0+ release that keeps its major
-# and carries `### Breaking changes` takes the small-break exception of
-# github-repo-setup's references/versioning.md, so it ships
-# docs/migrating/v<VERSION>.md, whose first line names the exception. A 0.x
-# release, a major, and a first release need no guide.
+# and carries `### Breaking changes` ships docs/migrating/v<VERSION>.md, which
+# says what broke and how to move to the new behavior. The guide has text and is
+# tracked by git, so the release commit carries it. A 0.x release, a major, and
+# a first release need no guide.
 migration_guide_check() {
-  local changelog=$1 version=$2 major previous guide
+  local changelog=$1 version=$2 major previous guide problem=
   [[ "$version" =~ ^([0-9]+)\.[0-9]+\.[0-9]+$ ]] || return 0
   major=${BASH_REMATCH[1]}
   [[ "$major" -ge 1 ]] || return 0
@@ -402,17 +429,24 @@ migration_guide_check() {
   previous=$(git tag --list 'v[0-9]*' --sort=-version:refname | grep -vxF "v$version" | head -n 1 || true)
   [[ "$previous" =~ ^v([0-9]+)\. && "${BASH_REMATCH[1]}" -eq "$major" ]] || return 0
   guide="docs/migrating/v$version.md"
-  if [[ -f "$guide" ]] && grep -qi 'small-break exception' < <(head -n 1 "$guide"); then
-    gate_pass "$guide opens by naming the small-break exception ($version keeps major $major over $previous with ### Breaking changes)"
+  if [[ ! -f "$guide" ]]; then
+    problem="does not exist"
+  elif [[ ! -s "$guide" ]]; then
+    problem="is empty"
+  elif ! git ls-files --error-unmatch -- "$guide" >/dev/null 2>&1; then
+    problem="is not tracked by git"
+  fi
+  if [[ -z "$problem" ]]; then
+    gate_pass "$guide exists ($version keeps major $major over $previous with ### Breaking changes)"
   else
-    gate_fail "migration guide" "$version keeps major $major over $previous, its changelog carries ### Breaking changes, and $guide $([[ -f "$guide" ]] && echo "does not name the small-break exception on its first line" || echo "does not exist")
-    fix: release $((major + 1)).0.0, or, when the maintainer takes the small-break exception, write $guide opening with a line that names it (references/versioning.md in github-repo-setup shows one)"
+    gate_fail "migration guide" "$version keeps major $major over $previous, its changelog carries ### Breaking changes, and $guide $problem
+    fix: write and commit $guide: what broke and how to move to the new behavior (references/versioning.md in github-repo-setup shows what a guide holds)"
   fi
 }
 
 gate_mechanics() {
   header "Release mechanics sanity"
-  local project_version changelog_version site=""
+  local project_version changelog_version site="" stamp_sha=""
 
   # The version a release tag names: the release manifest's for Rust, which a
   # virtual workspace names in release.env. A site's is the deploy stamp its
@@ -475,6 +509,9 @@ gate_mechanics() {
     fix: re-cut the release with scripts/release/cut-release-branch.sh, which writes the section for the next stamp"
       elif verified=$(scripts/release/site-version.sh --verify "v$changelog_version" 2>&1); then
         gate_pass "$release_changelog top section = [$changelog_version] (site-version.sh: ${verified#v"$changelog_version" })"
+        stamp_sha=${verified#* is the stamp of }
+        stamp_sha=${stamp_sha%% *}
+        [[ $stamp_sha =~ ^[0-9a-f]{40,64}$ ]] || stamp_sha=""
       else
         gate_fail "$release_changelog top section = [${changelog_version:-none}]" "$verified"
       fi
@@ -556,7 +593,7 @@ gate_mechanics() {
   # reports a real leak as clean.
   local guarded ship_base
   if ! guarded=$("$(dirname "$0")/guarded-paths.sh" 2>/dev/null); then
-    gate_fail "guarded-path list" "scripts/release/guarded-paths.sh resolved no pattern"
+    gate_fail "guarded-path list" "scripts/release/guarded-paths.sh resolved no pattern" "run scripts/release/guarded-paths.sh and fix what it reports, then rerun mechanics"
     return
   fi
   ship_base="${LAST_TAG:-origin/main}"
@@ -571,7 +608,7 @@ gate_mechanics() {
   if [[ -z "$leaked" ]]; then
     gate_pass "leak check (guarded paths): clean"
   else
-    gate_fail "leak check" "guarded paths in diff vs $ship_base: $(echo "$leaked" | tr '\n' ' ')"
+    gate_fail "leak check" "guarded paths in diff vs $ship_base: $(echo "$leaked" | tr '\n' ' ')" "take them off the release branch: restore each to its copy on $ship_base, or remove the ones it lacks, then commit and rerun mechanics"
   fi
 
   # The leak check screens against the registered set, so it is blind to a
@@ -588,20 +625,23 @@ gate_mechanics() {
     gate_skip "unguarded docs added to main (confirm each is meant to ship)" "$(echo "$added_docs" | tr '\n' ' ')"
   fi
 
-  # diff-B: files on dev that this branch lacks. Excluding all of docs/ would
-  # hide a missed pick under a directory that ships to main, so exclude only
-  # the guarded set. Version files and the regenerated changelogs are
-  # release-only by design, at any depth, so a workspace member's bump and
-  # changelog read as release edits; cut-release-branch.sh's check A excludes
-  # the same set.
+  # diff-B: this branch against what dev holds. A site's verified stamp names
+  # the dev commit the release was cut from, and origin/dev can move past it
+  # after the cut, so that commit is the target when there is one. Excluding
+  # all of docs/ would hide a missed pick under a directory that ships to main,
+  # so exclude only the guarded set. Version files and the regenerated
+  # changelogs are release-only by design, at any depth, so a workspace
+  # member's bump and changelog read as release edits; cut-release-branch.sh's
+  # check A excludes the same set.
   if git rev-parse --verify --quiet origin/dev >/dev/null 2>&1; then
-    local missed
-    missed=$(git diff HEAD..origin/dev --name-only 2>/dev/null | grep -Ev "$guarded" \
+    local missed against="${stamp_sha:-origin/dev}" label="origin/dev"
+    [[ -z "$stamp_sha" ]] || label="${stamp_sha:0:12}, the commit the stamp names"
+    missed=$(git diff "HEAD..$against" --name-only 2>/dev/null | grep -Ev "$guarded" \
       | grep -Ev '^((.*/)?(Cargo\.toml|Cargo\.lock|package\.json|package-lock\.json|bun\.lock|pyproject\.toml|uv\.lock|VERSION|CHANGELOG\.md))$' || true)
     if [[ -z "$missed" ]]; then
-      gate_pass "diff-B: no missed picks vs origin/dev"
+      gate_pass "diff-B: no missed picks vs $label"
     else
-      gate_skip "diff-B: files on dev but not on this branch (review)" "$(echo "$missed" | head -5 | tr '\n' ' ')"
+      gate_skip "diff-B" "this branch differs from $label (review each): $(echo "$missed" | head -5 | tr '\n' ' ')"
     fi
   else
     gate_skip "diff-B" "no origin/dev branch"
@@ -626,6 +666,7 @@ while [[ $# -gt 0 ]]; do
   # shellcheck disable=SC2034
   case "$1" in
     --smoke-home)
+      require_value "$1" $#
       SMOKE_HOME="$2"
       shift 2
       ;;
@@ -634,10 +675,12 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --tag)
+      require_value "$1" $#
       LAST_TAG="$2"
       shift 2
       ;;
     --staging-url)
+      require_value "$1" $#
       STAGING_URL="$2"
       shift 2
       ;;
@@ -650,14 +693,15 @@ while [[ $# -gt 0 ]]; do
       echo "post-tag moved to scripts/release/postflight.sh, run that after the tag push" >&2
       exit 2
       ;;
-    *)
-      echo "unknown arg: $1" >&2
-      usage
-      ;;
+    *) usage_error "unknown arg: $1" "see this script's --help for the flags and subcommands it takes" ;;
   esac
 done
 
-[[ -n "$SUBCMD" ]] || usage
+[[ -n "$SUBCMD" ]] || {
+  echo "no subcommand given" >&2
+  echo "fix: name a subcommand, for example 'all'; this script's --help lists them" >&2
+  usage
+}
 
 case "$SUBCMD" in
   drift) gate_drift ;;

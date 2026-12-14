@@ -2,8 +2,14 @@
 #![doc = ""]
 #![doc = "# Library surface"]
 #![doc = ""]
-#![doc = "The modules that back the `anc` binary's CLI audit are re-exported"]
-#![doc = "unlisted so the binary can reach them; they carry no compatibility promise."]
+#![doc = "The public surface is [`web_audit`]: the engine behind `anc web`, which"]
+#![doc = "audits an HTTP(S) target for agent readiness with the same check registry"]
+#![doc = "and verdict semantics as anc.dev. The networking engine and the command"]
+#![doc = "build with the default `web` cargo feature; without it [`web_audit`] holds"]
+#![doc = "the check registry, the score model and the scorecard"]
+#![doc = "mirror. The remaining modules back the `anc`"]
+#![doc = "binary's CLI audit and are re-exported unlisted so the binary can reach"]
+#![doc = "them; they carry no compatibility promise."]
 #![deny(missing_docs)]
 #![warn(missing_debug_implementations)]
 
@@ -32,6 +38,8 @@ pub mod json_error;
 #[doc(hidden)]
 pub mod output;
 #[doc(hidden)]
+pub mod panics;
+#[doc(hidden)]
 pub mod principles;
 #[doc(hidden)]
 pub mod project;
@@ -47,3 +55,5 @@ pub mod source;
 pub mod spawn_env;
 #[doc(hidden)]
 pub mod types;
+
+pub mod web_audit;

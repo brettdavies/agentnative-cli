@@ -13,8 +13,12 @@ repository: https://github.com/brettdavies/agentnative-cli
 The crate is `agentnative`. The installed binary is `anc`.
 
 ```bash
-# Audit current project — `audit` is implicit when the first non-flag arg is a path
+# Audit current project — `audit` is implicit when the first non-flag arg is a path; `web` is
+# inserted instead when it reads as a network target and names no existing path
 anc .
+
+# Audit a website for agent readiness, from this machine
+anc web localhost:8787
 
 # Resolve a command on PATH and run behavioral audits against it
 anc --command ripgrep
@@ -76,24 +80,52 @@ Output envelope (`--output json`) is uniform across success and error and across
 ```
 
 Field-presence rules: `would_succeed` only on `mode: "dry-run"`; `url`, `digest`, and `version` once the record was read
-and accepted; `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`, `0` on a live success,
-and absent on every other reason; `reason` only when `status: "error"`, with one of the typed values below.
+and accepted; `exit_code` is `curl`'s exit status on `record-unreadable` and `download-failed`, `1` (the status `anc`
+exits with) on `write-failed`, `0` on a live success, and absent on every other reason; `reason` only when
+`status: "error"`, with one of the typed values below; `path` only on `write-failed`, the path the write was creating or
+moving, or on a dry run the directory the write would be in; `message` and `next_step` on every error and never on a
+success.
 `destination_status` is one of `absent` / `empty-dir` / `non-empty-dir` / `file`, and is what the destination holds
-when the command runs. An `update` over an installed package reads `non-empty-dir`, and one that creates the install
-reads `absent`, so an agent tells a replacement from a fresh install.
+when the command runs. `file` is anything there but a directory, a link to a missing target included, and fails with
+`destination-is-file` before any download. An `update` over an installed package reads `non-empty-dir`, and one that
+creates the install reads `absent`, so an agent tells a replacement from a fresh install.
 
-| `reason`                                       | Retry?                                                  | Next command                                                                                                                                                                                                                                                                                      |
-| ---------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `destination-not-empty`, `destination-is-file` | No                                                      | `anc skill update <host>` when the path is a skill install; for a symlink, another directory, or a file, move the path away                                                                                                                                                                       |
-| `home-not-set`                                 | No                                                      | Set `HOME`, then run the same command                                                                                                                                                                                                                                                             |
-| `curl-not-found`                               | No                                                      | Install `curl`, then run the same command                                                                                                                                                                                                                                                         |
-| `record-unreadable`, `download-failed`         | When `exit_code` is 6, 7, or 28 (DNS, connect, timeout) | The same command; on 22 (an HTTP error), once after a few minutes, then report it on the site repo's issues; on 47 (a refused redirect), report it there at once; on any other code (TLS, a reset), curl's stderr line names it, and the manual install on `https://anc.dev/skill` needs no `anc` |
-| `record-invalid`                               | No                                                      | Upgrade `anc`, or install by hand from `https://anc.dev/skill`; unset a debug build's `ANC_SKILL_RECORD_URL`; report a record the site serves wrong on the site repo's issues                                                                                                                     |
-| `digest-mismatch`, `package-invalid`           | No                                                      | Report it on the site repo's issues (a download longer than the record's `size` is a `digest-mismatch`)                                                                                                                                                                                           |
+A dry run writes nothing. `would_succeed` covers the record, what the destination holds, and whether `anc` may write in
+the directories the install writes in, judged by the kernel's permission check on unix and on Windows only by whether
+each is a directory. It does not cover free space or quota. A dry run that finds a directory the install cannot write in
+reports `write-failed` with the live run's `message`, which names the directory to make writable. Its `path` is the
+directory the write would be in, which is the directory to create when that one is missing.
+
+In text mode an error is one `error: <reason>: <path>` line, naming the path to change on `write-failed` and the
+destination on any other reason. It goes to stdout, except on a dry run, which prints a failure on stderr and nothing on
+stdout, so `eval $(anc skill install --dry-run <host>)` runs nothing.
+
+`next_step` is `{action, command, docs}`. `command` is `anc skill <verb> <host>` for the host that failed, with
+`--dry-run` kept on a dry run, so running it does nothing the caller did not already ask for. It carries no `--output`
+and no `--all`, so add `--output json` to read the envelope again. `action` says when to run it: `retry` (a later run
+can clear it), `fix-environment` (change what `message` names on this machine first), or `report-issue` (nothing on this
+machine fixes it; `docs` is the site repo's issue tracker).
+
+| `reason`                                       | Retry?                                                                                                               | `next_step.action`                                                           | Next command                                                                                                                                                                                                                                                                                            |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `destination-not-empty`, `destination-is-file` | No                                                                                                                   | `fix-environment`                                                            | `anc skill update <host>` when the path is a skill install, which loses local edits there; for a symlink, another directory, or a file, move the path away                                                                                                                                              |
+| `home-not-set`                                 | No                                                                                                                   | `fix-environment`                                                            | Set `HOME`, then run the same command                                                                                                                                                                                                                                                                   |
+| `curl-not-found`                               | No                                                                                                                   | `fix-environment`                                                            | Install `curl`, then run the same command                                                                                                                                                                                                                                                               |
+| `record-unreadable`, `download-failed`         | When `exit_code` is 5, 6, 7, 18, 28, 52, 55, 56, or 92 (DNS, connect, timeout, a transfer cut short), and on 22 once | `retry` on those codes, `report-issue` on 47, `fix-environment` on any other | The same command; on 22 (an HTTP error), once after a few minutes, then report it on the site repo's issues; on 47 (a refused redirect), report it there at once; on any other code (TLS, a local write), curl's stderr line names it, and the manual install on `https://anc.dev/skill` needs no `anc` |
+| `record-invalid`                               | No                                                                                                                   | `report-issue`                                                               | Upgrade `anc`, or install by hand from `https://anc.dev/skill`; unset a debug build's `ANC_SKILL_RECORD_URL`; report a record the site serves wrong on the site repo's issues                                                                                                                           |
+| `digest-mismatch`, `package-invalid`           | No                                                                                                                   | `report-issue`                                                               | Report it on the site repo's issues (a download longer than the record's `size` is a `digest-mismatch`)                                                                                                                                                                                                 |
+| `write-failed`                                 | No                                                                                                                   | `fix-environment`                                                            | Make the directory `message` names the write `in` writable, or free space on it, then run the same command; when an update could not move the old install back, `path` is where it is: move it back to the destination first                                                                            |
 
 Exit codes follow the P4 convention: `0` for success, `1` for any envelope error (typed `reason` set), `2` for clap
-usage errors (unknown host, missing positional, bare `anc skill`) and for an I/O error while staging the package, which
-prints an `app-error` JSON envelope on stderr and, under `--all`, does not stop the remaining hosts.
+usage errors (unknown host, missing positional, bare `anc skill`) and for an I/O error that is not a write beside the
+destination, such as reading the destination, which prints an `app-error` JSON envelope on stderr under `--output json`
+and an `error:` line in text mode, which under `--all` names the host after `error:`. That envelope's `next_step` is
+`fix-environment`, with the same `command` as above.
+It carries `host`, the host that failed, and, when the error names one, `path`, the path it could not read, so under
+`--all` an agent can tell which host's destination failed. Its `message` ends with what to do.
+Under `--all`, neither a `write-failed` host nor an `app-error` host stops the remaining hosts, and the run exits with
+the highest code any host produced. A panic, a bug in anc, ends the run at `3` with a `panic` envelope on stderr, never
+stdout, whose `next_step.action` is `report-bug`.
 
 The download runs `curl` through `Command::args`, with no shell and no `env_clear`, restricted to `https` (or `http` to
 a loopback URL) with no redirect followed, and bounded in size and time. The record names the archive; the install reads
@@ -163,17 +195,24 @@ Suppressed audits appear in `results[]` as `status: "skip"` with evidence starti
 
 ## Exit Codes
 
-- `0`: all audits passed
+- `0`: clean: no audit warned or failed
 - `1`: warnings present, no failures
-- `2`: failures, or usage errors (bare `anc`, unknown flag, mutually exclusive flags, command not found on PATH, a
-  directory that builds several binaries with no `--bin` (`binary-ambiguous`), a `--bin` that names none of them
-  (`unknown-bin`), `--bin` beside a binary target (`bin-needs-directory`))
-- `3`: could not check: an audit errored, or none applied. An errored audit outranks a failure.
+- `2`: failures, or usage errors (bare `anc`, unknown flag, mutually exclusive flags, an `anc audit` path that does not
+  exist (`path-not-found`), a command not found on PATH (`command-not-found`), a file that is not executable
+  (`path-not-executable`), a directory that builds several binaries with no `--bin` (`binary-ambiguous`), a `--bin` that
+  names none of them (`unknown-bin`), `--bin` beside a binary target (`bin-needs-directory`))
+- `3`: could not check: an audit errored, or none applied. An errored audit outranks a failure. A panic in anc exits 3
+  too, with a `panic` error, or as one audit's or check's `error` row when the run could finish. For `anc web`, a target
+  it cannot read (`invalid-target`), one that is not https (`insecure-scheme`), one that does not answer
+  (`target-unreachable`), one whose certificate chain this run does not trust (`untrusted-certificate`), and one that
+  presents a certificate anc web rejects (`invalid-certificate`). A bare `anc missing.dev` reads as a network target, so
+  it reaches the network and exits 3 rather than 2.
 
 Exit 2 is overloaded. To distinguish "ran but found problems" from "called incorrectly", parse stderr; usage errors
 include `Usage:` text, and audit failures don't. Under `--output json`, every error is one envelope on stderr with a
-`next_step` whose `action` is `show-help`, `choose-bin`, or `rerun`; README § "Errors under `--output json`" has the
-contract.
+`next_step` whose `action` is `show-help`, `choose-bin`, `rerun`, or `fix-target`, or, for `anc web`, also `retry`,
+`list-checks`, or `add-ca-cert`, or, for an `app-error` at one `anc skill` host, `fix-environment`, or, for a panic on
+any verb, `report-bug`; README § "Errors under `--output json`" has the contract.
 
 ## Project Structure
 
@@ -248,8 +287,7 @@ spec adds, removes, or reworks a requirement, propagate to the relevant audit(s)
 
 **Resync cadence:** rerun `scripts/sync-spec.sh` after every new `agentnative-spec` tag. The script queries the remote
 for the latest `v*` tag automatically and falls back to a local checkout (`$HOME/dev/agentnative-spec` by default) if
-the remote is unreachable. The companion `repository_dispatch` from the spec's publish workflow is the canonical
-trigger; if a future GitHub Action opens a resync PR automatically, this script becomes that action's body.
+the remote is unreachable. The resync is manual.
 
 For iteration workflow, pressure-test protocol, and per-file structure of the spec itself, see
 [`agentnative:principles/AGENTS.md`](https://github.com/brettdavies/agentnative/blob/main/principles/AGENTS.md). Read

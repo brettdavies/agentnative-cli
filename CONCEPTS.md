@@ -9,7 +9,9 @@
 ### Requirement
 
 One MUST, SHOULD, or MAY statement from the agent-native spec's principles, identified by a stable id. Audits gather
-evidence for requirements, and the scorecard reports a status for each requirement.
+evidence for requirements: each audit reports a status for each requirement it covers, so a requirement can have several
+scorecard rows or none. A requirement's MUST, SHOULD, or MAY goes by two names: the registry and the coverage matrix
+call it its level, and a scorecard result row and the spec's `principles/scoring.md` call it its tier.
 
 ### Applicability
 
@@ -29,17 +31,19 @@ declared coverage, and a drift check fails when the published copy disagrees wit
 
 ### Scorecard
 
-The structured report one anc run produces for a target: a result row per Requirement with its status and evidence,
-totals, and a description of the tool, the run, and the target. Its shape evolves additively, and consumers detect newer
-fields rather than assume them.
+The structured report one anc run produces for a target: result rows with their status and evidence, totals, and a
+description of the tool, the run, and the target. A row is one Requirement's row, except a row from an Audit that covers
+none, which is keyed by that Audit's id. The scorecard's shape evolves additively, and consumers detect newer fields
+rather than assume them.
 
 The run description records when and how the scorecard was produced, so two scorecards of the same target always differ
 in those fields even when every result row is identical.
 
 ### Audit
 
-One check anc runs against a target CLI that reports a status with evidence as proof of one or more Requirements. Every
-audit belongs to exactly one layer: a Behavioral audit, a Source audit, or a Project audit.
+One check anc runs against a target CLI that reports a status with evidence. Most audits prove one or more Requirements;
+a few cover none, and each of those reports one row of its own with no tier. Every audit belongs to exactly one layer: a
+Behavioral audit, a Source audit, or a Project audit.
 
 ### Behavioral audit
 
@@ -73,3 +77,37 @@ rather than its source code or its binary.
 A declared kind of tool, such as a TUI, a file-traversal utility, a POSIX utility, or a diagnostic tool, under which
 some Requirements do not apply. The audits for those requirements still appear in the scorecard, marked skipped with the
 profile named, and do no work. *Avoid:* exception category
+
+## Web audit
+
+### Locality
+
+The class `anc web` puts a host in before connecting to it: Public, Local, or Metadata. The host's name decides it when
+the name is enough, as for `localhost`, an `.internal` name, a single label, or an IP address; otherwise the addresses
+the name resolves to decide it, and the most restrictive class among them wins, Metadata over Local over Public. The
+class of one resolved or literal address is its address class. The target, each redirect hop, the target's sibling, and
+each declared host are all classed.
+
+The target's class bounds the run. A target that is not Public, or whose class could not be established, keeps its
+hostname from external DNS resolvers unless the operator opts in, and its run never reads anc.dev's Contract
+fingerprint. A redirect hop, sibling, or declared host of another class than the target's is not requested, and a
+Metadata host is never contacted. The README's "What `anc web` Sends" section is the user-facing statement of what a run
+contacts.
+
+### Audit resolver
+
+The name lookups one `anc web` audit shares. Each name is looked up once per audit, and the Locality check and every
+connection read that one answer, so a connection goes to an address the class was decided from. A request that rides the
+audit's transport, such as the Contract fingerprint read, classifies through the same resolver, so it classes a host the
+way the audit does. A name classed by its shape, such as `localhost`, is first looked up when connecting, and an answer
+of another class or a cloud metadata address is refused rather than dialed. A lookup that finds nothing is not kept, so
+a later request asks again. A request sent through a proxy is outside it: the proxy resolves the name.
+
+### Contract fingerprint
+
+The identity of the web-audit contract an `anc` build vendors from agentnative-site: twelve hex characters the site
+derives from the contract's data and conformance corpus, at the site commit the build pins. anc.dev serves the
+fingerprint of the contract it runs at `/api/web-audit/version`, and a run against a public target compares the two to
+say when its verdicts may differ from anc.dev's. A different fingerprint means the mirrored data differs, not
+necessarily that behavior does, and either side can be the newer one: the pin tracks the site's `dev` branch, and
+anc.dev deploys from `main`. anc compares the value it was built with and never computes the hash.

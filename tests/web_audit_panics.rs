@@ -138,6 +138,30 @@ fn a_panic_probing_the_sibling_host_reaches_the_caller_rather_than_reading_as_no
     assert_eq!(panic_message(&*panic), "sibling bug");
 }
 
+#[test]
+fn a_panic_probing_the_sibling_host_reaches_the_caller_when_the_root_redirects_to_http() {
+    let transport = PanicsOn {
+        inner: Arc::new(MockTransport::new(
+            Vec::new(),
+            MockResponse::ok(301, &[("location", "http://example.com/")], b""),
+        )),
+        method: "GET",
+        host: "www.example.com",
+    };
+    let fetch = FetchHandle::new(Arc::new(transport), Arc::new(PublicResolver), "test-ua");
+    let input = ResolveSite {
+        fetch: &fetch,
+        scheme: "https",
+        domain: "example.com",
+        timeout: Duration::from_secs(5),
+        sibling_wait: Duration::from_secs(5),
+        target_locality: None,
+    };
+    let panic = catch_unwind(AssertUnwindSafe(|| resolve_site(&input)))
+        .expect_err("the sibling's panic reaches the caller");
+    assert_eq!(panic_message(&*panic), "GET bug");
+}
+
 /// Answers as `inner` does, but panics on every `method` request to `host`.
 struct PanicsOn {
     inner: Arc<dyn Transport + Send + Sync>,

@@ -241,7 +241,9 @@ pub fn resolve_site(input: &ResolveSite<'_>) -> SiteResolution {
     if root.refused == Some(Refusal::InsecureScheme) {
         // The site starts the sibling's request before awaiting the root, so
         // it goes out even when the run ends here.
-        let _ = sibling_root.recv_timeout(input.sibling_wait);
+        if let Ok(probed) = sibling_root.recv_timeout(input.sibling_wait) {
+            crate::panics::raise(probed);
+        }
         return single(root);
     }
 

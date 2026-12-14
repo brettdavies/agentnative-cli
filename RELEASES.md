@@ -202,7 +202,7 @@ scripts/release/cut-release-branch.sh 0.2.0
 #    preflight gates against it.
 git add -A
 git commit
-cargo build --release --features web
+cargo build --release
 scripts/release/preflight.sh all
 
 # 4. Push and open the PR. Scrub the body in /tmp/ first. Under its `- Issue:` label, add each
@@ -603,8 +603,8 @@ brings it to `dev` after the release. `scripts/release/preflight.sh mechanics` c
 `anc --version` and the top section of `CHANGELOG.md`.
 
 `scripts/release/preflight.sh smoke` runs `scripts/release/web-parity-gate.sh`, which refuses a release whose `anc web`
-differs from anc.dev. `web-audit-release-gate.yml` runs the same script on PRs to `main`, not as a required check. A
-release tree that strips `anc web` skips it. [Handling a bump PR](#handling-a-bump-pr) explains each refusal.
+differs from anc.dev. `web-audit-release-gate.yml` runs the same script on PRs to `main`, not as a required check.
+[Handling a bump PR](#handling-a-bump-pr) explains each refusal.
 
 ### Handling a bump PR
 
@@ -668,12 +668,12 @@ The gate refuses a release with a stable code, what is wrong, and its fix:
 | `web-audit-unported` | A vendored check binds Unsupported                | Port the handler kind or eval rule the check names                         |
 | `web-audit-pin`      | The vendored pin is not reachable from site `dev` | `gh workflow run web-audit-bump.yml --ref dev`, then merge the PR it opens |
 | `web-audit-stale`    | Site `dev` moved a vendored input past the pin    | Merge the open bump PR, or run `web-audit-bump.yml` and merge its new PR   |
+| `web-audit-gate`     | The tree has no `src/web_audit/`                  | Re-cut it with `scripts/release/cut-release-branch.sh <version>`           |
 | `web-audit-gate`     | The gate died or printed nothing                  | Run `scripts/release/web-parity-gate.sh --bin <anc>` and read its error    |
 
-A release waits on an open bump PR by design: the CLI does not ship behind site `dev`. The gate skips, and says so, a
-tree that strips the web audit. A tree that keeps the source ships `anc web` through `cargo install --features web`
-whatever its default features, so the gate runs there and needs a binary built with
-`cargo build --release --features web`, which preflight reads from `BIN_PATH`.
+A release waits on an open bump PR by design: the CLI does not ship behind site `dev`. The default build carries
+`anc web`, so a release tree without `src/web_audit/` is broken, and the gate refuses it. The gate reads the binary
+preflight takes from `BIN_PATH`, built with `cargo build --release`.
 
 ### Required secrets
 

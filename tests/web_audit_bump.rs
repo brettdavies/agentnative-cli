@@ -2741,12 +2741,24 @@ fn the_gate_refuses_a_pin_off_site_dev_and_says_how_to_move_it() {
 }
 
 #[test]
-fn the_gate_skips_a_tree_that_strips_the_web_audit_without_reading_the_binary() {
-    let tree = GateTree::new(None, false, None);
+fn the_gate_refuses_a_tree_without_the_web_audit_source_before_reading_anything_else() {
+    let tree = GateTree::new(Some("# header only\n"), false, Some(ALL_PORTED));
     let (out, code) = tree.gate();
-    assert_eq!(code, Some(0), "{out}");
-    assert!(out.contains("skip\tweb audit parity"), "{out}");
-    assert!(out.contains("strips anc web"), "{out}");
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.contains("fail\tweb-audit-gate: the tree has no src/web_audit/"),
+        "{out}"
+    );
+    let looked_in = format!("looked in {}.", tree.tmp.path().display());
+    assert!(out.contains(&looked_in), "{out}");
+    assert!(
+        out.contains(
+            "Fix: re-cut the release branch with scripts/release/cut-release-branch.sh <version>"
+        ),
+        "{out}"
+    );
+    assert!(out.contains(HANDLING_DOCS), "{out}");
+    assert_eq!(out.lines().count(), 1, "{out}");
 }
 
 #[test]
@@ -2770,7 +2782,10 @@ fn smoke_reports_the_gates_conditions_with_its_own_marks() {
         "{failing}"
     );
     let stripped = GateTree::new(None, false, Some(ALL_PORTED)).smoke();
-    assert!(stripped.contains("⊝ web audit parity"), "{stripped}");
+    assert!(
+        stripped.contains("✗ web-audit-gate: the tree has no src/web_audit/"),
+        "{stripped}"
+    );
 }
 
 #[test]
@@ -2822,25 +2837,31 @@ fn smokes_help_prints_every_exit_code() {
 }
 
 #[test]
-fn smoke_skips_a_stripped_tree_that_no_longer_carries_the_gate() {
+fn smoke_refuses_a_tree_that_no_longer_carries_the_gate() {
     let tree = GateTree::new(None, false, None);
     fs::remove_file(tree.tmp.path().join("scripts/release/web-parity-gate.sh")).unwrap();
     let out = tree.smoke();
-    assert!(out.contains("⊝ web audit parity"), "{out}");
-    assert!(!out.contains("web-audit-gate"), "{out}");
+    assert!(
+        out.contains("✗ web-audit-gate: the parity gate did not finish"),
+        "{out}"
+    );
+    assert!(!out.contains("⊝ web audit parity"), "{out}");
 }
 
 #[test]
-fn the_gate_workflow_runs_the_gate_only_on_a_tree_that_ships_the_audit() {
+fn the_gate_workflow_runs_the_gate_on_every_tree_even_after_a_failed_build() {
     let workflow = fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join(".github/workflows/web-audit-release-gate.yml"),
     )
     .unwrap();
     assert!(
-        workflow.contains("- name: Gate\n        if: steps.tree.outputs.ships == 'yes'\n"),
+        workflow.contains(
+            "- name: Gate\n        if: ${{ !cancelled() }}\n        run: bash scripts/release/web-parity-gate.sh"
+        ),
         "{workflow}"
     );
+    assert_eq!(workflow.matches("if:").count(), 1, "{workflow}");
 }
 
 // The first-run smoke over a stand-in binary. openssl and timeout are the script's own

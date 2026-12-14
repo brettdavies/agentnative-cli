@@ -25,7 +25,7 @@ PR-to-main merge, so verification of the tag-triggered pipeline is post-flight, 
 ## Quick start: run the automated gates
 
 Most of this checklist can run from one script. Build the release binary first
-(`cargo build --release --features web`), then:
+(`cargo build --release`), then:
 
 ```bash
 scripts/release/preflight.sh all
@@ -183,8 +183,8 @@ against the previous release before tagging; `scripts/check-surface-bump.sh` hol
 - [ ] The record at `https://anc.dev/skill.json` resolves, and the archive URL it names downloads. Every destination in
   `src/skill_install/skill.json` matches the record's site copy (`scripts/sync-skill-fixture.sh --check`).
 
-A tree that keeps `src/web_audit` builds with `cargo build --release --features web`: the parity gate reads that
-binary's `emit web-checks`, and a binary without the feature cannot answer it.
+The release binary from `cargo build --release` answers `emit web-checks` for the parity gate; a
+`--no-default-features` binary cannot.
 
 ### Real-world smoke (multi-target)
 
@@ -202,8 +202,7 @@ The gate asserts, over a default matrix of six real CLIs spanning every document
   negative control: every other target can come back green whether the auditor works or has stopped auditing, and this
   one cannot.
 - [ ] `scripts/release/web-parity-gate.sh`: `tests/fixtures/web-audit-divergences.toml` holds no entry and no vendored
-  check binds Unsupported. `anc web` must match anc.dev, and either one means it does not yet. A release tree that strips
-  `anc web` SKIPs.
+  check binds Unsupported. `anc web` must match anc.dev, and either one means it does not yet.
 
 Pass `--targets "name[:profile] ..."` to swap in fresh targets for a given release; a target absent from `PATH` SKIPs
 rather than fails, so the gate reports the same way on a dev box and in CI.

@@ -3075,6 +3075,12 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   and fails `tests/dogfood.rs` on a warn row, so anc's audit of itself exits 0 as the README sample shows; #375 (cf9a21b)
   corrects the SYNCS.md backport drift check. Both reviews ended at round 1 with no P0 or P1. Nothing is left before the
   cut except the site release going live first.
+- 2026-12-14: anc v0.9.0 released with `anc web` in the default build, after the site release reached anc.dev with
+  the pinned contract fingerprint (41f23cf3f11b). Release PR #377 merged as 6eba855 and was tagged `v0.9.0`; the release
+  run, the tap's formula update, finalize-release and postflight (7 passed, 0 failed) were all green, and crates.io
+  carries 0.9.0. The dev backport #378 (a476173) brought the changelog, the version and the TLD refresh, and `dev` and
+  `main` converged. The Homebrew build's `anc web anc.dev` passed 51 of 51 applicable checks with the contract
+  check reading `same`.
 
 ## GSTACK REVIEW REPORT
 

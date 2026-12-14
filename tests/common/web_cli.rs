@@ -145,7 +145,9 @@ pub fn scenario_verdict_is_pinned(scenario: &str, ledgered: bool) -> bool {
 pub fn anc() -> Command {
     let mut cmd = Command::cargo_bin("anc").expect("binary should exist");
     cmd.env("SSL_CERT_FILE", super::test_ca_path())
-        .env_remove("SSL_CERT_DIR");
+        .env_remove("SSL_CERT_DIR")
+        .env_remove("ANC_WEB_TOKEN")
+        .env_remove("ANC_WEB_TOKEN_HOST");
     cmd
 }
 

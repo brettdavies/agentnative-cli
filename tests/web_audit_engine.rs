@@ -37,6 +37,7 @@ use agentnative::web_audit::registry::{
 use agentnative::web_audit::scorecard::{
     DeclaredSiteType, EngineResult, EvidenceItem, NaReason, ScorecardStatus,
 };
+use agentnative::web_audit::token_host::TokenHost;
 use agentnative::web_audit::transport::{Request, Response, Transport, TransportError};
 use serde_json::{Value, json};
 
@@ -753,6 +754,7 @@ fn a_panic_in_the_token_less_pass_ends_the_run_rather_than_reading_as_an_answer(
     let mut input = input(healthy_transport(), Arc::new(set));
     let credential = Credential::bearer("a-token", TokenSource::Env).expect("a usable token");
     input.fetch = input.fetch.with_credential(credential);
+    input.token_host = TokenHost::parse("example.com");
     let panic = catch_unwind(AssertUnwindSafe(|| run_web_audit(input)))
         .map(|_| ())
         .expect_err("the panic ends the run");

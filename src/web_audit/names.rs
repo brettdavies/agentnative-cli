@@ -19,13 +19,13 @@ const OTHER_EXTENSIONS: &[&str] = &[
 ];
 
 /// Top-level domains in Linguist's list where real sites plainly outnumber files anyone
-/// would type, so a bare name ending in one still routes. Linguist at c26d14a50f63
-/// has `.com` for DIGITAL Command Language, `.org` for Org mode, `.io` for Io, and `.fr`
-/// for Frege. Every other top-level domain it lists stays offline, where the error names
-/// `anc web <target>`.
+/// would type, so a bare name ending in one still routes. Linguist at ebda35ed17a8
+/// has `.com` for DIGITAL Command Language, `.org` for Org mode, `.io` for Io, `.fr`
+/// for Frege, and `.sk` for Skip and Skript. Every other top-level domain it lists stays
+/// offline, where the error names `anc web <target>`.
 const SITES_OUTNUMBER_FILES: &[&str] = &[
     "be", "ch", "cl", "com", "es", "fr", "il", "io", "me", "nl", "no", "org", "ph", "pt", "ru",
-    "ua",
+    "sk", "ua",
 ];
 
 /// Suffixes that only name private hosts, so a port on one reads as a host: ICANN reserved
@@ -62,7 +62,7 @@ pub(in crate::web_audit) fn is_under_private_use_suffix(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::web_audit::target::looks_like_url;
+    use crate::web_audit::target::{looks_like_url, routes_to_web};
 
     fn linguist() -> Vec<&'static str> {
         LINGUIST_EXTENSIONS.lines().skip(1).collect()
@@ -91,6 +91,12 @@ mod tests {
                 assert!(looks_like_url(&token), "{token}");
             }
         }
+    }
+
+    #[test]
+    fn a_name_under_sk_routes_to_web() {
+        assert!(linguist().contains(&"sk"), "sk is not in Linguist's list");
+        assert!(routes_to_web("example.sk"));
     }
 
     #[test]

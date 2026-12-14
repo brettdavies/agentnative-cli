@@ -13,6 +13,38 @@ const SECTION_INDENT: &str = "  ";
 /// The indent of the rows under a lane heading.
 const LANE_INDENT: &str = "    ";
 
+/// One line of text with its control characters shown as U+FFFD, line breaks included.
+/// It can quote what an audited site sent. A terminal acts on an escape sequence, a
+/// line break would let the site forge a line of anc's own output, such as a warning,
+/// and a bidirectional override reorders what a terminal shows, so a host can read as
+/// another.
+pub(super) fn terminal_safe(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() || reorders_text(c) {
+                '\u{fffd}'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// The bidirectional marks, embeddings, overrides, and isolates, and the Unicode line
+/// and paragraph separators, none of which `char::is_control` covers.
+fn reorders_text(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{2028}'
+            | '\u{2029}'
+    )
+}
+
 /// The status prefix a row renders with, mapped through the tier: a miss
 /// on a MUST is a failure, on a SHOULD or MAY a warning.
 pub fn prefix_for(row: &ResultRow) -> &'static str {
@@ -51,7 +83,7 @@ pub(super) fn write_row(
     );
     if let Some(evidence) = row.evidence.as_deref().filter(|e| !e.is_empty()) {
         for line in evidence.lines() {
-            let _ = writeln!(out, "{indent}       {line}");
+            let _ = writeln!(out, "{indent}       {}", terminal_safe(line));
         }
     }
     if with_fix && let Some(fix) = remediation_for(&row.id) {
@@ -100,6 +132,19 @@ pub(super) fn write_section(
 mod tests {
     use super::*;
     use crate::web_audit::render::test_rows::row;
+
+    #[test]
+    fn site_text_cannot_reorder_or_split_a_line() {
+        for c in [
+            '\u{1b}', '\n', '\u{202e}', '\u{2067}', '\u{2028}', '\u{2029}', '\u{200f}',
+        ] {
+            assert_eq!(terminal_safe(&format!("a{c}b")), "a\u{fffd}b", "{:?}", c);
+        }
+        assert_eq!(
+            terminal_safe("https://example.com/é"),
+            "https://example.com/é"
+        );
+    }
 
     #[test]
     fn prefixes_follow_the_tier_mapping() {

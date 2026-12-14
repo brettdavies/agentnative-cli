@@ -13,8 +13,12 @@ repository: https://github.com/brettdavies/agentnative-cli
 The crate is `agentnative`. The installed binary is `anc`.
 
 ```bash
-# Audit current project — `audit` is implicit when the first non-flag arg is a path
+# Audit current project — `audit` is implicit when the first non-flag arg is a path; `web` is
+# inserted instead when it reads as a network target and names no existing path
 anc .
+
+# Audit a website for agent readiness, from this machine
+anc web localhost:8787
 
 # Resolve a command on PATH and run behavioral audits against it
 anc --command ripgrep
@@ -193,12 +197,16 @@ Suppressed audits appear in `results[]` as `status: "skip"` with evidence starti
 
 - `0`: clean: no audit warned or failed
 - `1`: warnings present, no failures
-- `2`: failures, or usage errors (bare `anc`, unknown flag, mutually exclusive flags, a path that does not exist
-  (`path-not-found`), a command not found on PATH (`command-not-found`), a file that is not executable
+- `2`: failures, or usage errors (bare `anc`, unknown flag, mutually exclusive flags, an `anc audit` path that does not
+  exist (`path-not-found`), a command not found on PATH (`command-not-found`), a file that is not executable
   (`path-not-executable`), a directory that builds several binaries with no `--bin` (`binary-ambiguous`), a `--bin` that
   names none of them (`unknown-bin`), `--bin` beside a binary target (`bin-needs-directory`))
 - `3`: could not check: an audit errored, or none applied. An errored audit outranks a failure. A panic in anc exits 3
-  too, with a `panic` error, or as one audit's or check's `error` row when the run could finish.
+  too, with a `panic` error, or as one audit's or check's `error` row when the run could finish. For `anc web`, a target
+  it cannot read (`invalid-target`), one that is not https (`insecure-scheme`), one that does not answer
+  (`target-unreachable`), one whose certificate chain this run does not trust (`untrusted-certificate`), and one that
+  presents a certificate anc web rejects (`invalid-certificate`). A bare `anc missing.dev` reads as a network target, so
+  it reaches the network and exits 3 rather than 2.
 
 Exit 2 is overloaded. To distinguish "ran but found problems" from "called incorrectly", parse stderr; usage errors
 include `Usage:` text, and audit failures don't. Under `--output json`, every error is one envelope on stderr with a

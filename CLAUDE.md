@@ -358,8 +358,8 @@ read; `--proto` and `--proto-redir` set to `=https` (or `=http` for a loopback U
 redirect exits 47 where `--fail` alone would exit 0 on a 3xx; `--fail`; `--globoff`, so a URL is one request;
 `--silent --show-error`; `--max-filesize` (the record's 1 MiB cap, or the record's `size` for the archive); and
 `--max-time 60`. The user's proxy variables stay in the environment. A missing `curl` is `curl-not-found`. `SHA-256` is
-`sha2`, gunzip is `flate2`'s Rust backend, and the tar reader is in-process, so the default build carries no TLS stack
-and no C dependency.
+`sha2`, gunzip is `flate2`'s Rust backend, and the tar reader is in-process, so the skill verbs add no TLS stack and
+no C dependency of their own.
 
 **The record rules** (`record.rs`): `name` is `agent-native-cli`; `version` uses `[A-Za-z0-9.+-]`; `source.type` is
 `archive`; `source.digest` is `sha256:` and 64 lowercase hex digits; `source.size` is 1 to 16 MiB; and `source.url` is
@@ -478,8 +478,8 @@ runtime `rustup update` anywhere. Policy: bump only after a new stable has aged 
 
 **Hooks:** both hooks source `scripts/hooks/_lib.sh` (github-repo-setup's hook library) and report every failing step,
 not just the first. `scripts/hooks/pre-push` mirrors CI: fmt, clippy with `-Dwarnings`, test and docs for the default
-and `web` feature sets, MSRV, cargo-deny, shellcheck, shfmt, actionlint, workflow concurrency namespacing, the libc
-`#[cfg(unix)]` scan, and the Windows cross-clippy (default and `web`). It skips the cargo steps when the pushed range
+build and `--no-default-features`, MSRV, cargo-deny, shellcheck, shfmt, actionlint, workflow concurrency namespacing,
+the libc `#[cfg(unix)]` scan, and the Windows cross-clippy (both builds). It skips the cargo steps when the pushed range
 changes no cargo input, by `scripts/cargo-inputs.sh`, the classifier CI's `scope` job runs. `scripts/hooks/pre-commit`
 checks only the staged files: `cargo fmt` when a `.rs` file is staged, shellcheck, shfmt, actionlint, and markdownlint
 over the staged blobs, so the canonical config's `fix: true` never rewrites a file mid-commit. Tracked in git and

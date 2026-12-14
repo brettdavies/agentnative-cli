@@ -7,7 +7,9 @@
 //! The release gate over the same ledger, in `scripts/release/smoke.sh`, is
 //! here too.
 
-#![cfg(unix)]
+// The scripts under test run only on Ubuntu runners and need bash 4.4 or later,
+// which macOS does not ship.
+#![cfg(target_os = "linux")]
 
 use std::collections::BTreeSet;
 use std::fs;

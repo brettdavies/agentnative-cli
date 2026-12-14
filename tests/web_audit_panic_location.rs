@@ -6,6 +6,7 @@
 mod common;
 
 use std::panic::catch_unwind;
+use std::path::Path;
 use std::sync::Arc;
 
 use agentnative::panics::{describe, keep_locations};
@@ -35,18 +36,17 @@ fn a_panic_reports_where_it_was_raised_whatever_panicked_since() {
     let second = catch_unwind(|| panic!("a later bug")).unwrap_err();
     let (first, second) = (describe(&*first), describe(&*second));
     drop(std::panic::take_hook());
+    let panicking_rs = Path::new("tests").join("common").join("panicking.rs");
     assert!(
-        same_message.ends_with(&format!(
-            "(tests/web_audit_panic_location.rs:{RAISED_HERE_LINE})"
-        )),
+        same_message.ends_with(&format!("({}:{RAISED_HERE_LINE})", file!())),
         "{same_message}"
     );
     assert!(
-        first.starts_with("transport bug (tests/common/panicking.rs:"),
+        first.starts_with(&format!("transport bug ({}:", panicking_rs.display())),
         "{first}"
     );
     assert!(
-        second.starts_with("a later bug (tests/web_audit_panic_location.rs:"),
+        second.starts_with(&format!("a later bug ({}:", file!())),
         "{second}"
     );
 }

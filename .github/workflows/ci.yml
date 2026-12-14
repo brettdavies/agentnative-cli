@@ -138,13 +138,15 @@ jobs:
       test_runner: nextest
       nextest_version: *nextest-version
 
-  # The reusable workflow above builds the default feature set. The local web
-  # audit is the `web` feature, off by default, so these jobs hold that build
-  # to the same clippy, test and Windows bars. They do not wait on the scope
-  # job: they run on every pull request whatever the classifier decides, so the
-  # required "Web feature (clippy, test)" check never rests on its verdict. A
-  # warm run builds what each step compiles: `cargo check` fills the
-  # dependencies clippy reuses, and the tests build with `--no-run`.
+  # The reusable workflow above builds the default feature set, which holds the
+  # local web audit. These jobs hold the other side of the `web` feature, the
+  # `--no-default-features` build with no networking stack, to the same clippy,
+  # test and Windows bars. They do not wait on the scope job: they run on every
+  # pull request whatever the classifier decides, so the required
+  # "Web feature (clippy, test)" check never rests on its verdict. That name is
+  # the one the Protect dev ruleset requires. A warm run builds what each step
+  # compiles: `cargo check` fills the dependencies clippy reuses, and the tests
+  # build with `--no-run`.
   web:
     name: Web feature (clippy, test)
     runs-on: ubuntu-22.04
@@ -164,14 +166,14 @@ jobs:
         with:
           cache-on-failure: ${{ github.event_name == 'pull_request' }}
 
-      - name: Clippy
-        run: cargo ${{ github.event_name == 'pull_request' && 'clippy' || 'check' }} --all-targets --features web
+      - name: Clippy, without the web feature
+        run: cargo ${{ github.event_name == 'pull_request' && 'clippy' || 'check' }} --all-targets --no-default-features
 
-      - name: Tests
-        run: cargo test --features web ${{ env.TEST_NO_RUN }}
+      - name: Tests, without the web feature
+        run: cargo test --no-default-features ${{ env.TEST_NO_RUN }}
 
-  web-windows:
-    name: Web feature (Windows check)
+  no-default-features-windows:
+    name: No default features (Windows check)
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -187,23 +189,51 @@ jobs:
         with:
           cache-on-failure: ${{ github.event_name == 'pull_request' }}
 
-      # aws-lc-sys (behind rustls's aws-lc-rs provider) assembles with NASM on
-      # x86-64 Windows, and the hosted Windows image does not ship it.
-      - name: Install NASM
-        shell: pwsh
-        run: |
-          choco install nasm --no-progress --yes
-          Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\NASM'
+      - name: Check (Windows), without the web feature
+        run: cargo check --all-targets --no-default-features
 
-      - name: Check (Windows)
-        run: cargo check --all-targets --features web
+  # A release ships `anc web` on Windows and macOS, and each platform has its own
+  # sockets and paths, which `ci / Windows check` only compiles. Only the web
+  # tests run here: `cross_os_tests` runs every target, and the audit tests hold
+  # Unix tools and paths. A fixture site trusts the test CA through SSL_CERT_FILE,
+  # so these do not read the keychain or the Windows root store. A warm run
+  # builds the tests with `--no-run`.
+  web-cross-os:
+    name: Web tests
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-15 is the value of MACOS_RUNNER in brettdavies/.github's
+        # .github/runner-labels.env, whose guard does not reach this repo.
+        # macos-latest is macOS 26, with too little runner capacity to start reliably.
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: ${{ github.event_name == 'pull_request' }}
+
+      - name: Web library tests
+        run: "cargo test --lib web_audit:: ${{ env.TEST_NO_RUN }}"
+
+      - name: Web test targets
+        shell: bash
+        run: cargo test --no-fail-fast --test 'web_audit*' ${{ env.TEST_NO_RUN }}
 
   # The web audit's TLS stack, HTTP client and regex engine are the one cost
   # a Rust-native port can silently lose, so the release artifact is measured
-  # rather than assumed. The ceiling lives in the script. The build enables the
-  # `web` feature: that is the binary a release ships once the feature is on
-  # by default. A warm run builds the binary and installs jaq, and checks
-  # neither.
+  # rather than assumed. The ceiling lives in the script. This is the default
+  # build, the binary a release ships. A warm run builds the binary and installs
+  # jaq, and checks neither.
   size:
     name: Release binary size
     runs-on: ubuntu-latest
@@ -217,7 +247,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Build release
-        run: cargo build --release --features web
+        run: cargo build --release
 
       - name: Check size against the ceiling
         if: github.event_name == 'pull_request'
@@ -249,7 +279,7 @@ jobs:
   # leaves on this ref. It needs every job that saves a cache in a warm run, so
   # it runs after their saves.
   prune-caches:
-    needs: [warm, web, web-windows, size]
+    needs: [warm, web, no-default-features-windows, web-cross-os, size]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     permissions:
       actions: write

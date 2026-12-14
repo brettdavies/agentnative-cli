@@ -22,11 +22,12 @@ use agentnative::panics::panic_message;
 use agentnative::web_audit::audit_resolver::AuditResolver;
 use agentnative::web_audit::credential::{Credential, TokenSource};
 use agentnative::web_audit::engine::{
-    DEGRADED_PER_CHECK_TIMEOUT, EXTERNAL_DNS_WITHHELD, FetchHandle, HandlerContext, HandlerSet,
-    ProbeOutcome, ProbeStatus, ProgressSink, RunInput, RunOutcome, RunReport, Unported,
-    run_web_audit,
+    DEGRADED_PER_CHECK_TIMEOUT, EXTERNAL_DNS_OPTED_OUT, EXTERNAL_DNS_WITHHELD, FetchHandle,
+    HandlerContext, HandlerSet, ProbeOutcome, ProbeStatus, ProgressSink, RunInput, RunOutcome,
+    RunReport, Unported, run_web_audit,
 };
 use agentnative::web_audit::fetch::FetchInit;
+use agentnative::web_audit::handlers::default_handlers;
 use agentnative::web_audit::headers::Headers;
 use agentnative::web_audit::locality::{Locality, Resolver};
 use agentnative::web_audit::mock::{MockResponse, MockRule, MockTransport};
@@ -159,11 +160,7 @@ fn stand_in_handlers() -> Arc<HandlerSet> {
             );
         })
     });
-    set.register("dns-doh", |check, ctx| {
-        probe_with(check, ctx, |ctx, item| {
-            item.insert("external_dns".to_string(), json!(ctx.external_dns));
-        })
-    });
+    set.register("dns-doh", probe);
     set.register_eval("legacy-alias-redirects", probe);
     Arc::new(set)
 }
@@ -812,16 +809,56 @@ fn the_dns_gate_withholds_external_resolvers_for_a_local_target_unless_overridde
             .any(|r| r.url.ends_with("__probe/dns-aid")),
         "the override must let the DNS handler run"
     );
-    assert_eq!(
-        raw(&overridden, "dns-aid", "external_dns"),
-        Some(&json!(true))
-    );
 
     let public = complete(run_web_audit(input(
         Arc::new(MockTransport::new(vec![], html(200))),
         stand_in_handlers(),
     )));
     assert_eq!(row(&public, "dns-aid").status, ScorecardStatus::Pass);
+}
+
+#[test]
+fn the_no_external_dns_flag_withholds_every_resolver_for_any_target() {
+    let run = |no_external_dns: bool, url: &str, external_dns: bool| {
+        let transport = Arc::new(MockTransport::new(vec![], html(200)));
+        let mut input = RunInput::new(
+            url,
+            handle(Arc::clone(&transport) as Arc<_>),
+            Arc::new(default_handlers()),
+        );
+        input.per_check_timeout = Duration::from_secs(2);
+        input.per_audit_deadline = Duration::from_secs(20);
+        input.external_dns = external_dns;
+        input.no_external_dns = no_external_dns;
+        (complete(run_web_audit(input)), transport)
+    };
+    let queried = |transport: &MockTransport| {
+        transport
+            .requests()
+            .iter()
+            .filter(|r| r.url.contains("cloudflare-dns.com") || r.url.contains("dns.google"))
+            .count()
+    };
+
+    // A public target's name goes to the resolvers by default, which is what
+    // makes the withheld run below a fact about the flag.
+    let (_, transport) = run(false, BASE, false);
+    assert!(
+        queried(&transport) > 0,
+        "a public target queries a resolver"
+    );
+
+    for (url, external_dns) in [
+        (BASE, false),
+        ("https://127.0.0.1:8080/", false),
+        (BASE, true),
+    ] {
+        let (withheld, transport) = run(true, url, external_dns);
+        assert_eq!(queried(&transport), 0, "{url} reached a public resolver");
+        let dns = row(&withheld, "dns-aid");
+        assert_eq!(dns.status, ScorecardStatus::NA, "{url}");
+        assert_eq!(dns.evidence, EXTERNAL_DNS_OPTED_OUT, "{url}");
+    }
 }
 
 #[test]
@@ -841,8 +878,8 @@ fn the_vantage_names_the_network_the_target_sits_on() {
     assert_eq!(vantage(BASE), ("public".to_string(), false));
 }
 
-// Deadline scenarios: a target that answers the root and discovery, then
-// never finishes another request.
+// Deadline scenarios: a target that answers the root and discovery at once,
+// then never finishes another request.
 
 enum Stall {
     /// Hold the request for its whole timeout, then report the timeout.
@@ -853,9 +890,39 @@ enum Stall {
     Trickle,
 }
 
+/// One request a stalled run sent: its URL, its timeout, and when it went out.
+#[derive(Clone)]
+struct Sent {
+    url: String,
+    timeout: Duration,
+    issued: Duration,
+}
+
+impl std::fmt::Debug for Sent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let path = self.url.rsplit('/').next().unwrap_or(&self.url);
+        write!(f, "{path} at {:?} for {:?}", self.issued, self.timeout)
+    }
+}
+
+/// The stalled run's per-check timeout, `T`.
+const STALL_TIMEOUT: Duration = Duration::from_millis(200);
+
+/// The stalled run's per-audit deadline, `2T`, so the deadline's last stretch, where the
+/// engine cuts a request's timeout to what is left, is `[T, 2T)`. The root and discovery
+/// answer at once, so the first probes go out a few milliseconds in. Each holds its worker
+/// for its whole timeout, and neither the transport's sleep nor the engine's timed wait
+/// ends early, so no later probe goes out before `T`. One goes out before `2T` unless the
+/// first probes started more than `T` in, which leaves about 190 ms of margin. The first
+/// wave runs its full timeout and ends before the deadline, so its rows, `llms-txt` among
+/// them, end in `error`. The second is the late wave: its timeouts are cut to what is left,
+/// and its rows end as deadline skips.
+const STALL_DEADLINE: Duration = STALL_TIMEOUT.saturating_mul(2);
+
 struct StallTransport {
     mode: Stall,
-    seen: Mutex<Vec<(String, Duration)>>,
+    started: Instant,
+    seen: Mutex<Vec<Sent>>,
 }
 
 struct TrickleBody {
@@ -879,10 +946,11 @@ impl Read for TrickleBody {
 
 impl Transport for StallTransport {
     fn send(&self, request: &Request) -> Result<Response, TransportError> {
-        self.seen
-            .lock()
-            .unwrap()
-            .push((request.url.clone(), request.timeout));
+        self.seen.lock().unwrap().push(Sent {
+            url: request.url.clone(),
+            timeout: request.timeout,
+            issued: self.started.elapsed(),
+        });
         let path = url::Url::parse(&request.url).unwrap().path().to_string();
         if path == "/" {
             return Ok(Response {
@@ -919,19 +987,35 @@ impl Transport for StallTransport {
     }
 }
 
-fn run_stalled(mode: Stall) -> (Box<RunReport>, Duration, Vec<(String, Duration)>) {
+fn run_stalled(mode: Stall) -> (Box<RunReport>, Duration, Vec<Sent>) {
+    let started = Instant::now();
     let transport = Arc::new(StallTransport {
         mode,
+        started,
         seen: Mutex::new(Vec::new()),
     });
     let mut input = input(transport.clone(), stand_in_handlers());
-    input.per_check_timeout = Duration::from_millis(200);
-    input.per_audit_deadline = Duration::from_millis(700);
-    let started = Instant::now();
+    input.per_check_timeout = STALL_TIMEOUT;
+    input.per_audit_deadline = STALL_DEADLINE;
     let report = complete(run_web_audit(input));
     let elapsed = started.elapsed();
     let seen = transport.seen.lock().unwrap().clone();
     (report, elapsed, seen)
+}
+
+/// The deadline scenarios need the root: with the root fetch failed, the root-dependent
+/// checks never queue, and no probe reaches the deadline's last stretch.
+fn assert_root_answered(report: &RunReport, seen: &[Sent]) {
+    let unresolved = report
+        .results
+        .iter()
+        .filter(|r| r.evidence == "antecedent unresolvable: root fetch failed")
+        .count();
+    assert_eq!(
+        unresolved, 0,
+        "the stalled site's root fetch failed, so {unresolved} checks never queued and no \
+         probe reached the deadline's last stretch: {seen:?}"
+    );
 }
 
 fn deadline_skips(report: &RunReport) -> usize {
@@ -948,55 +1032,68 @@ fn deadline_skips(report: &RunReport) -> usize {
 #[test]
 fn a_tarpit_that_honors_timeouts_ends_inside_the_deadline_with_shortened_late_requests() {
     let (report, elapsed, seen) = run_stalled(Stall::HonorTimeout);
-    assert!(elapsed < Duration::from_millis(700 + 600), "{elapsed:?}");
+    assert_root_answered(&report, &seen);
+    assert!(
+        elapsed < STALL_DEADLINE + Duration::from_millis(600),
+        "{elapsed:?}"
+    );
     assert_eq!(report.results.len(), CHECKS.len());
     assert!(!report.complete);
     assert!(deadline_skips(&report) > 0);
-    let probes: Vec<&(String, Duration)> = seen
-        .iter()
-        .filter(|(u, _)| u.contains("__probe/"))
-        .collect();
-    assert!(probes.iter().all(|(_, t)| *t <= Duration::from_millis(200)));
+    let probes: Vec<&Sent> = seen.iter().filter(|s| s.url.contains("__probe/")).collect();
     assert!(
-        probes.iter().any(|(_, t)| *t < Duration::from_millis(200)),
-        "no request carried a shortened timeout: {:?}",
-        probes.iter().map(|(_, t)| t).collect::<Vec<_>>()
+        probes.iter().all(|s| s.timeout <= STALL_TIMEOUT),
+        "{seen:?}"
     );
-    assert_eq!(row(&report, "robots").status, ScorecardStatus::Error);
+    assert!(
+        probes.iter().any(|s| s.timeout < STALL_TIMEOUT),
+        "no request carried a shortened timeout: {seen:?}"
+    );
+    assert_eq!(row(&report, "llms-txt").status, ScorecardStatus::Error);
 }
 
 #[test]
 fn a_tarpit_that_never_returns_is_abandoned_at_the_deadline() {
-    let (report, elapsed, _) = run_stalled(Stall::Forever);
-    assert!(elapsed < Duration::from_millis(700 + 600), "{elapsed:?}");
+    let (report, elapsed, seen) = run_stalled(Stall::Forever);
+    assert_root_answered(&report, &seen);
+    assert!(
+        elapsed < STALL_DEADLINE + Duration::from_millis(600),
+        "{elapsed:?}"
+    );
     assert_eq!(report.results.len(), CHECKS.len());
     assert!(!report.complete);
     // No stalled request ever returned: each caller reported its timeout at
     // its own deadline, and the checks still queued at the audit's deadline
     // were skipped.
     assert!(deadline_skips(&report) >= 9, "{}", deadline_skips(&report));
-    let robots = row(&report, "robots");
-    assert_eq!(robots.status, ScorecardStatus::Error);
+    let llms_txt = row(&report, "llms-txt");
+    assert_eq!(llms_txt.status, ScorecardStatus::Error);
     assert!(
-        robots.evidence.contains("TimeoutError: deadline exceeded"),
+        llms_txt
+            .evidence
+            .contains("TimeoutError: deadline exceeded"),
         "{}",
-        robots.evidence
+        llms_txt.evidence
     );
 }
 
 #[test]
 fn a_slow_loris_body_ends_inside_the_deadline() {
     let (report, elapsed, seen) = run_stalled(Stall::Trickle);
-    assert!(elapsed < Duration::from_millis(700 + 600), "{elapsed:?}");
+    assert_root_answered(&report, &seen);
+    assert!(
+        elapsed < STALL_DEADLINE + Duration::from_millis(600),
+        "{elapsed:?}"
+    );
     assert_eq!(report.results.len(), CHECKS.len());
     assert!(!report.complete);
     assert!(deadline_skips(&report) > 0);
-    let probes: Vec<&(String, Duration)> = seen
-        .iter()
-        .filter(|(u, _)| u.contains("__probe/"))
-        .collect();
-    assert!(probes.iter().any(|(_, t)| *t < Duration::from_millis(200)));
-    assert_eq!(row(&report, "robots").status, ScorecardStatus::Error);
+    let probes: Vec<&Sent> = seen.iter().filter(|s| s.url.contains("__probe/")).collect();
+    assert!(
+        probes.iter().any(|s| s.timeout < STALL_TIMEOUT),
+        "no request carried a shortened timeout: {seen:?}"
+    );
+    assert_eq!(row(&report, "llms-txt").status, ScorecardStatus::Error);
 }
 
 #[test]

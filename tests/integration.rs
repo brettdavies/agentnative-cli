@@ -1141,6 +1141,22 @@ fn a_missing_audit_path_is_path_not_found_with_the_path_as_given() {
     assert_eq!(envelope["next_step"], audit_fix_target_step(), "{envelope}");
 }
 
+/// A name no file on this platform can have names no file: a name longer than
+/// a file name may be here, as `host:port` is on Windows.
+#[test]
+fn a_name_no_file_can_have_is_path_not_found() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let name = "a".repeat(300);
+    let envelope = error_envelope_of(cmd().current_dir(dir.path()).args([
+        "audit",
+        name.as_str(),
+        "--output",
+        "json",
+    ]));
+    assert_eq!(envelope["error"], "path-not-found", "{envelope}");
+    assert_eq!(envelope["path"], name.as_str(), "{envelope}");
+}
+
 #[test]
 fn a_command_not_on_path_is_command_not_found_with_the_name() {
     let envelope = error_envelope(&[

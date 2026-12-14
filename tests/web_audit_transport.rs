@@ -569,9 +569,11 @@ fn a_gzip_response_returns_at_its_headers_without_waiting_for_the_body() {
     );
     let transport = UreqTransport::with_trust(UA, None, TrustConfig::new(test_ca()));
     let started = Instant::now();
+    // The listener is on 127.0.0.1. Windows tries `localhost` at ::1 first and
+    // retries a refused connect for about 1.5 s before falling back.
     let response = transport
         .send(&request(
-            &format!("https://localhost:{}/", addr.port()),
+            &format!("https://127.0.0.1:{}/", addr.port()),
             2500,
             false,
         ))
@@ -697,8 +699,10 @@ fn ureq_transport_reports_connection_refused_as_a_network_error() {
     let addr = listener.local_addr().unwrap();
     drop(listener);
     let transport = UreqTransport::new(UA);
+    // Windows retries a connect that a closed localhost port refuses for about
+    // two seconds before reporting it, so a shorter budget reads as a timeout.
     let err = transport
-        .send(&request(&format!("http://{addr}/"), 2000, false))
+        .send(&request(&format!("http://{addr}/"), 10_000, false))
         .expect_err("refused");
     assert!(matches!(err, TransportError::Network(_)), "{err:?}");
 }

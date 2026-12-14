@@ -7,6 +7,7 @@ mod common;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -532,5 +533,44 @@ fn a_lookup_failure_reads_as_the_resolvers_own_account_at_connect() {
     assert_eq!(
         error.to_string(),
         "NetworkError: no such host: missing.example"
+    );
+}
+
+fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("read a source directory") {
+        let path = entry.expect("read a directory entry").path();
+        if path.is_dir() {
+            rust_files(&path, found);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+/// Every host an audit decides about is classified through the audit's one
+/// resolver. Code that builds a system resolver of its own classes a name by a
+/// second lookup, which a shifting answer can make disagree with the audit's, so a
+/// side request could read public a host the audit treats as local.
+#[test]
+fn only_the_audit_resolver_builds_a_system_resolver() {
+    let allowed = [
+        Path::new("src/web_audit/locality.rs"),
+        Path::new("src/web_audit/audit_resolver.rs"),
+    ];
+    let mut sources = Vec::new();
+    rust_files(Path::new("src"), &mut sources);
+    let own: Vec<PathBuf> = sources
+        .into_iter()
+        .filter(|path| !allowed.contains(&path.as_path()))
+        .filter(|path| {
+            std::fs::read_to_string(path)
+                .expect("read a source file")
+                .contains("SystemResolver")
+        })
+        .collect();
+    assert!(
+        own.is_empty(),
+        "{own:?} build a resolver of their own; take the audit's from the transport \
+         (`UreqTransport::resolver`) so every classification is the audit's"
     );
 }

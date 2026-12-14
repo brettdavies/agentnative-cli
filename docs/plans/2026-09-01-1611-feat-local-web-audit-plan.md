@@ -3060,6 +3060,13 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   `anc web`: the bump that clears #367's four ledger entries once the site refuses single-label hosts, the release docs
   and parity gate that still describe a tree stripping `src/web_audit` (slot agentnative-cli/1, branch
   `fix/release-docs-web-default`), and the release canon re-vendor from agent-skills (slot agentnative-cli/2).
+- 2026-12-14: release prep merged to `dev` with Brett's approval, `dev` CI and `web-audit-bump` green on each: #368
+  (b16d0dc) builds the release binary with plain `cargo build --release` and refuses a tree without `src/web_audit/` in
+  the parity gate, `smoke.sh` and `web-audit-release-gate.yml`, which skipped it; #369 (e0ece57) re-vendors the release
+  canon at agent-skills ec28974, its code review, `/devex-review` (7/10) and security audit each with no P0 or P1 and
+  every finding sent upstream as canon text. Two fixes from #301's close-out also merged: #370 (c270ba2), a test that
+  fails when code outside the audit resolver builds a `SystemResolver`, and #371 (e57027e), which raises a sibling
+  probe's panic on the insecure-scheme early return. Left before the cut: the bump that clears #367's ledger entries.
 
 ## GSTACK REVIEW REPORT
 

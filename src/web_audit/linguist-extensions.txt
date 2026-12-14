@@ -1,4 +1,4 @@
-# github-linguist/linguist@c26d14a50f639607c5c80e99187e5ca39fc1695e lib/linguist/languages.yml (MIT)
+# github-linguist/linguist@ebda35ed17a8c60935e25f0a9845507b1417e479 lib/linguist/languages.yml (MIT)
 1
 1in
 1m
@@ -107,6 +107,7 @@ bas
 bash
 bat
 bats
+bazel
 bb
 bbappend
 bbclass
@@ -162,6 +163,7 @@ ccxml
 cdc
 cdf
 cds
+cedar
 ceylon
 cfc
 cfg
@@ -190,6 +192,7 @@ cljc
 cljs
 cljscm
 cljx
+clle
 clp
 cls
 clue
@@ -207,6 +210,7 @@ code-workspace
 coffee
 com
 command
+compact
 config
 conll
 conllu
@@ -263,6 +267,7 @@ darcspatch
 dart
 das
 dats
+dax
 db2
 dcl
 ddl
@@ -283,6 +288,7 @@ ditaval
 djs
 dlm
 dm
+dml
 do
 dockerfile
 dof
@@ -447,6 +453,7 @@ go
 god
 gohtml
 golo
+goose
 gotmpl
 gp
 gpb
@@ -605,6 +612,7 @@ just
 k
 kak
 kdl
+kerml
 kid
 kit
 kk
@@ -662,6 +670,7 @@ lookml
 lp
 lpr
 ls
+lsf
 lsl
 lslp
 lsp
@@ -685,6 +694,7 @@ makefile
 mako
 man
 mao
+maple
 markdown
 marko
 mask
@@ -723,6 +733,7 @@ metal
 metta
 mf
 mg
+mill
 minid
 mint
 mir
@@ -903,13 +914,16 @@ pig
 pike
 pir
 pkb
+pkg
 pkgproj
 pkl
 pks
 pl
+pl1
 pl6
 plantuml
 plb
+pli
 plist
 plot
 pls
@@ -1124,6 +1138,7 @@ sig
 sip
 sj
 sjs
+sk
 sl
 slang
 sld
@@ -1206,6 +1221,7 @@ swg
 swift
 swig
 syntax
+sysml
 t
 tab
 tac
@@ -1312,6 +1328,7 @@ vdf
 veo
 verse
 vert
+veryl
 vh
 vhd
 vhdl
@@ -1323,6 +1340,7 @@ vhs
 vht
 vhw
 vim
+vim9
 vimrc
 viw
 vmb
@@ -1369,6 +1387,7 @@ workbook
 workflow
 wren
 ws
+wsb
 wsdl
 wsf
 wsgi

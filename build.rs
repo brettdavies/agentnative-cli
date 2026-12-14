@@ -1,4 +1,4 @@
-//! Build script. Codegen pipelines plus build_info:
+//! Build script. Two codegen pipelines plus build_info:
 //!
 //! 1. Vendored spec frontmatter (`src/principles/spec/principles/p*-*.md`) →
 //!    `$OUT_DIR/generated_requirements.rs`. Driven by `build_support/parser.rs`.
@@ -7,6 +7,10 @@
 //!    single source of truth for the `SkillHost` enum, `KNOWN_HOSTS` const,
 //!    and `resolve_host` fn, through `build_support/skill_hosts.rs`. Updates
 //!    to the JSON regenerate the Rust map on next build — no manual sync.
+//! 3. Vendored web-audit registry (`src/web_audit/vendored/`) →
+//!    `$OUT_DIR/generated_web_registry.rs`. Driven by
+//!    `build_support/web_registry/`, which reads the site's vendoring contract
+//!    and compiles every registry pattern with the `regex` crate.
 //!
 //! Errors here are *intentionally loud* — every parse failure cites the
 //! file, requirement / host id, and field. The build is the right time to
@@ -16,10 +20,14 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
+#[path = "build_support/js_regex.rs"]
+mod js_regex;
 #[path = "build_support/parser.rs"]
 mod parser;
 #[path = "build_support/skill_hosts.rs"]
 mod skill_hosts;
+#[path = "build_support/web_registry/mod.rs"]
+mod web_registry;
 #[path = "build_support/yaml.rs"]
 mod yaml;
 
@@ -33,6 +41,7 @@ fn main() {
 
     emit_build_info(&manifest_dir);
     emit_skill_hosts(&manifest_dir);
+    emit_web_registry(&manifest_dir);
 
     let spec_version = match fs::read_to_string(spec_dir.join("VERSION")) {
         Ok(s) => s.trim().to_string(),
@@ -136,5 +145,48 @@ fn emit_skill_hosts(manifest_dir: &std::path::Path) {
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let out_path = out_dir.join("generated_hosts.rs");
     fs::write(&out_path, skill_hosts::render(&hosts))
+        .unwrap_or_else(|e| panic!("cannot write {}: {e}", out_path.display()));
+}
+
+/// Emit `$OUT_DIR/generated_web_registry.rs` from the site's vendoring contract under
+/// `src/web_audit/vendored/contract/`. A contract this build cannot read fails it,
+/// naming the file and the entry; see `build_support/web_registry/`.
+fn emit_web_registry(manifest_dir: &std::path::Path) {
+    let vendored = manifest_dir.join("src/web_audit/vendored");
+    println!("cargo:rerun-if-changed=build_support/web_registry/");
+    println!("cargo:rerun-if-changed=build_support/js_regex.rs");
+    let read = |relative: &str| -> String {
+        let path = vendored.join(relative);
+        println!("cargo:rerun-if-changed=src/web_audit/vendored/{relative}");
+        fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!(
+                "read {}: {e}\n  run `scripts/sync-web-audit.sh` to vendor the web-audit inputs",
+                path.display()
+            )
+        })
+    };
+    let site_sha = read("SITE_SHA").trim().to_string();
+    if site_sha.len() != 40 || !site_sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        panic!(
+            "src/web_audit/vendored/SITE_SHA must hold a full 40-hex commit SHA (got {site_sha:?})"
+        );
+    }
+    let consts = web_registry::read_constants(&read("contract/constants.json"))
+        .unwrap_or_else(|e| panic!("\n  {e}\n"));
+    let registry = web_registry::read_registry(&read("contract/registry.json"))
+        .unwrap_or_else(|e| panic!("\n  {e}\n"));
+    let remediation = web_registry::read_remediation(&read("contract/remediation.json"))
+        .unwrap_or_else(|e| panic!("\n  {e}\n"));
+    let src = web_registry::emit_rust(
+        &registry,
+        &remediation,
+        &consts,
+        &site_sha,
+        &read("contract/FINGERPRINT"),
+    );
+
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let out_path = out_dir.join("generated_web_registry.rs");
+    fs::write(&out_path, src)
         .unwrap_or_else(|e| panic!("cannot write {}: {e}", out_path.display()));
 }

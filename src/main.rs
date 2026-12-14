@@ -1,34 +1,68 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
+#[cfg(feature = "web")]
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use clap::Parser as _;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use agentnative::argv::{format_invocation, inject_default_subcommand};
+use agentnative::argv::{format_invocation, inject_default_subcommand, verbose_rerun};
 use agentnative::audit::Audit;
 use agentnative::audits::behavioral::{all_behavioral_audits, declared_short_aliases};
 use agentnative::audits::project::all_project_audits;
 use agentnative::audits::source::all_source_audits;
 use agentnative::build_info::ANC_VERSION;
 use agentnative::cli::{Cli, Commands, EmitKind, OutputFormat, SkillCmd};
+#[cfg(feature = "web")]
+use agentnative::cli::{ColorChoice, SiteType};
 use agentnative::completions;
 use agentnative::error::AppError;
+use agentnative::exit_codes::EXIT_COULD_NOT_CHECK;
+use agentnative::panics::describe;
 use agentnative::principles::matrix;
+#[cfg(feature = "web")]
+use agentnative::principles::registry::SPEC_VERSION;
 use agentnative::principles::registry::{
     ExceptionCategory, SUPPRESSION_EVIDENCE_PREFIX, suppresses,
 };
-use agentnative::project::Project;
 use agentnative::project::select::{self, Choice, Unselected};
+use agentnative::project::{DiscoverError, Project};
 use agentnative::runner::{BinaryRunner, RunStatus, adopt_orphans};
 use agentnative::scorecard::{
     AncInfo, PlatformInfo, RunInfo, RunMetadata, TargetInfo, TextOptions, ToolInfo, audience,
     build_row_results, compute_badge, exit_code, format_json, format_text,
 };
 use agentnative::spawn_env::withhold_anc_secrets;
+#[cfg(feature = "web")]
+use agentnative::spawn_env::{WEB_TOKEN_ENV, WEB_TOKEN_HOST_ENV};
 use agentnative::types::{AuditGroup, AuditResult, AuditStatus, Confidence};
+#[cfg(feature = "web")]
+use agentnative::web_audit::credential::{TokenSource, read_token};
+#[cfg(feature = "web")]
+use agentnative::web_audit::emit as web_emit;
+#[cfg(feature = "web")]
+use agentnative::web_audit::engine::{FetchHandle, RunInput, RunOutcome, run_web_audit};
+#[cfg(feature = "web")]
+use agentnative::web_audit::fetch::{proxy, trust};
+#[cfg(feature = "web")]
+use agentnative::web_audit::handlers::default_handlers;
+#[cfg(feature = "web")]
+use agentnative::web_audit::registry::{AUDIT_USER_AGENT, check_by_id};
+#[cfg(feature = "web")]
+use agentnative::web_audit::scorecard::to_wire_json;
+#[cfg(feature = "web")]
+use agentnative::web_audit::signal::PendingCheck;
+#[cfg(feature = "web")]
+use agentnative::web_audit::target as web_target;
+#[cfg(feature = "web")]
+use agentnative::web_audit::token_host::{TokenBinding, read_token_binding};
+#[cfg(feature = "web")]
+use agentnative::web_audit::{render, transport::UreqTransport};
 use agentnative::{anc_toml, argv, audits, color, json_error, output, skill_install};
 
 const SCORECARD_SCHEMA_JSON: &str = include_str!("../schema/scorecard.schema.json");
+#[cfg(feature = "web")]
+const WEB_SCORECARD_SCHEMA_JSON: &str = include_str!("../schema/web-scorecard.schema.json");
 
 fn main() {
     // Fix SIGPIPE handling so piping to head/grep works correctly.
@@ -39,15 +73,23 @@ fn main() {
 
     // Capture raw argv once for the JSON-mode sniff. `run()` re-reads it
     // for `format_invocation`, but the sniff has to happen before
-    // `try_parse_from` so clap-internal failures route through the JSON
+    // `parse_argv` so clap-internal failures route through the JSON
     // envelope when the user asked for JSON.
     let raw_argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
     let json_mode = json_error::json_mode_in_argv(&raw_argv);
     let help = argv::help_command(&inject_default_subcommand(raw_argv.iter().cloned()));
+    let rerun = verbose_rerun(&raw_argv);
 
-    let code = match run(raw_argv) {
-        Ok(code) => code,
-        Err(e) => {
+    let token_on_stdin = raw_argv.iter().any(|arg| arg == "--token-stdin");
+
+    // In JSON mode a panic's message and location reach its row or the envelope
+    // below, and raw panic text would break the stderr stream the envelope is
+    // written to, unless `--verbose` asked for more than the envelope.
+    agentnative::panics::keep_locations(!json_mode);
+
+    let code = match catch_unwind(AssertUnwindSafe(|| run(raw_argv))) {
+        Ok(Ok(code)) => code,
+        Ok(Err(e)) => {
             if json_mode {
                 let envelope = json_error::render_error(
                     "runtime",
@@ -61,6 +103,27 @@ fn main() {
                 eprintln!("error: {e}");
             }
             2
+        }
+        Err(panic) => {
+            let message = format!("anc {ANC_VERSION} panicked: {}", describe(&*panic));
+            let step = json_error::NextStep::report_bug(rerun, token_on_stdin);
+            if json_mode {
+                let envelope = json_error::render_error(
+                    "runtime",
+                    "panic",
+                    &message,
+                    EXIT_COULD_NOT_CHECK,
+                    &step,
+                );
+                eprintln!("{envelope}");
+            } else {
+                let run_it = step.command.or(step.template).unwrap_or_default();
+                eprintln!(
+                    "error: {message}\nThis is a bug in anc. Run `{run_it}` and report what it prints at {}",
+                    json_error::ISSUE_TRACKER
+                );
+            }
+            EXIT_COULD_NOT_CHECK
         }
     };
     std::process::exit(code);
@@ -79,10 +142,15 @@ fn run(raw_argv: Vec<std::ffi::OsString>) -> Result<i32, AppError> {
     let json_mode = json_error::json_mode_in_argv(&raw_argv);
 
     let argv = inject_default_subcommand(raw_argv.iter().cloned());
-    let cli = match Cli::try_parse_from(argv.iter().cloned()) {
+    let cli = match Cli::parse_argv(&argv) {
         Ok(cli) => cli,
         Err(e) => return Ok(handle_clap_error(e, json_mode, &argv)),
     };
+    if cli.verbose {
+        agentnative::panics::print_panics();
+    }
+    #[cfg(feature = "panic-probe")]
+    agentnative::panics::probe("run");
 
     // --quiet is global (visible in top-level --help for agent discoverability)
     let quiet = cli.quiet;
@@ -98,7 +166,8 @@ fn run(raw_argv: Vec<std::ffi::OsString>) -> Result<i32, AppError> {
         return Ok(0);
     }
 
-    if verbose && !quiet {
+    // JSON mode keeps stderr to one envelope, and a next step can add `--verbose` to it.
+    if verbose && !quiet && !json_mode && !json_alias {
         eprintln!(
             "verbose: anc {ANC_VERSION} starting; raw argv has {} tokens",
             raw_argv.len()
@@ -151,6 +220,42 @@ fn run(raw_argv: Vec<std::ffi::OsString>) -> Result<i32, AppError> {
             completions::write(shell, &mut cmd, "anc", &mut std::io::stdout())?;
             return Ok(0);
         }
+        #[cfg(feature = "web")]
+        Some(Commands::Web {
+            target,
+            site_type,
+            check,
+            external_dns,
+            no_external_dns,
+            no_follow,
+            ca_cert,
+            token_stdin,
+            token_host,
+            output,
+        }) => {
+            return run_web(WebRun {
+                target,
+                site_type,
+                check,
+                external_dns,
+                no_external_dns,
+                follow_declarations: !no_follow,
+                ca_cert,
+                token_stdin,
+                token_host,
+                // Routing inserts one token, so equal lengths mean `web` was typed.
+                web_typed: argv.len() == raw_argv.len(),
+                argv: raw_argv.clone(),
+                output: if json_alias {
+                    OutputFormat::Json
+                } else {
+                    output
+                },
+                quiet,
+                verbose,
+                color: cli.color,
+            });
+        }
         Some(Commands::Emit { artifact }) => {
             return run_emit(artifact);
         }
@@ -194,19 +299,54 @@ fn run(raw_argv: Vec<std::ffi::OsString>) -> Result<i32, AppError> {
         output
     };
 
+    let json_output = matches!(output, OutputFormat::Json);
+
     // --command resolves a binary from PATH and runs behavioral audits against
     // it. conflicts_with = "path" ensures only one of the two is provided.
     let command_name = command.clone();
     let resolved_path = match command {
-        Some(name) => resolve_command_on_path(&name)?,
+        Some(name) => match resolve_command_on_path(&name)? {
+            Some(found) => found,
+            None => {
+                let message = format!("command '{name}' not found on PATH");
+                return Ok(unusable_target(
+                    "command-not-found",
+                    &message,
+                    ("command", &name),
+                    &argv,
+                    json_output,
+                ));
+            }
+        },
         None => path.clone(),
     };
 
-    let mut project = Project::discover_with_tests(&resolved_path, include_tests)?;
+    let mut project = match Project::discover_with_tests(&resolved_path, include_tests) {
+        Ok(project) => project,
+        Err(error) => {
+            let message = error.to_string();
+            let (slug, given) = match error {
+                DiscoverError::NotFound(given) => (
+                    "path-not-found",
+                    agentnative::project::missing_path_shown(&given),
+                ),
+                DiscoverError::NotExecutable(given) => {
+                    ("path-not-executable", given.to_string_lossy().into_owned())
+                }
+                DiscoverError::Other(error) => return Err(AppError::ProjectDetection(error)),
+            };
+            return Ok(unusable_target(
+                slug,
+                &message,
+                ("path", &given),
+                &argv,
+                json_output,
+            ));
+        }
+    };
     for warning in &project.inventory.warnings {
         eprintln!("warning: {warning}");
     }
-    let json_output = matches!(output, OutputFormat::Json);
     if project.path.is_dir() {
         let candidates = &project.inventory.candidates;
         let selected = match select::select(candidates, &project.path, bin.as_deref()) {
@@ -331,7 +471,21 @@ fn run(raw_argv: Vec<std::ffi::OsString>) -> Result<i32, AppError> {
             });
             continue;
         }
-        let result = match audit.run(&project) {
+        let ran = catch_unwind(AssertUnwindSafe(|| {
+            #[cfg(feature = "panic-probe")]
+            agentnative::panics::probe(audit.id());
+            audit.run(&project)
+        }));
+        // A debug build ends the run: a `debug_assert!` that fires under a test's
+        // fixture audit has to fail that test, which one `error` row among dozens
+        // may not.
+        let ran = ran.unwrap_or_else(|panic| {
+            if cfg!(debug_assertions) {
+                std::panic::resume_unwind(panic);
+            }
+            Err(anyhow::anyhow!("panic: {}", describe(&*panic)))
+        });
+        let result = match ran {
             Ok(r) => r,
             Err(e) => AuditResult {
                 id: audit.id().to_string(),
@@ -362,7 +516,8 @@ fn run(raw_argv: Vec<std::ffi::OsString>) -> Result<i32, AppError> {
     let audience_label = audience::classify(&results);
     let audit_profile_label = exception_category.map(|c| c.as_kebab_case().to_string());
 
-    // Fan the raw probe results out to per-requirement rows and apply
+    // Fan the raw probe results out to per-requirement rows (an audit that
+    // covers no requirement keeps one row under its own id) and apply
     // antecedent propagation — the same pipeline `build_scorecard` runs for
     // JSON. The text renderer, the badge, and the exit code all read this
     // projected set, so every surface agrees on the row set, counts, score,
@@ -444,11 +599,20 @@ Examples:
   anc emit schema | jq '.title'                # inspect the scorecard schema
 ";
 
+#[cfg(feature = "web")]
+const WEB_EXAMPLES: &str = "\
+  anc web localhost:8787                       # audit a website, from this machine
+  anc web anc.dev --output json                # the web scorecard for agents
+";
+#[cfg(not(feature = "web"))]
+const WEB_EXAMPLES: &str = "";
+
 fn emit_examples(json_mode: bool) {
+    let block = format!("{EXAMPLES_BLOCK}{WEB_EXAMPLES}");
     if json_mode {
-        output::emit_line(&json_error::render_help(EXAMPLES_BLOCK));
+        output::emit_line(&json_error::render_help(&block));
     } else {
-        output::emit(EXAMPLES_BLOCK);
+        output::emit(&block);
     }
 }
 
@@ -457,7 +621,7 @@ fn emit_examples(json_mode: bool) {
 ///
 /// Clap exits the process internally when `--help` / `--version` are passed
 /// to `parse_from`, so the JSON-mode contract can only be honored by routing
-/// through `try_parse_from` and rebuilding the envelope here. Help and
+/// through `Cli::parse_argv` and rebuilding the envelope here. Help and
 /// version map to `{"kind":"help"|"version", ...}` envelopes; every other
 /// error variant maps to `{"kind":"usage", "error":<slug>, "message":...}`.
 ///
@@ -498,6 +662,7 @@ fn handle_clap_error(error: clap::Error, json_mode: bool, argv: &[std::ffi::OsSt
             2
         }
         kind => {
+            let misrouted = argv::misrouted_flag_hint(&error, argv);
             if json_mode {
                 let (envelope_kind, slug) = json_error::classify_clap_error(kind);
                 // `clap::Error::to_string()` includes its rendered template
@@ -512,10 +677,14 @@ fn handle_clap_error(error: clap::Error, json_mode: bool, argv: &[std::ffi::OsSt
                         (!t.is_empty()).then_some(t)
                     })
                     .unwrap_or(&raw);
+                let message = match &misrouted {
+                    Some(hint) => format!("{first_line}; {hint}"),
+                    None => first_line.to_string(),
+                };
                 let envelope = json_error::render_error_with(
                     envelope_kind,
                     slug,
-                    first_line,
+                    &message,
                     2,
                     &json_error::NextStep::show_help(argv::help_command(argv)),
                     json_error::clap_offending_fields(&error),
@@ -523,6 +692,9 @@ fn handle_clap_error(error: clap::Error, json_mode: bool, argv: &[std::ffi::OsSt
                 eprintln!("{envelope}");
             } else {
                 let _ = error.print();
+                if let Some(hint) = misrouted {
+                    eprintln!("{hint}");
+                }
             }
             2
         }
@@ -837,6 +1009,26 @@ fn usage_error(
     2
 }
 
+/// Print why `anc audit` cannot use its target, with the value the caller
+/// passed as `(key, value)`, and return the usage-error exit code.
+fn unusable_target(
+    slug: &str,
+    message: &str,
+    (key, value): (&str, &str),
+    argv: &[std::ffi::OsString],
+    json: bool,
+) -> i32 {
+    let mut extra = serde_json::Map::new();
+    extra.insert(key.into(), value.into());
+    usage_error(
+        slug,
+        message,
+        &json_error::NextStep::audit_fix_target(argv::help_command(argv)),
+        extra,
+        json,
+    )
+}
+
 fn audit_usage() -> String {
     let mut cli = <Cli as clap::CommandFactory>::command();
     cli.build();
@@ -866,10 +1058,10 @@ fn unbuilt_warning(names: &[String], target_dirs: &[String], binary_only: bool) 
 }
 
 /// Resolve a command name to an absolute path by shelling out to `which`
-/// (Unix) or `where` (Windows). Returns a clear, actionable error when the
-/// name cannot be found on PATH. Subsequent `Project::discover()` validates
-/// that the resolved path is an executable file.
-fn resolve_command_on_path(name: &str) -> Result<std::path::PathBuf, AppError> {
+/// (Unix) or `where` (Windows), or `None` when the name is not on PATH.
+/// Subsequent `Project::discover()` validates that the resolved path is an
+/// executable file.
+fn resolve_command_on_path(name: &str) -> Result<Option<std::path::PathBuf>, AppError> {
     let locator = if cfg!(windows) { "where" } else { "which" };
 
     let output = withhold_anc_secrets(&mut std::process::Command::new(locator))
@@ -880,21 +1072,13 @@ fn resolve_command_on_path(name: &str) -> Result<std::path::PathBuf, AppError> {
         })?;
 
     if !output.status.success() {
-        return Err(AppError::ProjectDetection(anyhow::anyhow!(
-            "command '{name}' not found on PATH"
-        )));
+        return Ok(None);
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     // `which` and `where` both print one match per line; take the first.
     let first = stdout.lines().next().map(str::trim).unwrap_or("");
-    if first.is_empty() {
-        return Err(AppError::ProjectDetection(anyhow::anyhow!(
-            "command '{name}' not found on PATH"
-        )));
-    }
-
-    Ok(std::path::PathBuf::from(first))
+    Ok((!first.is_empty()).then(|| std::path::PathBuf::from(first)))
 }
 
 fn run_skill(cmd: SkillCmd, json_alias: bool) -> Result<i32, AppError> {
@@ -1019,7 +1203,312 @@ fn run_emit(artifact: EmitKind) -> Result<i32, AppError> {
             output::emit(SCORECARD_SCHEMA_JSON);
             Ok(0)
         }
+        #[cfg(feature = "web")]
+        EmitKind::WebChecks => {
+            output::emit(&web_emit::render_checks());
+            Ok(0)
+        }
+        #[cfg(feature = "web")]
+        EmitKind::WebSchema => {
+            output::emit(WEB_SCORECARD_SCHEMA_JSON);
+            Ok(0)
+        }
+        #[cfg(feature = "web")]
+        EmitKind::WebRemediation => {
+            output::emit(&web_emit::render_remediation());
+            Ok(0)
+        }
     }
+}
+
+/// Everything `anc web` was asked for, after the global flags fold in.
+#[cfg(feature = "web")]
+struct WebRun {
+    target: String,
+    site_type: Option<SiteType>,
+    check: Option<String>,
+    external_dns: bool,
+    no_external_dns: bool,
+    follow_declarations: bool,
+    ca_cert: Vec<std::path::PathBuf>,
+    token_stdin: bool,
+    /// The host `--token-host` binds the token to, as typed.
+    token_host: Option<String>,
+    /// Whether the user typed `web`, rather than a bare target that argv
+    /// routing sent here. A sniffed token can be a typo, so it must not
+    /// reach for a credential.
+    web_typed: bool,
+    /// The invocation as typed, for a next step that repeats it.
+    argv: Vec<std::ffi::OsString>,
+    output: OutputFormat,
+    quiet: bool,
+    verbose: bool,
+    color: ColorChoice,
+}
+
+#[cfg(feature = "web")]
+impl WebRun {
+    fn invocation(&self) -> render::Invocation<'_> {
+        render::Invocation {
+            argv: &self.argv,
+            target: &self.target,
+            web_typed: self.web_typed,
+            quiet_env: std::env::var_os(agentnative::cli::QUIET_ENV).is_some(),
+        }
+    }
+}
+
+/// Emit a dead end: the structured envelope on stderr in JSON mode, the
+/// problem plus its cause and next action in text mode. Stdout carries
+/// nothing, so a JSON consumer's parse of stdout never sees half a
+/// scorecard.
+#[cfg(feature = "web")]
+fn emit_web_failure(failure: &render::Failure, json: bool) -> i32 {
+    if json {
+        let mut offending = serde_json::Map::new();
+        offending.insert("argument".into(), failure.argument.into());
+        offending.insert("value".into(), failure.value.clone().into());
+        if let Some(successor) = failure.successor {
+            offending.insert("successor".into(), successor.into());
+        }
+        eprintln!(
+            "{}",
+            json_error::render_error_with(
+                failure.kind(),
+                failure.slug,
+                &failure.message,
+                failure.exit_code,
+                &failure.next_step,
+                offending,
+            )
+        );
+    } else {
+        eprint!("{}", render::format_failure(failure));
+    }
+    failure.exit_code
+}
+
+/// `anc web <target>`: probe the target from this machine and report.
+#[cfg(feature = "web")]
+fn run_web(run: WebRun) -> Result<i32, AppError> {
+    let json = matches!(run.output, OutputFormat::Json);
+
+    // The id is validated against the compiled registry before any
+    // connection, so a typo costs nothing and names the reader that lists
+    // the real ids.
+    if let Some(id) = run.check.as_deref()
+        && check_by_id(id).is_none()
+    {
+        return Ok(emit_web_failure(&render::unknown_check_failure(id), json));
+    }
+
+    // Every `--ca-cert` file is read and checked as a trust root before any
+    // connection, so a typo'd path or a key file passed by mistake costs
+    // nothing and names the file.
+    let mut ca_certs = Vec::new();
+    for path in &run.ca_cert {
+        match trust::load_ca_file(path) {
+            Ok(certs) => ca_certs.extend(certs),
+            Err(reason) => {
+                return Ok(emit_web_failure(
+                    &render::ca_cert_failure(path, &reason),
+                    json,
+                ));
+            }
+        }
+    }
+
+    let credential = {
+        use std::io::IsTerminal as _;
+        let stdin = std::io::stdin();
+        let is_terminal = stdin.is_terminal();
+        let env_token = if run.web_typed {
+            std::env::var_os(WEB_TOKEN_ENV)
+        } else {
+            None
+        };
+        match read_token(run.token_stdin, env_token, &mut stdin.lock(), is_terminal) {
+            Ok(credential) => credential,
+            Err(error) => return Ok(emit_web_failure(&render::token_failure(&error), json)),
+        }
+    };
+
+    let token_source = credential.as_ref().map(|_| {
+        if run.token_stdin {
+            TokenSource::Stdin
+        } else {
+            TokenSource::Env
+        }
+    });
+    let token_binding = match read_token_binding(
+        token_source,
+        run.token_host.as_deref(),
+        std::env::var_os(WEB_TOKEN_HOST_ENV).as_deref(),
+    ) {
+        Ok(binding) => binding,
+        Err(error) => return Ok(emit_web_failure(&render::token_host_failure(&error), json)),
+    };
+
+    let scheme_less = !web_target::names_a_scheme(&run.target);
+    let normalized = match web_target::normalize_target(&run.target) {
+        Ok(url) => url,
+        Err(reason) => {
+            return Ok(emit_web_failure(
+                &render::invalid_target_failure(&run.target, &reason),
+                json,
+            ));
+        }
+    };
+    let defaulted_https = scheme_less && normalized.starts_with("https://");
+
+    let transport = Arc::new(UreqTransport::with_trust(
+        AUDIT_USER_AGENT,
+        proxy::proxy_from_env(),
+        trust::TrustConfig::new(ca_certs),
+    ));
+    // A quiet run shows no note and cannot be verbose, so nothing would read the
+    // answer.
+    let contract_check = (!run.quiet).then(|| {
+        if run.no_external_dns {
+            PendingCheck::withheld()
+        } else {
+            PendingCheck::over(&normalized, Arc::clone(&transport))
+        }
+    });
+    let resolver = transport.resolver();
+    let fetch = FetchHandle::new(transport, resolver, AUDIT_USER_AGENT);
+    let fetch = match credential {
+        Some(credential) => fetch.with_credential(credential),
+        None => fetch,
+    };
+    let handlers = Arc::new(default_handlers());
+    let mut progress = render::StderrProgress::new();
+    let show_progress = render::progress_enabled(run.quiet) && !json;
+    if show_progress {
+        eprintln!("auditing {normalized}");
+    }
+
+    let mut input = RunInput::new(&normalized, fetch, handlers);
+    input.site_type = run.site_type.map(Into::into);
+    input.spec_version = SPEC_VERSION.to_string();
+    input.external_dns = run.external_dns;
+    input.no_external_dns = run.no_external_dns;
+    input.follow_declarations = run.follow_declarations;
+    input.token_host = match &token_binding {
+        Some(TokenBinding::Bound(host)) => Some(host.clone()),
+        _ => None,
+    };
+    if show_progress {
+        input.progress = Some(&mut progress);
+    }
+
+    let outcome = run_web_audit(input);
+    if show_progress {
+        progress.finish();
+    }
+    let report = match outcome {
+        RunOutcome::Unreachable {
+            reason,
+            root_error,
+            sibling,
+            ..
+        } => {
+            let failure = render::no_answer_failure(
+                root_error.as_deref().unwrap_or(""),
+                &reason,
+                &run.invocation(),
+                &normalized,
+                defaulted_https,
+                sibling.as_deref(),
+            );
+            return Ok(emit_web_failure(&failure, json));
+        }
+        RunOutcome::Complete(report) => report,
+    };
+
+    if !run.web_typed {
+        let mut notices = Vec::new();
+        if !run.quiet {
+            notices.push(render::routed_to_web_message(&run.invocation()));
+        }
+        // Outside the `-q` gate: a run that drops a credential with nothing said
+        // reads as a site that refused it.
+        if !run.token_stdin && std::env::var_os(WEB_TOKEN_ENV).is_some_and(|v| !v.is_empty()) {
+            let host_set = std::env::var_os(WEB_TOKEN_HOST_ENV).is_some_and(|v| !v.is_empty());
+            notices.push(render::token_not_read_message(
+                WEB_TOKEN_ENV,
+                &run.invocation(),
+                host_set,
+            ));
+        }
+        for notice in notices {
+            eprintln!(
+                "{}",
+                render::warning_line(render::WarningCode::RoutedToWeb, &notice)
+            );
+        }
+    }
+
+    if let Some(not_sent) = &report.token_not_sent {
+        let unbound = match &token_binding {
+            Some(TokenBinding::Unbound(why)) => Some(why),
+            _ => None,
+        };
+        eprintln!(
+            "{}",
+            render::warning_line(
+                render::WarningCode::TokenNotSent,
+                &render::token_not_sent_message(not_sent, unbound),
+            )
+        );
+    }
+
+    // The non-comparable note is a fact about the run, not about the
+    // target, so it rides stderr in JSON mode and keeps stdout to the
+    // scorecard alone.
+    if json && let Some(note) = render::non_comparable_note(&report.unported) {
+        eprintln!(
+            "{}",
+            render::warning_line(render::WarningCode::NonComparable, &note)
+        );
+    }
+
+    // The contract check is the same kind of fact, and a `--check` row has no
+    // report to carry it, so both of those forms put it on stderr.
+    let contract = contract_check.map(PendingCheck::result);
+    if (json || run.check.is_some())
+        && let Some(contract) = contract
+    {
+        for line in contract.stderr_lines(run.verbose) {
+            eprintln!("{line}");
+        }
+    }
+
+    if let Some(id) = run.check.as_deref() {
+        let Some(row) = report.scorecard.results.iter().find(|r| r.id == id) else {
+            return Ok(emit_web_failure(&render::unknown_check_failure(id), json));
+        };
+        let code = render::exit_code(std::slice::from_ref(row));
+        if json {
+            output::emit(&to_wire_json(&report.scorecard));
+        } else {
+            output::emit(&render::format_check(row));
+        }
+        return Ok(code);
+    }
+
+    if json {
+        output::emit(&to_wire_json(&report.scorecard));
+    } else {
+        let opts = render::RenderOptions {
+            color: color::should_color(run.color),
+            quiet: run.quiet,
+            verbose: run.verbose,
+            contract,
+        };
+        output::emit(&render::format_text(&report, opts));
+    }
+    Ok(render::exit_code(&report.scorecard.results))
 }
 
 fn normalize_trailing_newline(s: &str) -> &str {

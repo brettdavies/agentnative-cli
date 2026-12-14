@@ -27,6 +27,8 @@
 #   4. Negative control: the no-version fixture still fails `p3-must-version`.
 #   5. Every `--command` target the help text advertises resolves on PATH, so a
 #      reader copying an example gets a verdict instead of a usage error.
+#   6. `anc web` matches anc.dev: scripts/release/web-parity-gate.sh, which the CI
+#      step on PRs to main runs too.
 #
 # Exit codes:
 #   0 = all gates passed (or skipped with reason)
@@ -79,8 +81,8 @@ gate_schema_parity() {
 # Gate 2: real CLIs grade without abnormal termination -----------------------
 #
 # anc's exit code is a verdict, not an error: 0 clean, 1 warn, 2 fail. Anything
-# above 2 is the binary dying rather than grading -- a Rust panic exits 101 and
-# a signal exits 128+N -- which is the condition this gate exists to catch.
+# above 2 is the binary not grading -- an errored audit or a panic exits 3 and a
+# signal exits 128+N -- which is the condition this gate exists to catch.
 
 grade_one_target() {
   local name="$1" profile="$2" json="$3" err="$4"
@@ -93,7 +95,7 @@ grade_one_target() {
   local label="$name${profile:+ (--audit-profile $profile)}"
 
   if [[ "$code" -gt 2 ]]; then
-    gate_fail "$label" "anc exited $code (panic or signal, not a verdict): $(head -c 200 "$err")"
+    gate_fail "$label" "anc exited $code (an errored audit, a panic, or a signal, not a verdict): $(head -c 200 "$err")"
     return
   fi
 
@@ -247,8 +249,34 @@ gate_examples_resolve() {
 
 # Main -----------------------------------------------------------------------
 
+gate_web_parity() {
+  header "Web audit parity with anc.dev"
+  local out verdict name detail refused="" status=0
+  out="$("$REPO_ROOT/scripts/release/web-parity-gate.sh" --bin "$BIN")" || status=$?
+  while IFS=$'\t' read -r verdict name detail; do
+    case "$verdict" in
+      pass) gate_pass "$name" ;;
+      fail)
+        if [[ $detail == *". Fix: "* ]]; then
+          gate_fail "$name" "${detail%%. Fix: *}." "${detail#*. Fix: }"
+        else
+          gate_fail "$name" "$detail"
+        fi
+        refused="yes"
+        ;;
+      skip) gate_skip "$name" "$detail" ;;
+    esac
+  done <<<"$out"
+  # A gate that died, or printed nothing, has not cleared the release.
+  if [[ -z $refused && ($status -ne 0 || -z $out) ]]; then
+    gate_fail "web-audit-gate: the parity gate did not finish" \
+      "web-parity-gate.sh exited $status." \
+      "run scripts/release/web-parity-gate.sh --bin $BIN and read its error. Docs: https://github.com/brettdavies/agentnative-cli/blob/dev/RELEASES.md#handling-a-bump-pr"
+  fi
+}
+
 usage() {
-  sed -n '2,31p' "$0" | sed 's/^# \?//'
+  sed -n '2,/^[^#]/{/^#/p;}' "$0" | sed 's/^# \?//'
   exit 2
 }
 
@@ -281,6 +309,7 @@ main() {
   else
     SCORECARD_DIR="$(mktemp -d -t anc-smoke-XXXXXX)"
     cd "$REPO_ROOT"
+    gate_web_parity
     gate_schema_parity
     gate_real_targets
     gate_schema_validation

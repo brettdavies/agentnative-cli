@@ -24,6 +24,7 @@ const CLOSED_REASONS: &[&str] = &[
     "download-failed",
     "digest-mismatch",
     "package-invalid",
+    "write-failed",
 ];
 
 /// A record URL nothing listens on, so a test that reaches the record step
@@ -57,7 +58,9 @@ fn cmd_with_home(home: &Path) -> Command {
 }
 
 /// Runs `command` and returns its exit code and the JSON envelope it
-/// printed. An error envelope's `reason` must come from the closed set.
+/// printed. An error envelope's `reason` must come from the closed set, and
+/// it carries a `message` and a `next_step` that repeats the invocation; a
+/// success carries neither.
 fn run_json(command: &mut Command) -> (Option<i32>, Value) {
     let out = command.output().expect("anc spawn");
     let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
@@ -72,6 +75,41 @@ fn run_json(command: &mut Command) -> (Option<i32>, Value) {
         assert!(
             CLOSED_REASONS.contains(&reason),
             "reason {reason:?} is outside the closed set"
+        );
+        assert!(v["message"].is_string(), "{v}");
+        let step = &v["next_step"];
+        assert!(
+            ["retry", "report-issue", "fix-environment"]
+                .contains(&step["action"].as_str().unwrap_or("")),
+            "{v}"
+        );
+        let command = step["command"].as_str().expect("next_step.command");
+        let verb = v["action"]
+            .as_str()
+            .unwrap_or("")
+            .trim_start_matches("skill-");
+        let dry_run = if v["mode"] == "dry-run" {
+            " --dry-run"
+        } else {
+            ""
+        };
+        assert_eq!(
+            command,
+            format!(
+                "anc skill {verb}{dry_run} {}",
+                v["host"].as_str().unwrap_or("")
+            )
+        );
+        assert!(
+            step["docs"]
+                .as_str()
+                .is_some_and(|d| d.starts_with("https://")),
+            "{v}"
+        );
+    } else {
+        assert!(
+            v.get("message").is_none() && v.get("next_step").is_none(),
+            "{v}"
         );
     }
     (out.status.code(), v)
@@ -137,6 +175,45 @@ fn dry_run_with_regular_file_at_dest_emits_destination_is_file() {
     assert_eq!(v["destination_status"], "file");
     assert!(v["exit_code"].is_null(), "no download ran");
     assert!(v["url"].is_null(), "the record was not read");
+}
+
+/// A link to nothing at the destination is in the way: both verbs, live
+/// and dry, report `destination-is-file` before reading the record, and say
+/// it is a link to a missing target.
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_at_the_destination_is_in_the_way() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let skills = tmp.path().join(".claude/skills");
+    std::fs::create_dir_all(&skills).expect("mkdir");
+    let link = skills.join("agent-native-cli");
+    let nowhere = tmp.path().join("nowhere");
+    std::os::unix::fs::symlink(&nowhere, &link).expect("symlink");
+
+    for verb in ["install", "update"] {
+        for dry_run in [false, true] {
+            let mut args = vec!["skill", verb, "claude_code", "--output", "json"];
+            if dry_run {
+                args.push("--dry-run");
+            }
+            let (code, v) = run_json(cmd_with_home(tmp.path()).args(&args));
+
+            assert_eq!(code, Some(1), "{args:?}: {v}");
+            assert_eq!(v["reason"], "destination-is-file", "{args:?}: {v}");
+            assert!(v["url"].is_null(), "{args:?}: the record was read");
+            let message = v["message"].as_str().expect("message");
+            assert!(
+                message.contains(&format!(
+                    "{} is a link to {}, which does not exist",
+                    link.display(),
+                    nowhere.display()
+                )),
+                "{message}"
+            );
+            assert!(message.contains("move it away"), "{message}");
+        }
+    }
+    assert_eq!(skills_dir_entries(tmp.path()), ["agent-native-cli"]);
 }
 
 #[test]
@@ -273,6 +350,28 @@ fn help_describes_the_download_install() {
     assert!(!skill.contains("git"), "{skill}");
 }
 
+/// The `HOST` help names hosts only in clap's possible values, which come
+/// from the compiled host map, so no hand-written list can fall behind it.
+#[test]
+fn host_help_names_hosts_only_in_the_possible_values() {
+    for verb in ["install", "update"] {
+        let out = cmd()
+            .args(["skill", verb, "--help"])
+            .output()
+            .expect("anc spawn");
+        let help = String::from_utf8_lossy(&out.stdout).into_owned();
+        let possible = format!(
+            "[possible values: {}]",
+            agentnative::skill_install::KNOWN_HOSTS.join(", ")
+        );
+        for &host in agentnative::skill_install::KNOWN_HOSTS {
+            let lines: Vec<&str> = help.lines().filter(|l| l.contains(host)).collect();
+            assert_eq!(lines.len(), 1, "{verb} {host}: {lines:?}");
+            assert_eq!(lines[0].trim(), possible, "{verb} {host}");
+        }
+    }
+}
+
 /// P4's exit-code shape for the envelope errors that need no server.
 #[test]
 fn exit_codes_match_p4_convention() {
@@ -364,6 +463,194 @@ fn curl_not_on_path_emits_curl_not_found_envelope() {
         }
     }
     assert!(!tmp.path().join(".claude").exists(), "nothing was written");
+}
+
+/// A text-mode dry run that fails prints nothing on stdout, so
+/// `eval $(anc skill install --dry-run <host>)` runs nothing, and its
+/// `error:` line goes to stderr.
+#[test]
+fn a_failed_text_dry_run_prints_nothing_on_stdout() {
+    let home = tempfile::tempdir().expect("tempdir");
+
+    let out = cmd_with_home(home.path())
+        .args(["skill", "install", "--dry-run", "claude_code"])
+        .output()
+        .expect("anc spawn");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{stderr}");
+    assert!(stderr.contains("error: record-unreadable: "), "{stderr}");
+}
+
+/// A destination that cannot be read is an `app-error` on stderr that names
+/// the host and the path, and whose `next_step.command` is the failed host's
+/// `anc skill` command, with `--dry-run` on a dry run and no `--output` or
+/// `--all`, for one host and under `--all` alike.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_destination_names_the_hosts_command() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().expect("tempdir");
+    let dest = home.path().join(".claude/skills/agent-native-cli");
+    std::fs::create_dir_all(&dest).expect("mkdir");
+    let resolved = std::fs::canonicalize(&dest).expect("canonicalize");
+    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    if std::fs::read_dir(&dest).is_ok() {
+        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        eprintln!("skipped: an unreadable directory is readable for this user");
+        return;
+    }
+    let mut seen = Vec::new();
+    for verb in ["install", "update"] {
+        for dry_run in [false, true] {
+            for target in ["claude_code", "--all"] {
+                let mut args = vec!["skill", verb, target, "--output", "json"];
+                if dry_run {
+                    args.push("--dry-run");
+                }
+                let out = cmd_with_home(home.path())
+                    .args(&args)
+                    .output()
+                    .expect("anc spawn");
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+                let errors: Vec<Value> = stderr
+                    .lines()
+                    .filter(|l| l.starts_with('{'))
+                    .map(|l| serde_json::from_str(l).expect("envelope"))
+                    .collect();
+                assert_eq!(errors.len(), 1, "{args:?}: {stderr}");
+                let step = &errors[0]["next_step"];
+                assert_eq!(errors[0]["error"], "app-error", "{args:?}");
+                assert_eq!(errors[0]["host"], "claude_code", "{args:?}");
+                assert_eq!(
+                    errors[0]["path"],
+                    resolved.display().to_string(),
+                    "{args:?}"
+                );
+                let flag = if dry_run { " --dry-run" } else { "" };
+                assert_eq!(
+                    step["command"],
+                    format!("anc skill {verb}{flag} claude_code"),
+                    "{args:?}"
+                );
+                seen.push(step["action"].clone());
+            }
+        }
+    }
+    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    assert!(seen.iter().all(|a| a == "fix-environment"), "{seen:?}");
+}
+
+/// Runs `anc` with `args` while `dest`, a destination under `HOME`, is
+/// unreadable, and returns its output beside the destination as `anc`
+/// resolves it, or `None` when this user can read the directory anyway.
+#[cfg(unix)]
+fn run_with_an_unreadable_destination(
+    dest: &str,
+    args: &[&str],
+) -> Option<(std::process::Output, String)> {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().expect("tempdir");
+    let dest = home.path().join(dest);
+    std::fs::create_dir_all(&dest).expect("mkdir");
+    let resolved = std::fs::canonicalize(&dest).expect("canonicalize");
+    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let readable = std::fs::read_dir(&dest).is_ok();
+    let out = cmd_with_home(home.path())
+        .args(args)
+        .output()
+        .expect("anc spawn");
+    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    if readable {
+        eprintln!("skipped: an unreadable directory is readable for this user");
+        return None;
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    Some((out, resolved.display().to_string()))
+}
+
+/// Runs `anc skill install <target> --output json` with `dest` unreadable,
+/// and returns the one `app-error` envelope on stderr beside the destination
+/// as `anc` resolves it, or `None` when this user can read the directory
+/// anyway.
+#[cfg(unix)]
+fn app_error_at_an_unreadable_destination(dest: &str, target: &str) -> Option<(Value, String)> {
+    let args = ["skill", "install", target, "--output", "json"];
+    let (out, dest) = run_with_an_unreadable_destination(dest, &args)?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let errors: Vec<Value> = stderr
+        .lines()
+        .filter(|l| l.starts_with('{'))
+        .map(|l| serde_json::from_str(l).expect("envelope"))
+        .collect();
+    assert_eq!(errors.len(), 1, "{stderr}");
+    assert_eq!(errors[0]["error"], "app-error", "{stderr}");
+    Some((errors[0].clone(), dest))
+}
+
+/// An `app-error` at one host names that host and the path it could not
+/// read, and its message ends with what to do.
+#[cfg(unix)]
+#[test]
+fn an_app_error_names_its_host_and_path() {
+    let Some((envelope, dest)) =
+        app_error_at_an_unreadable_destination(".claude/skills/agent-native-cli", "claude_code")
+    else {
+        return;
+    };
+    assert_eq!(envelope["host"], "claude_code", "{envelope}");
+    assert_eq!(envelope["path"], dest.as_str(), "{envelope}");
+    let message = envelope["message"].as_str().expect("message");
+    assert!(message.ends_with("run the command again"), "{envelope}");
+}
+
+/// Under `--all`, the `app-error` names the host whose destination failed,
+/// so an agent can tell it from the hosts that ran. The failing host is not
+/// the first one `--all` runs.
+#[cfg(unix)]
+#[test]
+fn an_app_error_under_all_names_its_host_and_path() {
+    let Some((envelope, dest)) =
+        app_error_at_an_unreadable_destination(".codex/skills/agent-native-cli", "--all")
+    else {
+        return;
+    };
+    assert_eq!(envelope["host"], "codex", "{envelope}");
+    assert_eq!(envelope["path"], dest.as_str(), "{envelope}");
+}
+
+/// In text mode, the `error:` line for an `app-error` names the host after
+/// `error:` when the run covers several hosts, and is unchanged for one host.
+#[cfg(unix)]
+#[test]
+fn an_app_error_text_line_names_its_host_under_all() {
+    let line = |dest: &str, target: &str| {
+        let (out, _) = run_with_an_unreadable_destination(dest, &["skill", "install", target])?;
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        let errors: Vec<String> = stderr
+            .lines()
+            .filter(|l| l.starts_with("error: "))
+            .map(str::to_string)
+            .collect();
+        assert_eq!(errors.len(), 1, "{stderr}");
+        Some(errors[0].clone())
+    };
+    let all = line(".codex/skills/agent-native-cli", "--all");
+    let one = line(".claude/skills/agent-native-cli", "claude_code");
+    let (Some(all), Some(one)) = (all, one) else {
+        return;
+    };
+    assert!(
+        all.starts_with("error: codex: could not read the destination "),
+        "{all}"
+    );
+    assert!(
+        one.starts_with("error: could not read the destination "),
+        "{one}"
+    );
 }
 
 /// An update does not remove an install that is a link to a directory
@@ -942,8 +1229,128 @@ mod hosted {
         }
     }
 
+    /// Checks that an `--all` run exited 1 and printed a `write-failed`
+    /// envelope for `host`, and returns that envelope.
+    #[cfg(unix)]
+    fn write_failed_for(out: &std::process::Output, host: &str) -> Value {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
+        let envelope = serde_json::Deserializer::from_str(&stdout)
+            .into_iter::<Value>()
+            .map(|v| v.expect("envelope"))
+            .find(|v| v["host"] == host)
+            .unwrap_or_else(|| panic!("no envelope for {host}; stdout={stdout} stderr={stderr}"));
+        assert_eq!(envelope["reason"], "write-failed", "{envelope}");
+        assert_eq!(envelope["exit_code"], 1, "{envelope}");
+        assert_eq!(
+            envelope["next_step"]["action"], "fix-environment",
+            "{envelope}"
+        );
+        envelope
+    }
+
+    /// A first host whose download file cannot be created beside its
+    /// destination is `write-failed`, and the next host downloads beside its
+    /// own destination: the failure is not kept for the hosts after it.
+    #[cfg(unix)]
+    #[test]
+    fn all_hosts_go_on_past_a_download_file_that_cannot_be_created() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let skills = home.path().join(".claude/skills");
+        std::fs::create_dir_all(&skills).expect("mkdir");
+        std::fs::set_permissions(&skills, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        let writable = std::fs::write(skills.join("probe"), "").is_ok();
+        let server = serve(archive(&package()));
+
+        let out = anc(home.path(), &server)
+            .args(["skill", "install", "--all", "--output", "json"])
+            .output()
+            .expect("anc spawn");
+
+        std::fs::set_permissions(&skills, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        if writable {
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+        let failed = write_failed_for(&out, "claude_code");
+        assert_eq!(
+            Path::new(failed["path"].as_str().expect("path")).parent(),
+            Some(skills.as_path()),
+            "{failed}"
+        );
+        assert!(
+            home.path()
+                .join(".codex/skills/agent-native-cli/SKILL.md")
+                .is_file()
+        );
+        assert_eq!(hits(&server), ["/skill.json", ARCHIVE_PATH]);
+    }
+
+    /// `curl` exit 23, a local write error, belongs to the host whose
+    /// directory took the download, so the next host downloads beside its
+    /// own destination. A `curl` on `PATH` ahead of the real one exits 23
+    /// for any download into `~/.claude/skills`.
+    #[cfg(unix)]
+    #[test]
+    fn all_hosts_go_on_past_a_download_curl_could_not_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let path = std::env::var_os("PATH").expect("PATH");
+        let real = std::env::split_paths(&path)
+            .map(|dir| dir.join("curl"))
+            .find(|curl| curl.is_file())
+            .expect("curl on PATH");
+        let bin = home.path().join("bin");
+        std::fs::create_dir(&bin).expect("mkdir");
+        let fake = bin.join("curl");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\nfor a; do case \"$a\" in */.claude/skills/*) exit 23;; esac; done\nexec '{}' \"$@\"\n",
+                real.display()
+            ),
+        )
+        .expect("write");
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)))
+            .expect("join PATH");
+        let server = serve(archive(&package()));
+
+        let out = anc(home.path(), &server)
+            .env("PATH", path)
+            .args(["skill", "install", "--all", "--output", "json"])
+            .output()
+            .expect("anc spawn");
+
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{stdout}");
+        let envelopes: Vec<Value> = serde_json::Deserializer::from_str(&stdout)
+            .into_iter::<Value>()
+            .map(|v| v.expect("envelope"))
+            .collect();
+        let claude = envelopes
+            .iter()
+            .find(|v| v["host"] == "claude_code")
+            .expect("claude_code envelope");
+        assert_eq!(claude["reason"], "download-failed", "{claude}");
+        assert_eq!(claude["exit_code"], 23, "{claude}");
+        let skills = home.path().join(".claude/skills");
+        let message = claude["message"].as_str().expect("message");
+        assert!(
+            message.contains(&format!("in {}", skills.display())),
+            "{message}"
+        );
+        assert!(message.ends_with("run the command again"), "{message}");
+        for envelope in envelopes.iter().filter(|v| v["host"] != "claude_code") {
+            assert_eq!(envelope["status"], "success", "{envelope}");
+        }
+        assert_eq!(hits(&server), ["/skill.json", ARCHIVE_PATH]);
+    }
+
     /// A host whose directory cannot be written ends neither the run nor the
-    /// installs after it: its error is reported, the run exits 2, and the
+    /// installs after it: its error is reported, the run exits 1, and the
     /// other hosts get the package.
     #[cfg(unix)]
     #[test]
@@ -966,9 +1373,11 @@ mod hosted {
             eprintln!("skipped: a read-only directory is writable for this user");
             return;
         }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(2), "stderr: {stderr}");
-        assert!(stderr.contains("\"app-error\""), "stderr: {stderr}");
+        let failed = write_failed_for(&out, "claude_code");
+        assert!(
+            Path::new(failed["path"].as_str().expect("path")).starts_with(&claude),
+            "{failed}"
+        );
         for &host in agentnative::skill_install::KNOWN_HOSTS {
             let template = destination_template(host);
             let dest = home.path().join(template.strip_prefix("~/").unwrap());
@@ -979,6 +1388,42 @@ mod hosted {
             );
         }
         assert_eq!(hits(&server), ["/skill.json", ARCHIVE_PATH]);
+    }
+
+    /// A host after the first whose directory cannot be written is the same
+    /// error as the first: it reads the package `--all` already downloaded,
+    /// and still reports `write-failed` for the directory it could not create.
+    #[cfg(unix)]
+    #[test]
+    fn all_hosts_report_an_unwritable_directory_alike_after_the_first() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let codex = home.path().join(".codex");
+        std::fs::create_dir(&codex).expect("mkdir");
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        let writable = std::fs::create_dir(codex.join("probe")).is_ok();
+        let server = serve(archive(&package()));
+
+        let out = anc(home.path(), &server)
+            .args(["skill", "install", "--all", "--output", "json"])
+            .output()
+            .expect("anc spawn");
+
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        if writable {
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+        let failed = write_failed_for(&out, "codex");
+        assert!(
+            Path::new(failed["path"].as_str().expect("path")).starts_with(&codex),
+            "{failed}"
+        );
+        assert!(
+            home.path()
+                .join(".claude/skills/agent-native-cli/SKILL.md")
+                .is_file()
+        );
     }
 
     /// An invalid package under `--all` is refused for every host, with one
@@ -1120,6 +1565,212 @@ mod hosted {
         assert_eq!(v["reason"], "record-unreadable");
         assert_eq!(v["would_succeed"], false);
         assert_eq!(v["exit_code"], 7, "curl: connection refused");
+    }
+
+    /// Runs a dry run, then the live install, for `claude_code` and returns
+    /// both envelopes. The dry run must request only the record and leave
+    /// `look` (a directory beside the destination) as it found it.
+    #[cfg(unix)]
+    fn dry_then_live(home: &Path, look: &Path) -> (Value, Value) {
+        let server = serve(archive(&package()));
+        let before = std::fs::read_dir(look).map(|d| d.count()).ok();
+        let (code, dry) = run_json(anc(home, &server).args([
+            "skill",
+            "install",
+            "--dry-run",
+            "claude_code",
+            "--output",
+            "json",
+        ]));
+        assert_eq!(code, Some(1), "{dry}");
+        assert_eq!(hits(&server), ["/skill.json"], "a dry run downloaded");
+        assert_eq!(
+            std::fs::read_dir(look).map(|d| d.count()).ok(),
+            before,
+            "a dry run wrote"
+        );
+        let (_, live) = install_json(home, &server, "install", "claude_code");
+        (dry, live)
+    }
+
+    /// A dry run that judges the install cannot write reports `write-failed`
+    /// and `would_succeed: false`, with the live run's reason and message.
+    #[cfg(unix)]
+    fn assert_dry_run_fails_as_live(dry: &Value, live: &Value, path: &Path) {
+        assert_eq!(dry["would_succeed"], false, "{dry}");
+        assert_eq!(dry["reason"], "write-failed", "{dry}");
+        assert_eq!(dry["exit_code"], 1, "{dry}");
+        assert_eq!(dry["path"], path.display().to_string(), "{dry}");
+        assert_eq!(live["reason"], "write-failed", "{live}");
+        let strip_pid = |m: &Value| {
+            let m = m.as_str().expect("message").to_string();
+            match m.split_once(".anc-") {
+                Some((head, tail)) => {
+                    let (step, rest) = tail.split_once('-').expect("step");
+                    let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+                    format!("{head}.anc-{step}-<pid>{rest}")
+                }
+                None => m,
+            }
+        };
+        assert_eq!(strip_pid(&dry["message"]), strip_pid(&live["message"]));
+    }
+
+    /// A dry run with `~/.claude` read-only, where the skills directory has
+    /// to be created, names `~/.claude`.
+    #[cfg(unix)]
+    #[test]
+    fn dry_run_reports_a_skills_directory_that_cannot_be_created() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let claude = home.path().join(".claude");
+        std::fs::create_dir(&claude).expect("mkdir");
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        if std::fs::create_dir(claude.join("probe")).is_ok() {
+            std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+
+        let (dry, live) = dry_then_live(home.path(), &claude);
+
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert_dry_run_fails_as_live(&dry, &live, &claude.join("skills"));
+        let message = dry["message"].as_str().unwrap();
+        assert!(
+            message.contains(&format!(
+                "once {} is a writable directory",
+                claude.display()
+            )),
+            "{message}"
+        );
+    }
+
+    /// A dry run with the skills directory read-only names it.
+    #[cfg(unix)]
+    #[test]
+    fn dry_run_reports_a_skills_directory_that_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let skills = home.path().join(".claude/skills");
+        std::fs::create_dir_all(&skills).expect("mkdir");
+        std::fs::set_permissions(&skills, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        if std::fs::create_dir(skills.join("probe")).is_ok() {
+            std::fs::set_permissions(&skills, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+
+        let (dry, live) = dry_then_live(home.path(), &skills);
+
+        std::fs::set_permissions(&skills, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert_dry_run_fails_as_live(&dry, &live, &skills);
+    }
+
+    /// A dry run with a dangling link where the skills directory goes names
+    /// the link. Not a permission check, so it runs for every user.
+    #[cfg(unix)]
+    #[test]
+    fn dry_run_reports_a_dangling_link_at_the_skills_directory() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let claude = home.path().join(".claude");
+        std::fs::create_dir(&claude).expect("mkdir");
+        let skills = claude.join("skills");
+        std::os::unix::fs::symlink(home.path().join("nowhere"), &skills).expect("symlink");
+
+        let (dry, live) = dry_then_live(home.path(), &claude);
+
+        assert_dry_run_fails_as_live(&dry, &live, &skills);
+    }
+
+    /// A dry run over a link to an empty directory checks the directory the
+    /// link points into, where the live run stages the package.
+    #[cfg(unix)]
+    #[test]
+    fn dry_run_reports_where_a_link_sends_the_install() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let elsewhere = tempfile::tempdir().expect("tempdir");
+        let real = elsewhere
+            .path()
+            .canonicalize()
+            .expect("canonical")
+            .join("real");
+        std::fs::create_dir_all(real.join("skill")).expect("mkdir");
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        let skills = home.path().join(".claude/skills");
+        std::fs::create_dir_all(&skills).expect("mkdir");
+        std::os::unix::fs::symlink(real.join("skill"), skills.join("agent-native-cli"))
+            .expect("symlink");
+        if std::fs::create_dir(real.join("probe")).is_ok() {
+            std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+
+        let (dry, live) = dry_then_live(home.path(), &real);
+
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert_dry_run_fails_as_live(&dry, &live, &real);
+    }
+
+    /// A text-mode dry run that finds a directory it cannot write in prints
+    /// nothing on stdout, and its `error:` line on stderr names the
+    /// directory.
+    #[cfg(unix)]
+    #[test]
+    fn a_text_dry_run_that_cannot_write_prints_nothing_on_stdout() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let skills = home.path().join(".claude/skills");
+        std::fs::create_dir(home.path().join(".claude")).expect("mkdir");
+        std::os::unix::fs::symlink(home.path().join("nowhere"), &skills).expect("symlink");
+        let server = serve(archive(&package()));
+
+        let out = anc(home.path(), &server)
+            .args(["skill", "install", "--dry-run", "claude_code"])
+            .output()
+            .expect("anc spawn");
+
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{stderr}");
+        assert!(
+            stderr.contains(&format!("error: write-failed: {}\n", skills.display())),
+            "{stderr}"
+        );
+    }
+
+    /// A text-mode `write-failed` line names the directory to make
+    /// writable, not the destination below it.
+    #[cfg(unix)]
+    #[test]
+    fn a_text_write_failed_line_names_the_directory_to_fix() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let claude = home.path().join(".claude");
+        std::fs::create_dir(&claude).expect("mkdir");
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        if std::fs::create_dir(claude.join("probe")).is_ok() {
+            std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+        let server = serve(archive(&package()));
+
+        let out = anc(home.path(), &server)
+            .args(["skill", "install", "claude_code"])
+            .output()
+            .expect("anc spawn");
+
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("error: write-failed: {}\n", claude.display())
+        );
     }
 
     /// The command a dry run prints installs when evaluated.
@@ -1652,7 +2303,7 @@ mod hosted {
             eprintln!("skipped: a read-only directory is writable for this user");
             return;
         }
-        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(out.status.code(), Some(1));
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             stderr.contains("the destination was left unchanged"),
@@ -1662,5 +2313,63 @@ mod hosted {
             read(&dest.join("SKILL.md")).as_deref(),
             Some("# installed\n")
         );
+    }
+
+    /// A staging write that fails is `write-failed`: the envelope names the
+    /// path it could not write and the exit code, and the destination keeps
+    /// what it held. The destination is a link to an empty directory whose
+    /// parent is read-only, so the download beside the link succeeds and the
+    /// staging directory beside the link's target cannot be created.
+    #[cfg(unix)]
+    #[test]
+    fn a_staging_write_that_fails_is_write_failed_and_names_its_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let outside = tempfile::tempdir().expect("tempdir");
+        let target = outside.path().join("agent-native-cli");
+        std::fs::create_dir(&target).expect("mkdir target");
+        let skills = home.path().join(".claude/skills");
+        std::fs::create_dir_all(&skills).expect("mkdir skills");
+        std::os::unix::fs::symlink(&target, skills.join("agent-native-cli")).expect("symlink");
+        let server = serve(archive(&package()));
+        let chmod = |mode| {
+            std::fs::set_permissions(outside.path(), std::fs::Permissions::from_mode(mode))
+                .expect("chmod")
+        };
+        chmod(0o555);
+        if std::fs::create_dir(outside.path().join("probe")).is_ok() {
+            chmod(0o755);
+            eprintln!("skipped: a read-only directory is writable for this user");
+            return;
+        }
+
+        let out = anc(home.path(), &server)
+            .args(["skill", "install", "claude_code", "--output", "json"])
+            .output()
+            .expect("anc spawn");
+
+        chmod(0o755);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let v: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|e| panic!("envelope is not JSON: {e}; stderr={stderr}"));
+        assert_eq!(out.status.code(), Some(1), "{v} stderr={stderr}");
+        assert_eq!(v["status"], "error");
+        assert_eq!(v["reason"], "write-failed");
+        assert_eq!(v["exit_code"], 1);
+        let outside = std::fs::canonicalize(outside.path()).expect("canonicalize");
+        let path = v["path"].as_str().expect("the envelope names the path");
+        assert!(Path::new(path).starts_with(&outside), "{path}");
+        assert!(
+            v["message"].as_str().expect("message").contains(path),
+            "{v}"
+        );
+        assert_eq!(v["next_step"]["action"], "fix-environment");
+        assert_eq!(v["next_step"]["command"], "anc skill install claude_code");
+        assert_eq!(
+            std::fs::read_dir(&target).expect("read target").count(),
+            0,
+            "the destination was left empty"
+        );
+        assert_eq!(skills_dir_entries(home.path()), ["agent-native-cli"]);
     }
 }

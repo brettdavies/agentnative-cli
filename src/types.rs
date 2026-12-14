@@ -133,11 +133,12 @@ pub enum AuditLayer {
 /// **Per-row emission (schema 0.6+).** A `Audit::run()` produces one
 /// probe-level `AuditResult` keyed by `id = audit.id()`. The runner then
 /// fans the probe out across every row in `Audit::covers()`, producing one
-/// scorecard row per requirement (with `id = row_id`). Antecedent
-/// propagation runs after fan-out. The per-row result reuses this same
-/// struct shape; `id` is then the requirement-row id, and the probe's
-/// `audit.id()` is recovered via the `audit_id` field in
-/// `scorecard::AuditResultView`.
+/// scorecard row per requirement (with `id = row_id`); an audit that covers
+/// none produces one row, keyed by its own id. Antecedent propagation runs
+/// after fan-out. The per-row result reuses this same struct shape; `id` is
+/// then the requirement-row id, or still the audit id for an audit that
+/// covers none, and the probe's `audit.id()` is recovered via the `audit_id`
+/// field in `scorecard::AuditResultView`.
 #[derive(Debug, Clone, Serialize)]
 pub struct AuditResult {
     pub id: String,

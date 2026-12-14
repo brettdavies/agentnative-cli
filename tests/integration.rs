@@ -19,8 +19,16 @@ fn fixture_path(name: &str) -> String {
     format!("{manifest_dir}/tests/fixtures/{name}")
 }
 
-/// Exit code of a Rust process that died from an uncaught panic.
-const RUST_PANIC_EXIT_CODE: i32 = 101;
+/// A panic ends a run with a `panic` envelope on stderr rather than an exit code of
+/// its own. A debug build, which these tests run, ends the run for a panic in one
+/// audit as well, so no row carries one.
+fn assert_no_panic(output: &std::process::Output) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("\"error\":\"panic\""),
+        "anc panicked: {stderr}"
+    );
+}
 
 // ── Basic CLI tests ────────────────────────────────────────────────
 
@@ -473,13 +481,13 @@ fn test_source_only_fixture() {
 fn test_hostile_utf8_evidence_fixture_audits_to_a_scorecard() {
     let path = fixture_path("hostile-utf8-evidence");
 
-    let assert = cmd()
+    let output = cmd()
         .args(["audit", &path, "--source", "--output", "json"])
-        .assert()
-        .code(predicate::ne(RUST_PANIC_EXIT_CODE));
+        .output()
+        .expect("anc should run");
+    assert_no_panic(&output);
 
-    let output = assert.get_output().stdout.clone();
-    let json_str = String::from_utf8(output).expect("stdout should be valid UTF-8");
+    let json_str = String::from_utf8(output.stdout).expect("stdout should be valid UTF-8");
     let parsed: serde_json::Value =
         serde_json::from_str(&json_str).expect("output should be valid JSON");
 
@@ -1008,7 +1016,7 @@ fn test_command_flag_resolves_path_and_runs_behavioral_only() {
     }
 }
 
-/// `anc audit --help` prints the exit table every verb shares, byte for
+/// `anc audit --help` prints the exit table `anc web` shares, byte for
 /// byte, so an agent reading either verb's help branches on the same codes.
 #[test]
 fn test_audit_help_prints_the_shared_exit_table() {
@@ -1107,6 +1115,91 @@ fn test_command_flag_unknown_binary_errors() {
         ));
 }
 
+/// The `next_step` of every unusable-target envelope.
+fn audit_fix_target_step() -> serde_json::Value {
+    serde_json::json!({
+        "action": "fix-target",
+        "command": "anc audit --help",
+        "docs": CLI_REFERENCE_DOCS,
+    })
+}
+
+#[test]
+fn a_missing_audit_path_is_path_not_found_with_the_path_as_given() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let envelope = error_envelope_of(cmd().current_dir(dir.path()).args([
+        "audit",
+        "./missing",
+        "--output",
+        "json",
+    ]));
+
+    assert_eq!(envelope["exit_code"], 2, "{envelope}");
+    assert_eq!(envelope["error"], "path-not-found", "{envelope}");
+    assert_eq!(envelope["path"], "./missing", "{envelope}");
+    assert_eq!(envelope["kind"], "usage", "{envelope}");
+    assert_eq!(envelope["next_step"], audit_fix_target_step(), "{envelope}");
+}
+
+/// A name no file on this platform can have names no file: a name longer than
+/// a file name may be here, as `host:port` is on Windows.
+#[test]
+fn a_name_no_file_can_have_is_path_not_found() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let name = "a".repeat(300);
+    let envelope = error_envelope_of(cmd().current_dir(dir.path()).args([
+        "audit",
+        name.as_str(),
+        "--output",
+        "json",
+    ]));
+    assert_eq!(envelope["error"], "path-not-found", "{envelope}");
+    assert_eq!(envelope["path"], name.as_str(), "{envelope}");
+}
+
+#[test]
+fn a_command_not_on_path_is_command_not_found_with_the_name() {
+    let envelope = error_envelope(&[
+        "audit",
+        "--command",
+        "this-binary-does-not-exist-xyz-12345",
+        "--output",
+        "json",
+    ]);
+
+    assert_eq!(envelope["exit_code"], 2, "{envelope}");
+    assert_eq!(envelope["error"], "command-not-found", "{envelope}");
+    assert_eq!(
+        envelope["command"], "this-binary-does-not-exist-xyz-12345",
+        "{envelope}"
+    );
+    assert_eq!(envelope["kind"], "usage", "{envelope}");
+    assert_eq!(envelope["next_step"], audit_fix_target_step(), "{envelope}");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_file_without_execute_permission_is_path_not_executable_with_the_path_as_given() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("notes.txt");
+    std::fs::write(&file, "text").expect("write file");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    let envelope = error_envelope_of(cmd().current_dir(dir.path()).args([
+        "audit",
+        "./notes.txt",
+        "--output",
+        "json",
+    ]));
+
+    assert_eq!(envelope["exit_code"], 2, "{envelope}");
+    assert_eq!(envelope["error"], "path-not-executable", "{envelope}");
+    assert_eq!(envelope["path"], "./notes.txt", "{envelope}");
+    assert_eq!(envelope["kind"], "usage", "{envelope}");
+    assert_eq!(envelope["next_step"], audit_fix_target_step(), "{envelope}");
+}
+
 #[test]
 fn test_command_flag_conflicts_with_path() {
     // `anc audit --command ls .` — clap rejects both arguments.
@@ -1168,8 +1261,7 @@ fn test_help_subcommand_with_target() {
 
 #[test]
 fn test_quiet_flag_alone_exits_2_not_panic() {
-    // PRE-EXISTING bug fix: `anc -q` previously hit `unreachable!()` and
-    // panicked (SIGABRT, exit 134). Now the None arm prints help and exits 2.
+    // `anc -q` names no subcommand, so the None arm prints help and exits 2.
     cmd()
         .arg("-q")
         .assert()
@@ -1299,13 +1391,7 @@ fn test_mixed_language_source_pass_folds_shared_audits() {
         .output()
         .expect("anc should run");
 
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_ne!(
-        output.status.code(),
-        Some(RUST_PANIC_EXIT_CODE),
-        "anc panicked: {stderr}"
-    );
-    assert!(!stderr.contains("panicked"), "anc panicked: {stderr}");
+    assert_no_panic(&output);
 
     let parsed: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("output should be valid JSON");
@@ -1927,7 +2013,12 @@ const CLI_REFERENCE_DOCS: &str = "https://github.com/brettdavies/agentnative-cli
 
 /// The first stderr line of a failing `--output json` invocation, parsed.
 fn error_envelope(args: &[&str]) -> serde_json::Value {
-    let output = cmd().args(args).output().expect("spawn anc");
+    error_envelope_of(cmd().args(args))
+}
+
+/// The JSON error envelope `anc` prints on stderr, once it exits 2.
+fn error_envelope_of(anc: &mut Command) -> serde_json::Value {
+    let output = anc.output().expect("spawn anc");
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     let stderr = String::from_utf8(output.stderr).expect("utf8 stderr");
     let line = stderr.lines().next().expect("envelope on the first line");
@@ -1977,8 +2068,20 @@ fn a_missing_subcommand_envelope_points_at_the_top_level_help() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_runtime_error_envelope_points_at_the_subcommands_help() {
-    let envelope = error_envelope(&["audit", "/nonexistent/anc-target", "--output", "json"]);
+    // With no `which` on PATH, `--command` cannot be resolved at all: a
+    // runtime error, not one of the unusable-target reasons. Windows finds
+    // `where` in System32 whatever PATH holds.
+    let empty = tempfile::tempdir().expect("tempdir");
+    let envelope = error_envelope_of(cmd().env("PATH", empty.path()).args([
+        "audit",
+        "--command",
+        "ls",
+        "--output",
+        "json",
+    ]));
+    assert_eq!(envelope["error"], "app-error", "{envelope}");
     assert_eq!(envelope["kind"], "runtime", "{envelope}");
     assert_eq!(
         envelope["next_step"],
@@ -2056,6 +2159,39 @@ fn source_audit(
 }
 
 #[test]
+fn an_explicit_verbose_overrides_a_quiet_environment_but_not_a_quiet_flag() {
+    let tmp = tiny_crate();
+    let verbose = source_audit(tmp.path(), &[], &["--verbose"]);
+    let over_env = source_audit(tmp.path(), &[("AGENTNATIVE_QUIET", "1")], &["--verbose"]);
+    assert_eq!(
+        over_env.status.code(),
+        verbose.status.code(),
+        "{over_env:?}"
+    );
+    assert_eq!(over_env.stdout, verbose.stdout, "--verbose beats the env");
+
+    let both = source_audit(tmp.path(), &[], &["-q", "--verbose"]);
+    assert_eq!(both.status.code(), Some(2), "{both:?}");
+    let stderr = String::from_utf8_lossy(&both.stderr);
+    assert!(stderr.contains("cannot be used with"), "{stderr}");
+
+    let quiet = source_audit(tmp.path(), &[], &["-q"]);
+    let over_verbose = source_audit(tmp.path(), &[("AGENTNATIVE_VERBOSE", "1")], &["-q"]);
+    assert_eq!(
+        over_verbose.status.code(),
+        quiet.status.code(),
+        "{over_verbose:?}"
+    );
+    assert_eq!(over_verbose.stdout, quiet.stdout, "--quiet beats the env");
+
+    let quiet_env_only = source_audit(tmp.path(), &[("AGENTNATIVE_QUIET", "1")], &[]);
+    assert_eq!(
+        quiet_env_only.stdout, quiet.stdout,
+        "the env still means -q"
+    );
+}
+
+#[test]
 fn agentnative_quiet_accepts_one_and_zero() {
     let tmp = tiny_crate();
     let quiet = source_audit(tmp.path(), &[], &["-q"]);
@@ -2117,6 +2253,122 @@ fn a_boolean_env_var_is_on_for_any_value_but_a_falsey_one() {
     }
 }
 
+// ── Routing guard for the web verb ────────────────────────────────
+//
+// `anc <token>` chose between `audit` and nothing before the web verb
+// existed; it now chooses between `audit` and `web`. These pin both
+// halves: every form that routed to audit before still does, and only a
+// token that reads as a network target reaches the new verb.
+
+/// Every bare form the argv suite documents still resolves to `audit`.
+/// The observable is the audit path's own offline error for a missing
+/// target, which a web run could never produce.
+#[test]
+fn test_previously_valid_bare_forms_still_route_to_audit() {
+    // A name that would satisfy the web grammar if it were not a path.
+    let audit_forms: &[&[&str]] = &[
+        &["anc-web-audit-missing"],
+        &["anc-web-audit-missing.json"],
+        &["anc-web-audit-missing.toml"],
+        &["./anc-web-audit-missing.dev"],
+        &["../anc-web-audit-missing.dev"],
+        &["/anc-web-audit-missing.dev"],
+        &["-q", "anc-web-audit-missing"],
+        &["--verbose", "anc-web-audit-missing"],
+        &["--", "anc-web-audit-missing"],
+    ];
+    for form in audit_forms {
+        let assert = cmd().args(*form).assert().code(2);
+        let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+        assert!(
+            stderr.contains("path does not exist"),
+            "{form:?} must stay on the audit path, got: {stderr}"
+        );
+    }
+}
+
+/// The dogfood run still completes, and `anc .` still agrees with
+/// `anc audit .` now that a second verb can claim the first argument.
+#[test]
+fn test_dogfood_and_implicit_audit_survive_the_web_verb() {
+    let implicit = self_audit(&[".", "--output", "json"]);
+    let explicit = self_audit(&["audit", ".", "--output", "json"]);
+    assert_eq!(implicit.status.code(), explicit.status.code());
+    let implicit_json: serde_json::Value =
+        serde_json::from_slice(&implicit.stdout).expect("implicit JSON");
+    let explicit_json: serde_json::Value =
+        serde_json::from_slice(&explicit.stdout).expect("explicit JSON");
+    assert_eq!(implicit_json["summary"], explicit_json["summary"]);
+    // The audit scorecard, not the web one: the two schema families are
+    // distinguishable by their own keys.
+    assert!(implicit_json.get("results").is_some());
+    assert!(implicit_json.get("coverage_summary").is_some());
+    assert!(
+        implicit_json.get("mcp_discovery").is_none(),
+        "the audit verb must not emit a web scorecard"
+    );
+}
+
+/// Bare `anc` still prints help and exits 2 rather than auditing or
+/// probing anything, which is the fork-bomb guard the dogfood depends on.
+#[cfg(feature = "web")]
+#[test]
+fn test_bare_invocation_still_guards_against_self_spawn() {
+    cmd()
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("Usage"));
+    // The help text offers both verbs, so the guard is discoverable.
+    let help = cmd().args(["--help"]).assert().code(0);
+    let stdout = String::from_utf8_lossy(&help.get_output().stdout).into_owned();
+    assert!(stdout.contains("audit"), "{stdout}");
+    assert!(stdout.contains("web"), "{stdout}");
+}
+
+/// The one exit-code table, across both verbs (KTD12). `anc audit` and
+/// `anc web` return the same four codes for the same kinds of outcome, and
+/// this pins every code the binary can return from a real invocation so a
+/// later edit cannot quietly merge two cases into one.
+#[cfg(feature = "web")]
+#[test]
+fn test_exit_code_table_holds_across_both_verbs() {
+    // 2: a usage error, on either verb.
+    cmd().assert().code(2);
+    cmd()
+        .args(["--this-flag-does-not-exist-anc"])
+        .assert()
+        .code(2);
+    cmd()
+        .args(["web", "127.0.0.1:9", "--check", "no-such-check-id"])
+        .assert()
+        .code(2);
+
+    // 3: could not check, here because the web target never answers. `anc
+    // audit` returns it too, when an audit errored or none applied.
+    cmd().args(["web", "127.0.0.1:9"]).assert().code(3);
+
+    // 0, 1 or 2 from a real audit: the verdict codes. The dogfood run is
+    // whichever its own scorecard earns, and every value is in the table.
+    let audit = self_audit(&["audit", "."]).assert();
+    let code = audit.get_output().status.code().expect("an exit code");
+    assert!(
+        (0..=2).contains(&code),
+        "`anc audit .` returned {code}; a self-audit reaches a verdict, 0, 1 or 2"
+    );
+
+    // The table is published in one place and every run names its code.
+    let help = cmd().args(["web", "--help"]).assert().code(0);
+    let text = String::from_utf8_lossy(&help.get_output().stdout).into_owned();
+    for row in [
+        "0  clean",
+        "1  warnings only",
+        "2  failures present",
+        "3  could not check",
+    ] {
+        assert!(text.contains(row), "`anc web --help` lost `{row}`");
+    }
+}
+
 // ── Inherited environment ──────────────────────────────────────────
 
 /// A token exported for `anc web` stays with anc: the binary an audit
@@ -2133,6 +2385,7 @@ fn an_audited_binary_never_inherits_the_web_token() {
             "json",
         ])
         .env("ANC_WEB_TOKEN", "fixture-token-must-not-leak")
+        .env("ANC_WEB_TOKEN_HOST", "fixture-host-must-not-leak")
         .env("ANC_TEST_ENV_DUMP", dump.path())
         .output()
         .expect("anc runs");
@@ -2142,8 +2395,10 @@ fn an_audited_binary_never_inherits_the_web_token() {
         "the fixture never ran: {seen:?}"
     );
     assert!(
-        !seen.contains("ANC_WEB_TOKEN") && !seen.contains("fixture-token-must-not-leak"),
-        "an audited binary inherited the web token:\n{seen}"
+        !seen.contains("ANC_WEB_TOKEN")
+            && !seen.contains("fixture-token-must-not-leak")
+            && !seen.contains("fixture-host-must-not-leak"),
+        "an audited binary inherited the web token or its host:\n{seen}"
     );
 }
 

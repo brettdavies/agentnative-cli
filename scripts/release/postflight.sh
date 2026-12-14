@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.11.03 (generic)
+# Canonical version: 2026.12.12 (generic)
 #
 # Verify the vX.Y.Z tag's downstream pipeline landed cleanly. Also reusable
 # for verifying a deployed env (staging or prod) when the project ships
@@ -33,7 +33,11 @@
 #                  On a library tag the check inverts: latest must NOT be it (make_latest: false)
 #   crates         crates.io index shows <crate> v<X.Y.Z> published (Rust only; auto-skips otherwise)
 #   tags           every workspace member the release moved is tagged <crate>-v<X.Y.Z> on the binary tag's commit
-#   backport       dev has a merged PR carrying the released version in its title (prod only; SKIPs on staging)
+#   backport       dev holds the tag's backport: its `chore(release): sync dev after <tag>` (or `backport <tag>
+#                  artifacts to dev`) subject on origin/dev's first-parent history, else a merged PR titled that
+#                  way, else, for a workspace member's tag, dev carrying main's copy of that member's changelog
+#                  (FAILs when dev's copy differs); SKIPs when none (prod only; SKIPs on staging). A title that
+#                  only carries the version does not pass
 #   surface-smoke  Delegates to scripts/release/surface-smoke.sh against the env's deployed URL (optional)
 #   all            run every above sequentially
 #
@@ -49,6 +53,12 @@
 #   --staging-url URL       Override the staging URL for surface-smoke
 #   --prod-url URL          Override the prod URL for surface-smoke
 #
+# Environment:
+#   CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET
+#                           Access service token for a gated staging host. Set both for the one
+#                           command; the script restarts without them in its environment, so no
+#                           child can read them, and hands them to the surface smoke alone, on a pipe
+#
 # Exit codes:
 #   0 = all gates passed (or skipped with reason)
 #   1 = one or more gates failed
@@ -61,14 +71,29 @@
 
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# Shared output helpers, gate counters, dependency checks, 1Password helper.
+# Same _lib.sh as preflight.sh and surface-smoke.sh. It comes first, by parameter
+# expansion rather than dirname, because sourcing it takes the Access service
+# token out of this process's environment, and no child may start before that.
+RELEASE_DIR=${0%/*}
+[[ "$RELEASE_DIR" != "$0" ]] || RELEASE_DIR=.
+# shellcheck disable=SC2034  # read by _lib.sh
+RELEASE_TAKES_ACCESS_TOKEN=1
+# shellcheck disable=SC1091  # sibling _lib.sh, always vendored alongside
+. "$RELEASE_DIR/_lib.sh"
+
+# A hand-merged skeleton can outpace a vendored library: delegate_to_subscript in
+# an older one reads a flag as the script's path and reports nothing, which passes,
+# and one without take_access_token leaves the Access token in the environment.
+declare -F take_access_token surface_reachable usage_error require_value >/dev/null || {
+  echo "scripts/release/_lib.sh is older than this script" >&2
+  echo "fix: refresh it from github-repo-setup's templates/scripts/release/_lib.sh" >&2
+  exit 2
+}
+
+REPO_ROOT="$(cd "$RELEASE_DIR/../.." && pwd)"
 readonly REPO_ROOT
 readonly DEFAULT_TAP_REPO="brettdavies/homebrew-tap"
-
-# Shared output helpers, gate counters, dependency checks, 1Password helper.
-# Same _lib.sh as preflight.sh and surface-smoke.sh.
-# shellcheck disable=SC1091  # sibling _lib.sh, always vendored alongside
-. "$(dirname "$0")/_lib.sh"
 
 # Argument parsing -----------------------------------------------------------
 
@@ -91,30 +116,37 @@ usage() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --env)
+      require_value "$1" $#
       ENV="$2"
       shift 2
       ;;
     --repo)
+      require_value "$1" $#
       REPO="$2"
       shift 2
       ;;
     --tap-repo)
+      require_value "$1" $#
       TAP_REPO="$2"
       shift 2
       ;;
     --tag)
+      require_value "$1" $#
       TAG="$2"
       shift 2
       ;;
     --crate)
+      require_value "$1" $#
       CRATE="$2"
       shift 2
       ;;
     --staging-url)
+      require_value "$1" $#
       STAGING_URL="$2"
       shift 2
       ;;
     --prod-url)
+      require_value "$1" $#
       PROD_URL="$2"
       shift 2
       ;;
@@ -123,14 +155,15 @@ while [[ $# -gt 0 ]]; do
       SUBCMD="$1"
       shift
       ;;
-    *)
-      echo "unknown arg: $1" >&2
-      usage
-      ;;
+    *) usage_error "unknown arg: $1" "see this script's --help for the flags and subcommands it takes" ;;
   esac
 done
 
-[[ -n "$SUBCMD" ]] || usage
+[[ -n "$SUBCMD" ]] || {
+  echo "no subcommand given" >&2
+  echo "fix: name a subcommand, for example 'all'; this script's --help lists them" >&2
+  usage
+}
 
 # Default --env to prod when omitted. Multi-env repos override per invocation;
 # single-env repos never see the difference because the env-specific gates
@@ -363,10 +396,9 @@ gate_release() {
 
 # True when a workflow in this checkout dispatches to the tap: one that calls
 # the rust-release.yml reusable, whose homebrew job always sends the dispatch,
-# or one that sends `event_type=update-formula` itself (the homebrew-tap-publish
-# snippet). The tap's runs carry no sign of which repo dispatched them, so in a
-# repo that sends nothing another CLI's formula bump would read as this
-# release's.
+# or one that sends `event_type=update-formula` to the tap itself. The tap's
+# runs carry no sign of which repo dispatched them, so in a repo that sends
+# nothing another CLI's formula bump would read as this release's.
 dispatches_to_tap() {
   local wf_dir="$REPO_ROOT/.github/workflows"
   [[ -d "$wf_dir" ]] || return 1
@@ -559,7 +591,7 @@ gate_backport() {
   local tag_re subject_re hit
   # shellcheck disable=SC2016  # a sed bracket expression; `$` is a literal to escape
   tag_re=$(printf '%s' "$tag" | sed 's/[][\\.*^$()+?{}|]/\\&/g')
-  subject_re="^chore\\(release\\): (sync dev after ${tag_re}([[:space:]]|\$)|backport ${tag_re} artifacts to dev)"
+  subject_re="^chore\\(release\\): (sync dev after ${tag_re}([[:space:]]|\$)|backport ${tag_re} artifacts to dev([[:space:]]|\$))"
   hit=""
   if git -C "$REPO_ROOT" rev-parse --verify --quiet origin/dev >/dev/null; then
     hit=$(grep -E -m 1 -- "$subject_re" \
@@ -788,21 +820,24 @@ gate_tags() {
 # uses against the local dev server; only the URL differs.
 
 gate_surface_smoke() {
-  local surface_script
+  local surface_script url
   surface_script="$(dirname "$0")/surface-smoke.sh"
-  [[ -x "$surface_script" ]] || return 0
-  header "Surface smoke (delegated to surface-smoke.sh against $ENV)"
-  local url
   url=$(resolve_env_url)
+  if ! repo_declares_surface && skip_unvendored "$surface_script"; then
+    return
+  fi
+  header "Surface smoke (delegated to surface-smoke.sh against $ENV)"
+  if ! repo_declares_surface && [[ ! -e "$surface_script" && ! -L "$surface_script" ]]; then
+    gate_fail "surface-smoke" "the repo declares no deployed URL and ships no surface-smoke.sh, so this gate never ran" "vendor surface-smoke.sh and set $(printf '%s' "$ENV" | tr '[:lower:]' '[:upper:]')_URL_DEFAULT in scripts/release/release.env, or run all, which skips it"
+    return
+  fi
+  subscript_runnable "$surface_script" || return 0
   if [[ -z "$url" ]]; then
-    gate_skip "surface-smoke" "no URL configured for env=$ENV (pass --staging-url / --prod-url)"
+    skip_or_fail "surface-smoke" "no URL configured for env=$ENV" "pass the URL for this env (--env staging with --staging-url, or --prod-url), or set STAGING_URL_DEFAULT or PROD_URL_DEFAULT in scripts/release/release.env"
     return
   fi
-  if ! curl -fsS --max-time 5 "$url/" >/dev/null 2>&1; then
-    gate_skip "surface-smoke" "URL $url not reachable (deploy still in flight?)"
-    return
-  fi
-  delegate_to_subscript "$surface_script" "$url"
+  surface_reachable "$url" || return 0
+  delegate_to_subscript --with-access-token "$surface_script" "$url"
 }
 
 # Main dispatcher ------------------------------------------------------------

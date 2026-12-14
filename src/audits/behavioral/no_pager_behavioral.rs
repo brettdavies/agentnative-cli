@@ -15,8 +15,11 @@ use crate::project::Project;
 use crate::runner::HelpOutput;
 use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence};
 
-/// Words that name a pager wherever they appear.
-const PAGER_WORDS: &[&str] = &["$PAGER", "--pager", "pager", "PAGER"];
+/// Words that name a pager. Each counts only as a whole word, ended by any
+/// character but an ASCII letter or digit: `$PAGER`, `--no-pager`, and
+/// `GIT_PAGER` hold one, as does `pager` set in unspaced CJK text, while
+/// `pagerank` does not.
+const PAGER_WORDS: &[&str] = &["pager", "pagers", "PAGER", "PAGERS"];
 
 /// Pager programs whose names are also English words, so each counts only
 /// where [`names_program`] finds the help presenting it as a program.
@@ -98,7 +101,8 @@ fn audit_no_pager(help: &HelpOutput) -> AuditStatus {
 }
 
 fn mentions_pager(raw: &str) -> bool {
-    PAGER_WORDS.iter().any(|word| raw.contains(word))
+    raw.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| PAGER_WORDS.contains(&word))
         || PAGER_PROGRAMS
             .iter()
             .any(|program| names_program(raw, program))
@@ -292,6 +296,56 @@ Options:
     #[test]
     fn less_and_more_named_as_programs_are_pager_signals() {
         let skipped: Vec<&str> = PROGRAM_NAMED
+            .iter()
+            .filter(|(_, help)| is_skip(help))
+            .map(|(what, _)| *what)
+            .collect();
+        assert!(skipped.is_empty(), "{skipped:?}");
+    }
+
+    /// Each holds `pager` or `PAGER` only inside a longer word.
+    const CONTAINS_PAGER: &[(&str, &str)] = &[
+        (
+            "pagerank",
+            "      --sort <KEY>  Sort by name, size, or pagerank\n",
+        ),
+        ("pagerduty", "Alerts go to pagerduty.\n"),
+        ("a longer flag", "      --pagerank    Rank the pages\n"),
+        ("a longer variable", "Reads $PAGERANK_SEED.\n"),
+    ];
+
+    #[test]
+    fn a_word_that_only_contains_pager_is_no_pager_signal() {
+        let warned: Vec<&str> = CONTAINS_PAGER
+            .iter()
+            .filter(|(_, help)| !is_skip(help))
+            .map(|(what, _)| *what)
+            .collect();
+        assert!(warned.is_empty(), "{warned:?}");
+    }
+
+    /// Each names a pager with the word standing alone or joined by
+    /// punctuation.
+    const PAGER_NAMED: &[(&str, &str)] = &[
+        ("the word", "Disable the pager with an option.\n"),
+        ("the plural", "Output works with most pagers.\n"),
+        ("$PAGER", "Set $PAGER to override.\n"),
+        ("${PAGER}", "Runs ${PAGER} on long output.\n"),
+        (
+            "--pager",
+            "      --pager <CMD>    Command for long output\n",
+        ),
+        ("--no-pager in prose", "Pass --no-pager to turn it off.\n"),
+        (
+            "a prefixed variable",
+            "Environment:\n  GIT_PAGER    Overrides core.pager\n",
+        ),
+        ("unspaced CJK text", "使用pager分页显示。\n"),
+    ];
+
+    #[test]
+    fn pager_as_a_whole_word_is_a_pager_signal() {
+        let skipped: Vec<&str> = PAGER_NAMED
             .iter()
             .filter(|(_, help)| is_skip(help))
             .map(|(what, _)| *what)

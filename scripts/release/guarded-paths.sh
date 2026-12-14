@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.10.05 (generic)
+# Canonical version: 2026.12.12 (generic)
 #
 # Emits one ERE matching every path that must never reach `main`, for `grep -E`.
 #
@@ -21,7 +21,7 @@
 #
 # Usage:
 #   GUARDED="$(scripts/release/guarded-paths.sh)"
-#   git diff origin/main..HEAD --name-only | grep -E "$GUARDED"
+#   : "${GUARDED:?}" && git diff origin/main..HEAD --name-only | grep -E "$GUARDED"
 #
 # Exit 1 when nothing resolves, so a missing workflow cannot pass as "clean".
 

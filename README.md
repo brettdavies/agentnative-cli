@@ -4,7 +4,10 @@
 [![Crates.io](https://img.shields.io/crates/v/agentnative.svg)](https://crates.io/crates/agentnative)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT_OR_Apache--2.0-blue.svg)](#license)
 
-The agent-native CLI linter. Audits whether your CLI follows the 8 agent-readiness principles.
+Audits whether your CLI follows the 8 agent-readiness principles, and whether your website is readable by the agents
+that come looking. `anc audit` scores a command-line tool; `anc web` scores an HTTP(S) target against the same check
+registry [anc.dev](https://anc.dev) runs, from your own machine, so a localhost, private or internal site the hosted
+auditor cannot reach is auditable where it runs.
 
 `anc` dogfoods the spec it enforces. The badge above is its own live score.
 
@@ -31,6 +34,11 @@ checksum the formula pins, and compiles nothing. The tap pins a checksum only af
 the release's build-provenance attestation;
 [Verifying an archive](https://github.com/brettdavies/homebrew-tap#verifying-an-archive) in the tap's README has the
 command that repeats the check.
+
+`cargo install agentnative --no-default-features` leaves out `anc web` and its networking stack: `anc --help` lists no
+`web` subcommand, the `anc emit web-*` readers are absent, and a network-shaped argument routes to `anc audit` like any
+other. The stack needs a C compiler, as the rest of the build does, plus `clang-cl` on Windows on Arm and NASM on 32-bit
+x86 Windows, so `--no-default-features` is also the way past a build failure there.
 
 Each release archive carries a build-provenance attestation and an attested SBOM, signed by the release workflow. To
 check that an archive you downloaded was built by it, from this repository:
@@ -61,7 +69,9 @@ anc skill install opencode      # ~/.config/opencode/skills/agent-native-cli
 `anc skill update <host>` replaces an install with the current package, so local edits in the install directory are
 lost. `anc skill install --all` and `anc skill update --all` cover every host from one download.
 
-Inspect the command before running it. A dry run reads the record, prints the command, and writes nothing:
+Inspect the command before running it. A dry run reads the record, checks that the install could write where it goes,
+prints the command, and writes nothing. On Windows the check covers only that each directory is one, and on every
+platform it leaves out free space and quota. A dry run that fails prints its error on stderr and nothing on stdout:
 
 ```bash
 anc skill install --dry-run claude_code
@@ -69,7 +79,8 @@ anc skill install --dry-run claude_code
 ```
 
 JSON output (modes `dry-run` and `install`, success and error) shares one envelope shape. Agents parse the same fields
-on every outcome:
+on every outcome. On a dry run, `would_succeed` says whether the install would go through, and a directory the install
+could not write in is `write-failed`, with a `message` that names the directory to make writable:
 
 ```bash
 anc skill install --dry-run claude_code --output json
@@ -80,8 +91,12 @@ installation steps on [anc.dev/skill](https://anc.dev/skill), which verify the d
 
 The destinations are compiled into this binary; new hosts ship in the `anc` release after the site publishes them. An
 install failure names a `reason` (`curl-not-found`, `record-unreadable`, `record-invalid`, `download-failed`,
-`digest-mismatch`, `package-invalid`, or a destination reason), and `AGENTS.md` § Skill install gives each one's retry
-answer.
+`digest-mismatch`, `package-invalid`, `write-failed`, or a destination reason), and `AGENTS.md` § Skill install gives
+each one's retry answer. `write-failed` is a write that failed while the package was staged beside the destination,
+the directory it goes in included, or swapped in, and its envelope names the `path` it was writing, or on a dry run
+the directory the write would be in. Every error envelope carries a `message` and a `next_step` whose `command` is
+`anc skill <verb> <host>` for the host that failed, without `--output` or `--all`;
+[Errors under `--output json`](#errors-under---output-json) lists the actions.
 
 ## Quick Start
 
@@ -115,6 +130,10 @@ anc . --principle 3
 
 # Quiet mode (warnings and failures only)
 anc . -q
+
+# Audit a website from this machine (`web` is inserted for a network target)
+anc localhost:8787
+anc web https://anc.dev
 ```
 
 ## Configuration (`.anc.toml`)
@@ -360,6 +379,264 @@ without `--include-tests`. A source module named `examples` deeper in a package 
 audits, and the scorecard's tool name and version, read the graded binary's package. With nothing graded they read the
 one package that declares a binary; when several do, those audits skip and name the packages.
 
+## Auditing a Website
+
+`anc web <target>` runs the [anc.dev](https://anc.dev) web-audit registry against a site from this machine. The hosted
+auditor refuses a target it cannot reach, which is every localhost port, every private address and every internal
+hostname; this is the same engine, the same checks and the same verdicts, run from where the site is reachable. No
+runtime to install, and no browser. [What `anc web` Sends](#what-anc-web-sends) lists everything a run contacts.
+
+```bash
+# A local dev server (a scheme-less target defaults to https, local ones included)
+anc web localhost:8787
+
+# A public site
+anc web anc.dev
+
+# Score only the checks a given kind of site answers for
+anc web anc.dev --site-type api
+
+# Gate a script on one check; run `anc emit web-checks` for the ids
+anc web anc.dev --check llms-txt
+
+# The scorecard and nothing else on stdout
+anc web anc.dev --output json
+
+# List every passing and inapplicable row too
+anc web anc.dev --verbose
+```
+
+A network target routes to `web` without naming it: `anc localhost:8787` and `anc anc.dev` work like `anc web …`. A
+bare token routes only in three forms: with an explicit scheme; with an explicit port on `localhost`, an IP address, a
+name under `.internal`, `.home.arpa`, `.local`, or `.lan`, or a name the next form covers; or as a dot-bearing token
+with no path separator whose last label is a top-level domain in IANA's root zone and does not read as a file extension.
+The extensions are the ones GitHub Linguist lists plus a short list of others, less the few top-level domains where real
+sites plainly outnumber files, such as `.com` and `.org`. **A path that exists always wins**, so `anc ./anc.dev` audits
+the directory, and `anc Dockerfile.dev:12` stays offline when `Dockerfile.dev` exists.
+
+Anything else stays offline: `anc report.json`, `anc main.go`, `anc main.rs:42`, `anc flake.nix:12`, `anc Makefile:12`,
+`anc .bashrc:12`, `anc python3.12:3`, and `anc printer.local` fail in milliseconds without opening a connection. Where
+the token could name a site, the error names `anc web <target>`, which reaches a site the grammar leaves out, such as
+`anc web example.rs`, `anc web printer.local`, or `anc web myserver:8080`.
+
+A typo can still open a connection when the last label of a missing file is a top-level domain and does not read as an
+extension, such as `notes.xyz`, with or without a line number (`Foo.xyz:12`). Pass a path that cannot read as a host
+(`anc ./notes.xyz`) or name the verb (`anc audit notes.xyz`) to keep it offline.
+
+A bare target says what it ran as. One that answers prints `warning: routed-to-web: <message>` on stderr, unless `-q` is
+set, and a bare name that ends without a scorecard says in its error that a local path by that name does not exist. Its
+next step keeps the form you typed, so a retry stays bare and sends no token. A web run's stderr warnings all take the
+form `warning: <code>: <message>`, with `non-comparable`, `routed-to-web`, `token-not-sent`, and `contract-differs` as
+the codes; `routed-to-web` also carries the notice that a bare target left `ANC_WEB_TOKEN` unread, which `-q` does not
+hide and which names the command that sends it.
+
+The report leads with the verdict, then the MUST misses, then the SHOULD and MAY misses. Each miss carries the fix:
+
+```text
+Verdict: WARN: warnings only (6 SHOULD or MAY misses)
+Score: 71 relative · 20 global · 12 of 18 applicable checks passed
+       relative to the checks that apply to this site; global measures it against a maximally agent-ready site.
+
+Warnings (6 SHOULD or MAY):
+  [WARN] Accept text/markdown content negotiation returns markdown (accept-markdown) (should)
+         https://localhost:8799/ -> 200 (content-type "text/html" !~ /markdown|text/plain/)
+         Goal: Honor Accept text/markdown on content URLs with raw markdown, not HTML chrome
+         Fix:  Honor `Accept: text/markdown` on content URLs and return raw markdown rather than HTML chrome.
+               Agents parse markdown far more reliably than a JS-rendered page. Serve the markdown twin at the
+               same URL via content negotiation, invisibly to crawlers.
+         Docs: RFC 7763 (text/markdown) <https://www.rfc-editor.org/rfc/rfc7763>
+```
+
+The line under the score says what the two scores measure, in anc.dev's words. Passing and inapplicable rows are a count
+by default; `--verbose` lists them. `--quiet` drops them entirely, along with the score line's explanation.
+
+Inside each section, the MCP checks come last, grouped by protocol lane as on anc.dev's result page. A lane heading
+carries the lane's pass count over the whole report and a line saying what the lane covers:
+
+```text
+  MCP · Modern lane · 2026-07-28 (0/7 pass)
+    header-routed and stateless; no initialize or session.
+    [WARN] server/discover answers with server identity on the modern lane (mcp-server-discover) (should)
+```
+
+### Reading the Registry Offline
+
+Three readers serve the compiled data with no network, so an agent has every id and every fix locally:
+
+```bash
+# Every check id, with its label, tier, keyword, site types, hint, and whether this build runs it (`ported`)
+anc emit web-checks
+
+# The web-scorecard JSON Schema (draft 2020-12), for validating `--output json`
+anc emit web-schema
+
+# The whole fix catalog: goal, markdown fix and doc links per check
+anc emit web-remediation
+```
+
+### What `anc web` Sends
+
+Every probe identifies itself with the same `anc-web-audit/…` User-Agent the hosted auditor sends, except the handful of
+checks whose question *is* how a site treats a named client (a bare `curl`, an AI fetcher), which send that client's
+User-Agent because that is what they measure.
+
+The audit contacts the target, its `www.` or bare sibling, the hosts the target declares, and, for a public target, two
+public DNS-over-HTTPS resolvers (`cloudflare-dns.com` and `dns.google`), which receive the target's hostname; nothing
+else. A declared host is one the target's discovery documents name off the audited site: an MCP endpoint a server card
+or the ARD manifest names, a card document the manifest lists by URL, an API host or description the api-catalog
+anchors, or where the target's MCP path redirects its POSTs. An MCP endpoint on a declared host gets GETs for the
+documents that could confirm it (a card at `<endpoint>/server-card`, its host's ARD manifest at `/.well-known/ard.json`
+or the legacy `/.well-known/ai-catalog.json`, RFC 9728 protected-resource metadata) and receives wire probes only after
+one of those documents on its own host names that exact endpoint; a POST is never re-sent off the audited site.
+Following stops at the host, request, and time limits the site publishes, takes at most one redirect hop per declared
+URL, and never reaches a host of another class than the target's. The scorecard's `declared_hosts` trail records how
+each declared URL was treated. `--no-follow` leaves every declared host unrequested: rows that depend on a declared host
+then report `n_a` (`follow-disabled`). It does not stop the sibling request below, or the fold.
+
+A target whose host is a dotted domain name, over https, has a sibling: `www.example.com` for `example.com`, and
+`example.com` for `www.example.com`. The audit asks the sibling for its root once, with one GET that reads only the
+status and takes no redirect, and only when the sibling resolves to the target's class (public when the target's own
+name does not resolve). When either root's first answer redirects over https to the other host, and the sibling resolves
+to the target's class, the two hosts are one site, as on anc.dev: the checks run at the host the redirect lands on
+(`target_url`), `tool.name` is the bare host, and `site_hosts` lists both hosts, bare first. A redirect between the two
+hosts of that site stays on the site, and neither host counts as declared. When the target gives no answer and its
+sibling does, the unreachable error names the sibling.
+
+A run against a public target also sends one `GET https://anc.dev/api/web-audit/version`, beside the audit, to say when
+this build's web-audit contract differs from the one anc.dev serves; a verdict here can then differ from anc.dev's. A
+connection-level failure retries it, up to three attempts inside its deadline. The request names nothing about the
+target and carries no token, `--no-external-dns` withholds it, and `--no-follow` does not. A failed read prints no note,
+and `--verbose` says why. A run waits for the answer at most 1.5 seconds from its start. A difference prints a `Note:`
+in a text report and `warning: contract-differs: ...` on stderr with `--output json` or `--check`. `--verbose` states
+the result (`same`, `differs`, or `not checked` with its reason) under the report's header, or as `verbose: anc.dev
+contract: ...` on stderr in those two modes. A `--quiet` run sends no request, so it never says the contracts differ; it
+withholds the read without changing any row, where `--no-external-dns` also turns the `dns-aid` row `n_a`. A local or
+private target's run never contacts anc.dev, and neither does an `http://` target's. An internal host on a routable
+address reads as public, so its run does, unless it passes `--no-external-dns`.
+
+An MCP endpoint that answers a token-less request with 401 gets one more read: its RFC 9728 protected-resource metadata,
+on the endpoint's own host and over https, at most once per audit. The read goes to the URL the 401's
+`resource_metadata` names when that URL is https on the endpoint's host, otherwise to the well-known locations. For an
+endpoint below the root, one more read of a path no resource lives at rules out a gateway that answers metadata for any
+path. A listed authorization server is never requested. When that metadata names the endpoint, the endpoint is present
+and requires sign-in: rows that need a signed-in session report `n_a` (`auth-required`), and three sign-in rows score
+the challenge, the listed authorization servers, and whether a `tools/list` without a token is refused. The scorecard's
+`vantage` records where the audit ran (`network`: `public`, or `local` for a target on the machine's own network) and
+whether it presented a token (`credentialed`).
+
+A bearer token is sent only when its own channel names the URL host it belongs to, and only to an MCP endpoint of record
+on exactly that host: `ANC_WEB_TOKEN_HOST` binds `ANC_WEB_TOKEN`, and `--token-host` binds `--token-stdin`. Otherwise
+the token is not sent, and the run prints `warning: token-not-sent: <message>` on stderr. [Signing In to an MCP
+Endpoint](#signing-in-to-an-mcp-endpoint) has the rule.
+
+The `dns-aid` check queries public DNS-over-HTTPS resolvers, which would send a private hostname to a third party, so
+for a local or private target, or one whose class could not be established, that row reports `n_a` with its reason
+stated rather than querying. `--external-dns` opts in. `--no-external-dns` withholds the query for any target. Pass it
+for an internal host on a routable address, such as an IP-allowlisted machine behind split-horizon DNS: it classifies as
+public, so its hostname would otherwise reach those resolvers. The two flags override each other, and the last one wins.
+DNS that answers in fake-IP mode from `198.18.0.0/15`, as Clash, mihomo, sing-box and Surge can, makes every target
+audit as local there, and `--external-dns` restores the `dns-aid` row. Redirects are followed but never off the target's
+own class: a hop from a local target to a public host, or to a cloud metadata address, is refused and recorded rather
+than taken, and a target that is a cloud metadata address ends the run as `invalid-target`. A `localhost`, `.internal`
+or single-label name is local by its name, so every address it resolves to has to be local too: one that answers with a
+public address is refused, as a target or as a hop, and its refusal says so. With `HTTPS_PROXY`, `HTTP_PROXY`, or
+`ALL_PROXY` set, requests to a public target go to the proxy by host name, and the proxy resolves the name. The
+address-class check covers the address anc resolved, not the one the proxy connects to, so a run routed through a proxy
+relies on that proxy's own reach.
+
+Every request is HTTPS, at every vantage, local targets included; anc sends no plaintext request. A scheme-less target
+defaults to `https`. An explicit `http://` target, or a root that redirects to `http`, ends the run as `insecure-scheme`
+(exit 3) before anything is sent over plaintext. Inside a run, a URL on `http` is never requested
+(`not requested: not https`), and a redirect to `http` is recorded as the answer rather than followed
+(`redirect refused: <status> to <location>: not https`), the same refusals anc.dev makes. A surface served only over
+plaintext scores no better than a missing one: a document that redirects to `http` reads `absent`
+(`redirects to http; anc sends no plaintext request`). An `http` link in llms.txt is never requested
+(`not https; anc sends no plaintext request`); it, or a link that redirects to `http`, makes `llms-txt-links` read
+`noncompliant` unless a dead or broken link outranks it. The row's evidence names the link that decided it.
+
+### Signing In to an MCP Endpoint
+
+A run can present a bearer token for the audited MCP endpoint, so the rows anc.dev reports `n_a` (`auth-required`) are
+evaluated and a correctly protected server can reach a global score of 100. The token comes from the `ANC_WEB_TOKEN`
+environment variable, or from the first line of stdin with `--token-stdin`, never from an argument. Only a run that
+names `web` reads the variable: a bare `anc localhost:8787` can be a typo, so it sends no token and, when the target
+answers, says so on stderr. `--token-stdin` works in either form.
+
+A token is sent only when its own channel names the URL host it belongs to. Set the variable beside its host for the one
+invocation, rather than exporting it, or pipe the token in and name its host with the flag.
+
+```bash
+ANC_WEB_TOKEN="$TOKEN" ANC_WEB_TOKEN_HOST=mcp.example.com anc web mcp.example.com
+
+anc web mcp.example.com --token-host mcp.example.com --token-stdin < token.txt
+```
+
+`ANC_WEB_TOKEN_HOST` binds `ANC_WEB_TOKEN`, and `--token-host` binds `--token-stdin`. An audited site can suggest a
+`--token-host` value, so the flag alone never releases a token already in your environment. Beside `ANC_WEB_TOKEN_HOST`
+the flag must name the same host, or nothing is sent. `ANC_WEB_TOKEN_HOST` does not bind a token on stdin.
+
+The value is a URL host: a hostname with an optional port, and no scheme, path, query, or userinfo. It compares with the
+endpoint's URL host case-insensitively with a trailing dot ignored, and no port means 443, so `mcp.example.com:8443`
+matches only that port and `mcp.example.com` matches only 443. A value with anything else in it ends the run before any
+request goes out (`invalid-token-host`, exit 2). `--token-host` is checked on every run. The run reads
+`ANC_WEB_TOKEN_HOST` only to bind `ANC_WEB_TOKEN`, and an empty value counts as unset.
+
+The token goes only to an MCP endpoint of record on exactly that host. The audited site's own endpoint outranks one it
+declares, so a declared host gets the token only when the site has no endpoint of its own and that host confirms the
+endpoint; naming the declared host while the site has its own endpoint sends the token nowhere. In every other case the
+token is not sent: the run prints `warning: token-not-sent: <message>` on stderr, which `-q` does not hide, and the rows
+report as they do without a token. The binding covers host and port, not path, so a host that routes tenants by path is
+one host to it.
+
+On that endpoint the token goes only to handshake and session requests (`Authorization: Bearer <token>`), and never to a
+declared host's documents, the RFC 9728 metadata, a listed authorization server, any other check, or a redirect to
+another origin. Whether the endpoint requires sign-in is still decided from what a client without a token is answered:
+the run asks the two handshakes again without the token, and the `mcp-auth-enforced` row sends its `tools/list` without
+one. The scorecard records `vantage.credentialed: true` only when a request carried the token, and never the token,
+which no output, evidence line, or error prints. Every process anc starts, an audited binary or a `git clone` included,
+runs without `ANC_WEB_TOKEN` or `ANC_WEB_TOKEN_HOST`.
+
+A token that is empty (`empty-token`), or holds whitespace, a control character, or non-ASCII (`invalid-token`), ends
+the run before any request goes out, exit 2. `--token-stdin` refuses a terminal stdin (`token-stdin-terminal`) rather
+than wait on a prompt.
+
+### Which Certificates `anc web` Trusts
+
+A public target trusts the Mozilla roots bundled in the binary and nothing else, so a public site's verdict matches
+anc.dev's and the machine's own trust store never changes it. A local or private target (localhost, a private or
+link-local address, an IPv6 address outside the global unicast range, a `.internal` or single-label name, or a name that
+resolves to one) also trusts the operating system's trust store, so a site signed by an internal CA or by a development
+CA such as mkcert's works with no flags once that CA is installed on the machine.
+
+`--ca-cert <FILE>` adds the root certificates in a PEM file to the trust set for any target, and may be repeated:
+
+```bash
+anc web https://intranet.test --ca-cert corp-root.pem
+anc web https://localhost:8443 --ca-cert "$(mkcert -CAROOT)/rootCA.pem"
+```
+
+Chain and hostname verification always run; no flag turns them off. A file that cannot be read or holds no PEM
+certificate fails before any request goes out (`invalid-ca-cert`, exit 2). A chain that leads to no trusted root ends
+the run as `untrusted-certificate`, exit 3, naming the roots it was checked against: `bundled roots`, plus
+`the OS trust store` for a local target and `--ca-cert roots` when any were passed. A certificate that fails any other
+check, such as a name it does not cover, dates it is outside, or a CA flag on the server's own certificate, ends the run
+as `invalid-certificate`, exit 3, with the TLS library's account of it in the message. `--ca-cert` adds a root and
+waives no other check. A handshake that fails with no certificate at issue, such as a plain HTTP server on an `https`
+target, ends as `target-unreachable` and quotes the TLS error.
+
+### Two Scorecard Families
+
+The two verbs emit different documents, and each `emit` verb serves its own schema:
+
+| Verb        | Scorecard                                 | Schema                |
+| ----------- | ----------------------------------------- | --------------------- |
+| `anc audit` | the CLI scorecard (`schema_version` 0.10) | `anc emit schema`     |
+| `anc web`   | the web scorecard (`schema_version` 0.5)  | `anc emit web-schema` |
+
+The web scorecard is byte-identical to what anc.dev emits for the same target, which the conformance suite holds to a
+committed corpus of the hosted engine's own output. Its `spec_version` and the registry version the run scored against
+are named in the report header, so a local result can be compared with a hosted one by hand.
+
 ## The 8 Principles
 
 agentnative audits your CLI against eight agent-readiness principles:
@@ -414,7 +691,7 @@ Code Quality
      [![agent-native](https://anc.dev/badge/anc.svg)](https://anc.dev/score/anc)
    Convention: https://anc.dev/badge
 
-exit 0: every applicable audit passed
+exit 0: clean: no audit warned or failed
 ```
 
 The badge hint appears in `text` output when a tool scores at or above the 70% eligibility floor. Below the floor, `anc`
@@ -438,12 +715,12 @@ release-gate against the compiled artifact). Without either flag, all three laye
 ### How a behavioral probe runs
 
 `anc` runs the binary directly, never through a shell, with stdin closed, a timeout, and a fixed terminal: `TERM=dumb`,
-`COLUMNS=80`, `PAGER=cat`, and `NO_COLOR=1`. A probe inherits the rest of your environment except `ANC_WEB_TOKEN` and
-your display and desktop session bus. `DISPLAY`, `XAUTHORITY`, and `WAYLAND_SOCKET` are removed, and `WAYLAND_DISPLAY`
-and `DBUS_SESSION_BUS_ADDRESS` point at `/dev/null`, because a client left without them connects to the default socket
-in `$XDG_RUNTIME_DIR`. On Linux and other X11 or Wayland systems, a GUI app probed with a flag it does not handle cannot
-open a window or start a session service. On macOS a GUI app reaches the window server without any environment variable,
-so there the process groups below are the containment.
+`COLUMNS=80`, `PAGER=cat`, and `NO_COLOR=1`. A probe inherits the rest of your environment except `ANC_WEB_TOKEN`,
+`ANC_WEB_TOKEN_HOST`, and your display and desktop session bus. `DISPLAY`, `XAUTHORITY`, and `WAYLAND_SOCKET` are
+removed, and `WAYLAND_DISPLAY` and `DBUS_SESSION_BUS_ADDRESS` point at `/dev/null`, because a client left without them
+connects to the default socket in `$XDG_RUNTIME_DIR`. On Linux and other X11 or Wayland systems, a GUI app probed with a
+flag it does not handle cannot open a window or start a session service. On macOS a GUI app reaches the window server
+without any environment variable, so there the process groups below are the containment.
 
 On Unix each probe runs in a process group of its own. When the probe exits or times out, `anc` kills the group, so a
 launcher that exits while the app it started keeps running takes the app with it. On Linux `anc` is also a child
@@ -626,9 +903,11 @@ nor hurt the score.
 
 ## CLI Reference
 
-When the first non-flag argument is not a recognized subcommand, `audit` is inserted automatically. `anc .`, `anc -q .`,
-and `anc --command rg` all resolve to `anc audit …`. Bare `anc` (no arguments) still prints help and exits 2: a
-deliberate fork-bomb guard for when agentnative dogfoods itself.
+When the first non-flag argument is not a recognized subcommand, one is inserted automatically: `web` when the argument
+reads as a network target ([Auditing a Website](#auditing-a-website) states the rule), `audit` otherwise. `anc .`,
+`anc -q .`, and `anc --command rg` all resolve to `anc audit …`, and `anc anc.dev` to `anc web anc.dev`. A directory
+named `web` needs a path form, `anc ./web`. Bare `anc` (no arguments) still prints help and exits 2: a deliberate
+fork-bomb guard for when agentnative dogfoods itself.
 
 ```text
 Usage: anc audit [OPTIONS] [PATH]
@@ -667,40 +946,74 @@ mapping lives in `coverage/matrix.json` under `audit_profiles[]`. Agents should 
 
 ### Exit Codes
 
-`anc audit` returns four codes, and its text report closes by naming the code it returns and what earned it.
+`anc audit` and `anc web` return the same four codes, and every text report closes by naming the code it returns and
+what earned it.
 
-| Code | Meaning                                                                                                           |
-| ---- | ----------------------------------------------------------------------------------------------------------------- |
-| 0    | Clean: every applicable check passed                                                                              |
-| 1    | Warnings only: a SHOULD or MAY check missed                                                                       |
-| 2    | Failures present: a MUST check missed, or a usage error                                                           |
-| 3    | Could not check: an audit or probe errored or was cut short, or nothing applied                                   |
+| Code | Meaning                                                 |
+| ---- | ------------------------------------------------------- |
+| 0    | Clean: no check warned or failed                        |
+| 1    | Warnings only: a check warned, and none failed          |
+| 2    | Failures present: a check failed, or a usage error      |
+| 3    | Could not check: a check errored, or none applied       |
 
-On `anc audit`, each audit reports `fail` or `warn` itself; an audit that errored returns 3 even when another failed,
-and a suppressed (`--audit-profile`) or not-applicable audit counts toward no code.
+On the web path, a status becomes a warning or a failure through the tier the check carries: a MUST miss fails, a
+SHOULD or MAY miss warns. On `anc audit`, each audit reports `fail` or `warn` itself; an audit that errored returns 3
+even when another failed, and a suppressed (`--audit-profile`) or not-applicable audit counts toward no code.
 
-Exit 2 also covers usage errors (bare `anc`, an unknown flag, mutually exclusive flags). Agents distinguishing a usage
-error from a check failure should parse `stderr`, where a usage error prints `Usage:` in text mode and a typed envelope
-in `--output json` mode, or call `anc --help` first to confirm the invocation shape.
+Exit 2 also covers usage errors (bare `anc`, an unknown flag, mutually exclusive flags, an unknown `--check` id). Agents
+distinguishing a usage error from a check failure should parse `stderr`, where a usage error prints `Usage:` in text
+mode and a typed envelope in `--output json` mode, or call `anc --help` first to confirm the invocation shape.
 
-Exit 3 separates a run that could not reach a verdict from one that found failures, which is the distinction a CI gate
-needs.
+On `anc audit`, a missing path, a command not on PATH, and a non-executable file also exit 2. Each prints an `error:`
+line and the usage, or, under `--output json`, an envelope whose reason is `path-not-found`, `command-not-found`, or
+`path-not-executable`, holding the path or command name as it was given.
+
+On `anc web`, a target that is invalid, not https, unreachable, or serving an untrusted or rejected certificate also
+exits 3, and so does a check the deadline cut short. That separates "nothing could be audited" from "the site has
+failures", which is the distinction a CI gate needs. `anc web <target> --check <id>` returns the same table for one row,
+so `3` there means the check could not run or does not apply to that site.
+
+A bug in anc exits 3 too. On `anc web`, a check whose handler panics reports an `error` row and the run finishes. On
+`anc audit`, an audit that panics reports an `error` row and the run finishes, except in a debug build, which ends the
+run; a panic while parsing source files, a pass every source audit shares, ends the run. A panic anywhere else ends the
+run at exit 3 with a `panic` error.
 
 ### Errors under `--output json`
 
 Every error prints one JSON envelope on stderr: `kind` (`usage` or `runtime`), `error` (a stable kebab-case reason),
-`message`, `exit_code`, and `next_step`, the recovery an agent can act on without parsing `message`. `next_step.action`
-is one of a closed set, and a newer release can add to it:
+`message`, `exit_code`, and `next_step`, the recovery an agent can act on without parsing `message`. `anc skill install`
+and `anc skill update` print theirs on stdout instead, with the reason in `reason` and the same `message` and
+`next_step`. A `panic` always prints on stderr as `error`, on those two verbs too. The envelope is the last line of
+stderr: under `--verbose` or `AGENTNATIVE_VERBOSE`, other lines come before it, a panic's own text included.
+`next_step.action` is one of a closed set, and a newer release can add to it:
 
-| `action`     | Carries                                                                                      | Raised by                                                 |
-| ------------ | -------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `show-help`  | `command`: the help of the subcommand the invocation reached, such as `anc audit --help`     | parse errors, `missing-subcommand`, `app-error`           |
-| `choose-bin` | `template`: the invocation with `--bin <name>`; `candidates` holds one runnable command each | `binary-ambiguous`, `unknown-bin`                         |
-| `rerun`      | `command`: the same invocation without `--bin`                                               | `bin-needs-directory`                                     |
+| `action`          | Carries                                                                                                                                                                                                                                            | Raised by                                                                                                                                                                                                                                                                             |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `show-help`       | `command`: the help of the subcommand the invocation reached, such as `anc audit --help`                                                                                                                                                           | parse errors, `missing-subcommand`, `app-error` (from `anc skill`, only when no host was named, as in `anc skill install` with neither a host nor `--all`), `invalid-ca-cert`, `empty-token`, `invalid-token`, `token-stdin-terminal`, `token-stdin-unreadable`, `invalid-token-host` |
+| `choose-bin`      | `template`: the invocation with `--bin <name>`; `candidates` holds one runnable command each                                                                                                                                                       | `binary-ambiguous`, `unknown-bin`                                                                                                                                                                                                                                                     |
+| `rerun`           | `command`: the same invocation without `--bin`                                                                                                                                                                                                     | `bin-needs-directory`                                                                                                                                                                                                                                                                 |
+| `retry`           | `command`: the same invocation with `--verbose`, its roots included, once the site is up or its certificate fixed, or the failed host's `anc skill` command, once `anc.dev` answers                                                                | `target-unreachable`, `invalid-certificate`; `record-unreadable` and `download-failed` on a `curl` exit a later run can clear (5, 6, 7, 18, 22, 28, 52, 55, 56, 92)                                                                                                                   |
+| `fix-target`      | `command`: `anc audit --help` or `anc web --help`, which shows the targets that verb accepts; for an `http` target, the same invocation on its `https` URL; when the target's `www.` or bare sibling answered, the same invocation on that sibling | `path-not-found`, `command-not-found`, `path-not-executable`, `invalid-target`, `insecure-scheme`, and `target-unreachable` when the sibling answered                                                                                                                                 |
+| `list-checks`     | `command`: `anc emit web-checks`, every check id the build scores                                                                                                                                                                                  | `unknown-check`                                                                                                                                                                                                                                                                       |
+| `add-ca-cert`     | `template`: the same invocation with `--ca-cert <FILE>`, the server CA's PEM file                                                                                                                                                                  | `untrusted-certificate`                                                                                                                                                                                                                                                               |
+| `fix-environment` | `command`: the failed host's `anc skill` command, to run once the change `message` names is made, such as setting `HOME`, installing `curl`, or making a directory writable                                                                        | `home-not-set`, `curl-not-found`, `destination-not-empty`, `destination-is-file`, `write-failed`, an `app-error` at one `anc skill` host (such as an unreadable destination), and any other `curl` exit on `record-unreadable` or `download-failed`, such as a TLS trust failure      |
+| `report-issue`    | `command`: the failed host's `anc skill` command, to run once the hosted package is fixed or `anc` upgraded; `docs` is the site's issue tracker                                                                                                    | `record-invalid`, `digest-mismatch`, `package-invalid`, and a redirect `curl` refused (exit 47)                                                                                                                                                                                       |
+| `report-bug`      | `command`, or after `--token-stdin` a `template`: the same invocation with `--verbose`; `docs` is this repository's issue tracker                                                                                                                  | `panic`                                                                                                                                                                                                                                                                               |
 
-A step carries `command`, runnable as printed, or `template`, whose placeholder you fill; never both. `docs` links the
-README section that explains the error. The offending input is echoed beside the reason: `bin` for `unknown-bin` and
-`bin-needs-directory`, and `argument` and `value` for parse errors when the parser reports them.
+A step carries `command`, runnable as printed, or `template`, whose placeholder you fill; never both. So an `anc web`
+next step leaves out `--token-stdin`, which a printed line cannot carry and which the error's message names, and
+`--verbose` stays out while `AGENTNATIVE_QUIET` is set, because the two conflict. `docs` links the README section that
+explains the error, or, on `report-issue` and `report-bug`, the issue tracker to report it on. The offending input is
+echoed beside the reason, less any password a URL-shaped value carries: `path` for `path-not-found`,
+`path-not-executable`, and `write-failed`, `command` for `command-not-found`, `bin` for `unknown-bin` and
+`bin-needs-directory`, and `argument` and `value` for parse errors when the parser reports them and for every `anc web`
+error but `panic`, where `value` is the target (the URL probed, for `target-unreachable`, `untrusted-certificate`, and
+`invalid-certificate`), the `--check` id, or the `--ca-cert` file. An `unknown-check` for a retired id also carries
+`successor`, the id of the check that replaced it. An `app-error` at one `anc skill` host names that `host`, and the
+`path` it could not read when there is one. A token error names `ANC_WEB_TOKEN` or `--token-stdin` as its `argument`,
+and its `value` is never the token: empty, or `[redacted]` for a token that was read. `invalid-token-host` names
+`--token-host <HOST>` or `ANC_WEB_TOKEN_HOST`. Its `value` is the value given to the flag, with any userinfo removed,
+and `[redacted]` for the variable, which a swapped export can fill with the token.
 
 ### Shell Completions
 
@@ -788,9 +1101,11 @@ and how. Each scorecard conforms to the JSON Schema emitted by `anc emit schema`
 }
 ```
 
-- `results`: one row per requirement an audit that ran covers. `id` is the requirement ID from the spec registry,
-  `tier` its level (`must`, `should`, or `may`), and `audit_id` the audit that produced the row; an audit that covers
-  several requirements produces one row for each. `status` is one of the seven in [Scoring](#scoring).
+- `results`: one row for each requirement that each audit that ran covers, so a requirement covered by two audits gets
+  two rows. On those rows, `id` is the requirement ID from the spec registry, `tier` its level (`must`, `should`, or
+  `may`), and `audit_id` the audit that produced the row; an audit that covers several requirements produces one row for
+  each. An audit that covers none, such as `code-unwrap`, also produces one row, whose `id` is its own audit ID and
+  whose `tier` is `null`. `status` is one of the seven in [Scoring](#scoring).
 - `coverage_summary`: how many MUSTs/SHOULDs/MAYs the audits that ran actually verified, against the spec registry's
   totals. See `docs/coverage-matrix.md` for the per-requirement breakdown. Audits suppressed by `--audit-profile` do
   **not** count toward `verified`. Suppression means the requirement was not verified, even when the audit shows as Skip
@@ -845,10 +1160,10 @@ and how. Each scorecard conforms to the JSON Schema emitted by `anc emit schema`
   outside any repository; read from a checkout or through `--repo`), or `user` (applies to every audit on the machine).
   The repository's file comes first. `domain_verbs` lists the flagged verbs to add under `[p6]`, and `docs` links
   [Configuration](#configuration-anctoml). Schema `0.9` addition.
-- `waivers`: present only on a `p5-must-force-yes` row, of any status, where `[p5] not_destructive` took a subcommand out
-  of the audit. One `{subcommand, file}` per subcommand: `subcommand` as the help lists it, and `file` as evidence names
-  it (`.anc.toml`, a repo-relative path, `~/.anc.toml`, or `$AGENTNATIVE_HOME_CONFIG`; never an absolute path). See
-  [Configuration](#configuration-anctoml). Schema `0.10` addition.
+- `waivers`: present only on a `p5-must-force-yes` row, of any status, where `[p5] not_destructive` took a subcommand
+  out of the audit. One `{subcommand, file}` per subcommand: `subcommand` as the help lists it, and `file` as evidence
+  names it (`.anc.toml`, a repo-relative path, `~/.anc.toml`, or `$AGENTNATIVE_HOME_CONFIG`; never an absolute path).
+  See [Configuration](#configuration-anctoml). Schema `0.10` addition.
 
 > Publishing a scorecard? `run.invocation` may carry usernames or absolute paths from the machine that produced the
 > scorecard. `target.path` is intentionally the basename only and is safe to commit. Review `run.invocation` before

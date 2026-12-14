@@ -70,21 +70,7 @@ where
                 .map(String::from),
         )
         .collect();
-    let mut all_value_flags: Vec<(Option<String>, Option<char>)> = Vec::new();
-    let mut collect_value = |c: &clap::Command| {
-        for arg in c.get_arguments().filter(|a| !a.is_positional()) {
-            if matches!(
-                arg.get_action(),
-                clap::ArgAction::Set | clap::ArgAction::Append
-            ) {
-                all_value_flags.push((arg.get_long().map(String::from), arg.get_short()));
-            }
-        }
-    };
-    collect_value(&cmd);
-    for sc in cmd.get_subcommands() {
-        collect_value(sc);
-    }
+    let all_value_flags = value_flags(&cmd);
 
     // Reduce a flag token to its canonical base form for set membership.
     // `--flag` / `--flag=value` -> `--flag`. `-X` / `-Xvalue` -> `-X`.
@@ -99,27 +85,7 @@ where
         None
     };
 
-    let consumes_next = |token: &str| -> bool {
-        // `--flag=value` carries the value with it; the next token is independent.
-        if token.starts_with("--") && token.contains('=') {
-            return false;
-        }
-        // `-Xvalue` (concatenated short flag) — same.
-        if token.starts_with('-') && !token.starts_with("--") && token.len() > 2 {
-            return false;
-        }
-        if let Some(rest) = token.strip_prefix("--") {
-            return all_value_flags
-                .iter()
-                .any(|(l, _)| l.as_deref() == Some(rest));
-        }
-        if let Some(rest) = token.strip_prefix('-')
-            && let Some(c) = rest.chars().next().filter(|_| rest.len() == 1)
-        {
-            return all_value_flags.iter().any(|(_, s)| *s == Some(c));
-        }
-        false
-    };
+    let consumes_next = |token: &str| consumes_next(token, &all_value_flags);
 
     let inject = |args: Vec<OsString>, subcommand: &str| -> Vec<OsString> {
         let mut injected = Vec::with_capacity(args.len() + 1);
@@ -129,6 +95,20 @@ where
         injected
     };
     let inject_audit = |args: Vec<OsString>| -> Vec<OsString> { inject(args, "audit") };
+    // A positional token that reads as a network target routes to `web`
+    // instead: a strict grammar (`web_audit::target` states it) that an
+    // existing path always wins.
+    // Without the `web` feature there is no `web` subcommand, so every
+    // token routes to `audit`.
+    let inject_for = |args: Vec<OsString>, token: &str| -> Vec<OsString> {
+        #[cfg(feature = "web")]
+        if crate::web_audit::target::routes_to_web(token) {
+            return inject(args, "web");
+        }
+        #[cfg(not(feature = "web"))]
+        let _ = token;
+        inject(args, "audit")
+    };
 
     let mut i = 1;
     let mut saw_subcommand_flag = false;
@@ -171,7 +151,8 @@ where
         return if known.iter().any(|k| k == &*token) {
             args
         } else {
-            inject_audit(args)
+            let token = token.into_owned();
+            inject_for(args, &token)
         };
     }
 
@@ -183,6 +164,127 @@ where
     }
 
     args
+}
+
+/// What the caller may have meant when clap rejected a flag the other verb declares,
+/// after a token went to the verb that lacks it. Routing reads the token alone, so
+/// `anc foo.corp --no-external-dns` reaches `audit`, and `anc missing.dev --principle 2`
+/// reaches `web`. It is a sentence rather than a next step, because a mistyped name
+/// must not become a command an agent runs.
+#[cfg(feature = "web")]
+pub fn misrouted_flag_hint(error: &clap::Error, argv: &[OsString]) -> Option<String> {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+
+    use crate::web_audit::target::{bare_name_path_form, redact_userinfo, website_hint};
+
+    if error.kind() != ErrorKind::UnknownArgument {
+        return None;
+    }
+    let rejected = match error.get(ContextKind::InvalidArg)? {
+        ContextValue::String(arg) => arg.split('=').next()?.to_string(),
+        _ => return None,
+    };
+    let verb = argv.get(1)?.to_str()?;
+    let other = match verb {
+        "audit" => "web",
+        "web" => "audit",
+        _ => return None,
+    };
+    let command = <Cli as clap::CommandFactory>::command();
+    let declares = command.find_subcommand(other)?.get_arguments().any(|arg| {
+        arg.get_long()
+            .is_some_and(|long| rejected == format!("--{long}"))
+    });
+    if !declares {
+        return None;
+    }
+    let (at, token) = first_positional(&command, &argv[2..])?;
+    let (meant, as_meant) = if verb == "audit" {
+        website_hint(token)?;
+        ("a website", redact_userinfo(token))
+    } else if redact_userinfo(token) == token {
+        ("a path", bare_name_path_form(token)?)
+    } else {
+        return None;
+    };
+    let mut words = vec![OsString::from("anc"), OsString::from(other)];
+    for (i, arg) in argv[2..].iter().enumerate() {
+        words.push(if i == at {
+            OsString::from(&as_meant)
+        } else {
+            arg.clone()
+        });
+    }
+    Some(format!(
+        "if it names {meant}, `{}` audits it",
+        format_invocation(&words)
+    ))
+}
+
+/// The first positional word in `args` and its index, stepping over each flag's value
+/// as routing does, so a flag's value is never read as the target.
+#[cfg(feature = "web")]
+fn first_positional<'a>(cli: &clap::Command, args: &'a [OsString]) -> Option<(usize, &'a str)> {
+    let flags = value_flags(cli);
+    let mut words = args.iter().map(|arg| arg.to_str()).enumerate();
+    while let Some((at, word)) = words.next() {
+        let word = word?;
+        if word == "--" {
+            return words.next().and_then(|(at, word)| Some((at, word?)));
+        }
+        if !word.starts_with('-') || word == "-" {
+            return Some((at, word));
+        }
+        if consumes_next(word, &flags) {
+            words.next();
+        }
+    }
+    None
+}
+
+/// No `web` verb to have meant, in a build without the feature.
+#[cfg(not(feature = "web"))]
+pub fn misrouted_flag_hint(_error: &clap::Error, _argv: &[OsString]) -> Option<String> {
+    None
+}
+
+/// Every value-taking flag across `Cli` and its subcommands, by long and short name.
+type ValueFlags = Vec<(Option<String>, Option<char>)>;
+
+fn value_flags(cmd: &clap::Command) -> ValueFlags {
+    std::iter::once(cmd)
+        .chain(cmd.get_subcommands())
+        .flat_map(clap::Command::get_arguments)
+        .filter(|arg| {
+            !arg.is_positional()
+                && matches!(
+                    arg.get_action(),
+                    clap::ArgAction::Set | clap::ArgAction::Append
+                )
+        })
+        .map(|arg| (arg.get_long().map(String::from), arg.get_short()))
+        .collect()
+}
+
+/// Whether `token` is a flag whose value is the next word.
+fn consumes_next(token: &str, flags: &ValueFlags) -> bool {
+    // `--flag=value` carries the value with it; the next token is independent.
+    if token.starts_with("--") && token.contains('=') {
+        return false;
+    }
+    // `-Xvalue` (concatenated short flag) — same.
+    if token.starts_with('-') && !token.starts_with("--") && token.len() > 2 {
+        return false;
+    }
+    if let Some(rest) = token.strip_prefix("--") {
+        return flags.iter().any(|(l, _)| l.as_deref() == Some(rest));
+    }
+    if let Some(rest) = token.strip_prefix('-')
+        && let Some(c) = rest.chars().next().filter(|_| rest.len() == 1)
+    {
+        return flags.iter().any(|(_, s)| *s == Some(c));
+    }
+    false
 }
 
 /// The invocation to suggest rerunning: `argv` with `anc` for the program
@@ -239,6 +341,42 @@ pub fn format_invocation(args: &[OsString]) -> String {
         .map(|a| quote_arg(a))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The invocation a bug report reruns: `anc` for the program name, no quiet flag,
+/// which clap refuses beside `--verbose`, and `--verbose` once, ahead of any `--`
+/// that would swallow it. What follows a `--` is the caller's positional, whatever
+/// it looks like.
+pub fn verbose_rerun(args: &[OsString]) -> String {
+    let flags = args
+        .iter()
+        .skip(1)
+        .take_while(|arg| *arg != "--")
+        .filter(|arg| *arg != "--quiet" && *arg != "-q");
+    let positionals = args.iter().skip(1).skip_while(|arg| *arg != "--");
+    let mut out = vec![OsString::from("anc")];
+    if !asks_verbose(args) {
+        out.push(OsString::from("--verbose"));
+    }
+    out.extend(flags.chain(positionals).cloned());
+    format_invocation(&out)
+}
+
+/// Whether the flags, ahead of any `--`, ask for `--verbose`.
+pub fn asks_verbose(args: &[OsString]) -> bool {
+    flag_given(args, "--verbose", "-v")
+}
+
+/// Whether the flags, ahead of any `--`, ask for `--quiet`.
+pub fn asks_quiet(args: &[OsString]) -> bool {
+    flag_given(args, "--quiet", "-q")
+}
+
+fn flag_given(args: &[OsString], long: &str, short: &str) -> bool {
+    args.iter()
+        .skip(1)
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == long || arg == short)
 }
 
 fn quote_arg(arg: &OsStr) -> String {
@@ -337,7 +475,7 @@ mod rerun_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_invocation, inject_default_subcommand};
+    use super::{format_invocation, inject_default_subcommand, verbose_rerun};
     use std::ffi::OsString;
 
     fn args(a: &[&str]) -> Vec<OsString> {
@@ -502,6 +640,47 @@ mod tests {
     }
 
     // ---- format_invocation ----
+
+    #[test]
+    fn verbose_rerun_asks_for_verbose_once() {
+        assert_eq!(
+            verbose_rerun(&args(&["anc", "web", "my site.dev"])),
+            "anc --verbose web 'my site.dev'"
+        );
+        assert_eq!(
+            verbose_rerun(&args(&["anc", "web", "x", "--verbose"])),
+            "anc web x --verbose"
+        );
+        assert_eq!(verbose_rerun(&args(&["anc", "-v", "."])), "anc -v .");
+    }
+
+    #[test]
+    fn verbose_rerun_drops_what_would_stop_it_running_or_leak_the_path() {
+        assert_eq!(
+            verbose_rerun(&args(&["anc", "web", "x", "-q"])),
+            "anc --verbose web x"
+        );
+        assert_eq!(
+            verbose_rerun(&args(&["anc", "--quiet", "audit", "."])),
+            "anc --verbose audit ."
+        );
+        assert_eq!(
+            verbose_rerun(&args(&["/home/someone/.cargo/bin/anc", "audit", "."])),
+            "anc --verbose audit ."
+        );
+        assert_eq!(
+            verbose_rerun(&args(&["anc", "audit", "--", "."])),
+            "anc --verbose audit -- ."
+        );
+        assert_eq!(
+            verbose_rerun(&args(&["anc", "audit", "--", "-q"])),
+            "anc --verbose audit -- -q"
+        );
+        assert_eq!(
+            verbose_rerun(&args(&["anc", "audit", "--", "-v"])),
+            "anc --verbose audit -- -v"
+        );
+    }
 
     #[test]
     fn format_invocation_simple_args_unquoted() {

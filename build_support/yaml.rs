@@ -1,4 +1,4 @@
-//! YAML loading shared by the build-time parsers.
+//! YAML loading for the build-time spec parser (`parser.rs`).
 //!
 //! The options hold the vendored inputs to YAML 1.2 core-schema typing:
 //! `yes`/`no`/`on`/`off` stay strings, `<<` is an ordinary key rather than a

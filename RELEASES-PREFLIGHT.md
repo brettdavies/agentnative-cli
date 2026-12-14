@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.11.03 (generic) -->
+<!-- Canonical version: 2026.12.12 (generic) -->
 # Pre-release verification: `agentnative`
 
 Operational pre-flight checklist. Walk it before step 1 of
@@ -24,7 +24,8 @@ PR-to-main merge, so verification of the tag-triggered pipeline is post-flight, 
 
 ## Quick start: run the automated gates
 
-Most of this checklist can run from one script. Build the release binary first (`cargo build --release`), then:
+Most of this checklist can run from one script. Build the release binary first
+(`cargo build --release`), then:
 
 ```bash
 scripts/release/preflight.sh all
@@ -44,7 +45,7 @@ Sub-commands let you re-run one section in isolation:
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | `drift`              | Commits on `main` that `dev` lacks, `.github/` parity, lockfile packages `main` has newer                                   | `scripts/release/drift.sh`                                     |
 | `surface`            | Commits since the last release reached `dev`, files changed since the last tag, breaking markers                            | `git log`, `git diff`                                          |
-| `smoke`              | Schema parity, multi-target audit runs, scorecard validation, negative control                                              | `scripts/release/smoke.sh`                                     |
+| `smoke`              | Schema parity, multi-target audit runs, scorecard validation, negative control, web divergence ledger                       | `scripts/release/smoke.sh`                                     |
 | `mechanics`          | Version, lockfile, toolchain age, advisories, leak check, unguarded docs, diff-B, migration guide                           | `Cargo.toml`, `CHANGELOG.md`, `cargo deny`, `guarded-paths.sh` |
 | `changelog-sections` | No PR merged into `dev` since the last release leaves its changelog entry to its title for want of a `## Changelog` section | `generate-changelog.py --audit-sections`, `gh`                 |
 | `semver`             | cargo-semver-checks against the release type the version bump claims over the last `v` tag                                  | `cargo semver-checks`                                          |
@@ -56,8 +57,14 @@ Flags:
 - `--no-cleanup`: keep `$SMOKE_HOME` after exit (default: shred on exit)
 - `--tag TAG`: override `LAST_TAG` resolution (default: the newest `v[0-9]*` tag)
 
-`anc` is a single-binary CLI with no deployed HTTP surface, so `scripts/release/surface-smoke.sh` is not vendored and
-the `surface-smoke` sub-command SKIPs.
+`anc` is a single-binary CLI with no deployed HTTP surface, so `scripts/release/surface-smoke.sh` is not vendored.
+Under `all` the surface-smoke gate skips; the `surface-smoke` sub-command, asked for by name, fails, since a by-name run
+asks for a verdict.
+
+**A delegated gate that never finished fails.** A `smoke.sh` or `drift.sh` run killed partway, one that exits without
+writing its `<pass> <fail> <skip>` result, and one whose result holds no pass and no failure each fail the gate, and each
+failure ends on a `fix:` line. `drift.sh` is required wherever `origin/dev` exists: a missing or non-executable copy
+fails the drift gate.
 
 After `git push origin vX.Y.Z` triggers the release pipeline, run
 [`scripts/release/postflight.sh all`](./RELEASES-POSTFLIGHT.md) to verify the downstream chain.
@@ -74,8 +81,10 @@ LAST_TAG=$(git tag --list 'v[0-9]*' --sort=-version:refname | head -n 1)
 SINCE=$(git log origin/dev --format='%H %s' \
   | grep -E -m1 "^[0-9a-f]+ chore\(release\): (sync dev after|backport) ${LAST_TAG//./\\.}( |$)" | cut -d' ' -f1)
 git log "$SINCE..origin/dev" --oneline                          # commits going out
-git diff "$LAST_TAG" origin/dev --name-only \
-  | grep -Ev "$(scripts/release/guarded-paths.sh)"              # file-level scope: what ships
+# An empty pattern matches every path, so each check that reads GUARDED stops on `: "${GUARDED:?}"` when it is empty.
+GUARDED="$(scripts/release/guarded-paths.sh)"
+: "${GUARDED:?}" && git diff "$LAST_TAG" origin/dev --name-only \
+  | grep -Ev "$GUARDED"                                         # file-level scope: what ships
 git diff "$LAST_TAG" origin/dev -- src/scorecard/               # JSON-shape surface
 git log "$SINCE..origin/dev" --grep '^[a-z]\+\(([^)]*)\)\?!:' --oneline   # Conventional-Commits breaking markers, scoped or not
 ```
@@ -92,8 +101,9 @@ between the sync commit before that one and this one, and leaves out every PR `C
 sync commit is the first, it reads the PRs after the newest one the previous section cites instead, and a previous
 section that cites no PR, such as hand-written notes, carries nothing over. The generated section is the complete list,
 and a breaking PR merged in that gap appears in its `### Breaking changes` rather than in the tally. No section cites a
-PR the previous release left out of its notes on purpose either, such as a `(web)` PR while `anc web` stays off `main`,
-so it comes back in this section; leave it out the same way.
+PR the previous release left out of its notes on purpose either, so it comes back in this section. Leave it out the same
+way, unless this release ships what it describes. Then its bullet stays, and any wording that says the change is held
+back comes out of that PR's own `## Changelog` block before the cut.
 
 A `!:` commit is a cross-check hint only: the PRs' changelog sections set the bump
 ([`RELEASES.md` § Versioning](./RELEASES.md#versioning)). A `!:` commit whose PR filed no `### Breaking changes` bullet
@@ -175,6 +185,9 @@ against the previous release before tagging; `scripts/check-surface-bump.sh` hol
 - [ ] The record at `https://anc.dev/skill.json` resolves, and the archive URL it names downloads. Every destination in
   `src/skill_install/skill.json` matches the record's site copy (`scripts/sync-skill-fixture.sh --check`).
 
+The release binary from `cargo build --release` answers `emit web-checks` for the parity gate; a
+`--no-default-features` binary cannot.
+
 ### Real-world smoke (multi-target)
 
 Driven by `scripts/release/preflight.sh smoke`, which delegates to `scripts/release/smoke.sh`. Self-dogfood exercises
@@ -190,6 +203,8 @@ The gate asserts, over a default matrix of six real CLIs spanning every document
 - [ ] `tests/fixtures/no-version-flag/noversion` still produces a real `fail` on `p3-must-version` (#55). This is the
   negative control: every other target can come back green whether the auditor works or has stopped auditing, and this
   one cannot.
+- [ ] `scripts/release/web-parity-gate.sh`: `tests/fixtures/web-audit-divergences.toml` holds no entry and no vendored
+  check binds Unsupported. `anc web` must match anc.dev, and either one means it does not yet.
 
 Pass `--targets "name[:profile] ..."` to swap in fresh targets for a given release; a target absent from `PATH` SKIPs
 rather than fails, so the gate reports the same way on a dev box and in CI.
@@ -228,7 +243,7 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
   PRs from `dev`'s history since the previous release, stacked PRs included, and names every one that never offered the
   `## Changelog` section under a title the fallback would print. A section left empty on purpose passes: the generator
   reads it as nothing user-facing.
-- [ ] `anc emit coverage-matrix --check` exits 0; `git status` shows `docs/coverage-matrix.md` and
+- [ ] `cargo run -- emit coverage-matrix --check` exits 0; `git status` shows `docs/coverage-matrix.md` and
   `coverage/matrix.json` pristine.
 - [ ] `rust-toolchain.toml` last bumped ≥7 days ago (supply-chain quarantine). If a bump landed inside the window, hold
   or revert it before tagging.
@@ -254,8 +269,9 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
   resolve per `RELEASES.md` § Cherry-pick conflicts on guarded paths.
 
   ```bash
+  # An empty pattern matches every path, so each check that reads GUARDED stops on `: "${GUARDED:?}"` when it is empty.
   GUARDED="$(scripts/release/guarded-paths.sh)"
-  git diff origin/main..HEAD --diff-filter=ACMR --name-only | grep -E "$GUARDED" && echo "LEAKED: reset and redo" || echo "(clean)"
+  : "${GUARDED:?}" && git diff origin/main..HEAD --diff-filter=ACMR --name-only | grep -E "$GUARDED" && echo "LEAKED: reset and redo" || echo "(clean)"
   ```
 
 - [ ] **Every doc this release adds to `main` is meant to ship.** The leak check is blind to a category nobody
@@ -265,7 +281,7 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
   and the `A` filter would drop it.
 
   ```bash
-  git diff --no-renames origin/main..HEAD --diff-filter=A --name-only | grep -E '(^docs/|\.md$)' | grep -Ev "$GUARDED"
+  : "${GUARDED:?}" && git diff --no-renames origin/main..HEAD --diff-filter=A --name-only | grep -E '(^docs/|\.md$)' | grep -Ev "$GUARDED"
   ```
 
 - [ ] `CHANGELOG.md` versioned section has no `[Unreleased]` placeholder and matches the bumped version.
@@ -275,8 +291,8 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
   release commit.
 - [ ] **A 1.0+ release that keeps its major ships a migration guide for its breaking changes.**
   `scripts/release/preflight.sh mechanics` fails a release whose changelog carries `### Breaking changes` when it keeps
-  the previous tag's major and has no `docs/migrating/v<version>.md` opening with a line that names the small-break
-  exception. A 0.x release needs no guide.
+  the previous tag's major and has no `docs/migrating/v<version>.md`, or one that is empty or that git does not track.
+  A 0.x release needs no guide.
 - [ ] **The public API change fits the version bump.** `scripts/release/preflight.sh semver` runs cargo-semver-checks
   against the release type the bump itself claims, with the last `v` tag as its baseline, so a break shipped without
   the bump it needs fails here rather than downstream. Before 1.0 the positions shift as Cargo reads them: a `0.y`

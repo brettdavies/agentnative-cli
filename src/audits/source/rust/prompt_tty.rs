@@ -30,7 +30,7 @@ use crate::project::{Language, Project};
 use crate::source::evidence_preview;
 use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence, SourceLocation};
 
-use super::unwrap::attribute_text_is_cfg_test;
+use super::unwrap::is_test_gated;
 
 struct PromptLibrary {
     name: &'static str,
@@ -429,20 +429,6 @@ fn is_prompt_call(callee: &str, imported: &[&str]) -> bool {
         item.split("::")
             .next()
             .is_some_and(|first| library.items.contains(&first))
-    })
-}
-
-/// Whether `node` sits inside an item a `#[cfg(test)]` attribute gates.
-fn is_test_gated(node: &Node<'_, StrDoc<Rust>>) -> bool {
-    node.ancestors().any(|item| {
-        item.prev_all()
-            .take_while(|sibling| {
-                matches!(
-                    sibling.kind().as_ref(),
-                    "attribute_item" | "line_comment" | "block_comment"
-                )
-            })
-            .any(|sibling| attribute_text_is_cfg_test(sibling.text().as_ref()))
     })
 }
 

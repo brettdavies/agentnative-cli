@@ -25,7 +25,11 @@
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           {
-            "context": "ci / Fmt, clippy, test",
+            "context": "ci / Fmt, clippy",
+            "integration_id": 15368
+          },
+          {
+            "context": "ci / Tests (1/1)",
             "integration_id": 15368
           },
           {

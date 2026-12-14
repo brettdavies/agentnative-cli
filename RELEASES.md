@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.11.03 (generic) -->
+<!-- Canonical version: 2026.12.12 (generic) -->
 <!-- canonical: version-scheme semver -->
 # Releasing `agentnative`
 
@@ -59,7 +59,8 @@ Every PR (feature, fix, docs, release) uses `.github/pull_request_template.md` v
 template order, no inventions: `## Summary`, `## Changelog`, `## Type of Change`, `## Related Issues/Stories`,
 `## Testing`, `## Files Modified`. The template's other sections (`## Key Features`, `## Benefits`,
 `## Breaking Changes`, `## Deployment Notes`, `## Screenshots/Recordings`, `## Checklist`, `## Additional Context`) are
-optional: fill `## Breaking Changes` on a major, delete the rest when they do not apply.
+optional: fill `## Breaking Changes` when the PR carries a `### Breaking changes` entry, delete the rest when they do
+not apply.
 
 - **No explainer prose anywhere in the body.** User-facing substance only.
 - **Summary describes the net diff only**: what merged `main` looks like vs the base branch. Not commit history,
@@ -98,17 +99,23 @@ The rules cover only the surfaces § What the contract is names.
 
 anc's public API is its machine contract:
 
-- **Invocation:** the subcommands (`audit`, `emit`, `skill`, and `completions`), their flags and positional forms, the
-  bare `anc <path>` form that runs `audit`, and every environment variable `anc --help` lists.
+- **Invocation:** the subcommands (`audit`, `emit`, `skill`, `completions`, and `web`), their flags and positional
+  forms, the bare `anc <path>` form that runs `audit`, the bare `anc <network target>` form that runs `web` under the
+  rule in [README § Auditing a Website](./README.md#auditing-a-website), and every environment variable `anc --help`
+  lists. A `--no-default-features` build leaves out `web`, its `anc emit web-*` readers, and that second bare form.
 - **Exit codes:** the table in [`AGENTS.md`](./AGENTS.md#exit-codes).
 - **Structured output:** the scorecard `--output json` prints, as `schema/scorecard.schema.json` describes it and
   `anc emit schema` prints it; the error envelope `--output json` writes to stderr, with its closed `reason` and
-  `next_step.action` sets ([README § Errors under `--output json`](./README.md#errors-under---output-json)); and the
-  `coverage/matrix.json` that `anc emit coverage-matrix` writes.
+  `next_step.action` sets ([README § Errors under `--output json`](./README.md#errors-under---output-json)); the
+  `warning: <code>: <message>` form and closed code set of a web run's stderr warnings
+  ([README § Auditing a Website](./README.md#auditing-a-website)); and the `coverage/matrix.json` that
+  `anc emit coverage-matrix` writes.
 - **Identifiers:** the requirement IDs (`p{N}-{level}-{key}`) and audit IDs a scorecard carries, and the four
   `--audit-profile` values.
 - **Configuration:** the `.anc.toml` settings [README § Configuration](./README.md#configuration-anctoml) documents.
 - **Skill install:** the host names `anc skill install` accepts.
+- **Library:** the `web_audit` module, the crate's one documented public module. Every other module is hidden from the
+  docs and carries no promise.
 
 Text-mode output, help text, colors, evidence wording, and the verdict an audit reaches for a given tool are not
 contract: an audit that grades more accurately ships under `Changed` or `Fixed`. The one text-mode exception is the
@@ -144,8 +151,14 @@ sections, never the bump itself.
   This is stricter than Cargo's convention on purpose: an addition never ships as a last-number bump, so a `^0.y`
   dependent receives only fixes until it opts in.
 - From 1.0, when the sections call for a major, the release agent asks the maintainer: a major, or a minor under the
-  small-break exception. A minor ships `docs/migrating/v<version>.md`, whose first line names the exception, and
-  preflight fails a 1.0+ release that keeps its major and carries `### Breaking changes` without that guide.
+  small-break exception. A 1.0+ release that keeps its major and carries `### Breaking changes` ships
+  `docs/migrating/v<version>.md`, and preflight fails it without that guide. The guide, the PR body, and the changelog
+  say what changed and how to move to the new behavior, never the version the release could have been.
+- A workspace member whose `[package.metadata.changelog]` table sets `breaking_bump = "minor"` computes a minor where
+  `### Breaking changes` calls for a major, so `generate-changelog.py --bump --crate <name>` prints the next minor and
+  the release agent asks no question. Set it on a binary crate only: a library crate keeps the default, `"major"`, since
+  after 1.0 Cargo's `^1` accepts every 1.x and a break shipped in a minor breaks its dependents' builds. A repo that sets
+  it states the rule in its Overrides block.
 
 ### Overrides
 
@@ -192,10 +205,18 @@ git commit
 cargo build --release
 scripts/release/preflight.sh all
 
-# 4. Push and open the PR. Scrub the body in /tmp/ first.
+# 4. Push and open the PR. Scrub the body in /tmp/ first. Under its `- Issue:` label, add each
+#    `Fixes #N` line step 1's changelog run printed as a sub-bullet, or write `n/a` for `none`.
 git push -u origin release/v0.2.0
 gh pr create --base main --head release/v0.2.0 --title "release: v0.2.0" --body-file /tmp/body.md
 ```
+
+The release PR repeats those references because GitHub honors a closing keyword only when its PR merges into the default
+branch: a feature PR's `Fixes #N` does nothing on its merge into `dev`, and the issue closes when the release PR merges
+into `main`. An `unread:` line names PRs GitHub did not return: read each one and add what it closes. When the cut's
+output is gone, `scripts/generate-changelog.py --from-dev-prs --dry-run --tag v<version>` on the release branch prints
+the references again and writes nothing. It exits 1 when the branch's changelog section differs from what the PR bodies
+produce, and prints the references either way.
 
 The script asserts `dev`'s tree onto the `main` base with `git read-tree -u --reset`, one operation that carries the
 deletions too, so a file `main` carries and `dev` deleted or moved cannot ship. It strips the paths `guard-main-docs`
@@ -259,24 +280,25 @@ git log --oneline dev --not origin/main
 # 3. Cherry-pick the ones to ship. Docs commits stay on dev.
 git cherry-pick <sha1> <sha2> ...
 
-# 4. Triple-diff verification.
+# 4. Triple-diff verification. An empty pattern matches every path, so each
+#    check that reads GUARDED stops on `: "${GUARDED:?}"` when it is empty.
 GUARDED="$(scripts/release/guarded-paths.sh)"
 
 git diff origin/main..HEAD --stat                                              # A: ship surface
-git diff HEAD..origin/dev --name-only | grep -Ev "$GUARDED" || echo "(none)"   # B: no missed picks
+: "${GUARDED:?}" && git diff HEAD..origin/dev --name-only | grep -Ev "$GUARDED" || echo "(none)"   # B: no missed picks
 git diff origin/dev..origin/main --stat | tail -5                              # C: phantom-commits sanity
 
 # Re-confirm no guarded paths leaked. --diff-filter=ACMR for the same reason as the
 # overlay's check B: a deletion of a guarded path main still carries is cleanup, not a
 # leak, and an unfiltered grep aborts a correct release over it.
-git diff origin/main..HEAD --diff-filter=ACMR --name-only \
+: "${GUARDED:?}" && git diff origin/main..HEAD --diff-filter=ACMR --name-only \
   | grep -E "$GUARDED" \
   && echo "LEAKED: reset and redo" || echo "(clean)"
 
 # D: what this release ADDS to main (see the overlay's check D for why).
 # `--no-renames` lists a doc moved from one main carries as added; rename detection
 # would report it as R, and the A filter would drop it.
-git diff --no-renames origin/main..HEAD --diff-filter=A --name-only | grep -E '(^docs/|\.md$)' | grep -Ev "$GUARDED" || echo "(none unguarded)"
+: "${GUARDED:?}" && git diff --no-renames origin/main..HEAD --diff-filter=A --name-only | grep -E '(^docs/|\.md$)' | grep -Ev "$GUARDED" || echo "(none unguarded)"
 
 # Patch-id cherry check (noisy in squash-merge workflow; triage per-line).
 git cherry HEAD origin/dev | grep '^+' || echo "(none)"
@@ -301,15 +323,21 @@ same paths.
 Resolution (the standard `git rm` is denied by repo policy; use the plumbing form):
 
 ```bash
-# 1. Mark every unmerged guarded path as deleted in the index.
-git update-index --remove $(git diff --name-only --diff-filter=U)
-
-# 2. Trash the orphan worktree files left by the rename target side.
-gio trash docs/plans/<leftover-paths>.md
-
-# 3. Continue the cherry-pick.
+# An empty pattern matches every path, so `:?` stops the listing if the helper printed nothing.
+GUARDED="$(scripts/release/guarded-paths.sh)"
+: "${GUARDED:?}" && git diff --name-only --diff-filter=U | grep -E "$GUARDED" | while IFS= read -r p; do
+  # A DD conflict has no file to trash. -L covers a dangling symlink, which --remove would stage.
+  { [ ! -e "$p" ] && [ ! -L "$p" ] || trash "$p"; } && git update-index --remove "$p"
+done
 git cherry-pick --continue --no-edit
 ```
+
+The order matters: while a file is still on disk, `git update-index --remove` stages its content as an addition,
+and the guarded path ships in the release commit. A conflict on any path outside the guarded set stays unmerged,
+and `--continue` stops on it for a person to resolve.
+
+If `--continue` still lists a guarded path, trash its file if one is on disk, run `git update-index --remove` on the
+path, and run `--continue` again.
 
 Repeat per conflicting commit. After all picks land, run `git ls-files docs/plans/ docs/brainstorms/`. If anything
 remains, drop it with the same two-step pattern and commit as
@@ -360,6 +388,10 @@ Each coded stop in the reusable is an error annotation titled with its code, whi
 `release-tag-moved` means `main` moved past the tag before the dispatched run checked it out; the annotation gives the
 dispatch onto the tag's own ref, which releases the tagged commit and saves no cache a later release restores.
 
+The release links the caches `main`'s runs saved into the binaries it attests, so every workflow that runs on `main`
+runs reviewed code only. Add no `pull_request_target`, `workflow_run`, or `issue_comment` workflow that checks out a
+pull request's code or writes a cache under the release build's keys.
+
 ### When the dispatch job fails
 
 A failed `Dispatch the release onto main` job built nothing. Its error annotation, titled `release-dispatch-failed`,
@@ -386,48 +418,62 @@ version, `Cargo.lock`, `CHANGELOG.md`) and every other release-only edit back to
 from the released baseline and `anc audit`'s embedded badge URL points at the released slug:
 
 ```bash
-scripts/sync-dev-after-release.sh v0.2.0 --dry-run   # preview: creates no branch, leaves the tree clean
+scripts/sync-dev-after-release.sh v0.2.0 --dry-run   # preview: creates no branch, returns to the starting branch
 scripts/sync-dev-after-release.sh v0.2.0
 ```
 
 The script writes the released version into `Cargo.toml`, refreshes the workspace entries in `Cargo.lock` from the
 synced manifests with `cargo update --workspace --offline`, and copies `CHANGELOG.md` verbatim from `origin/main`. Every
-other path `main` and `dev` disagree about, guarded paths excepted, is classified against the previous release tag:
+other path `main` and `dev` disagree about, guarded paths excepted, is classified against the previous release tag and
+`dev`'s own history. A path's copy is its content and file mode, or its absence:
 
-- **release-prep**: `dev`'s copy still matches the previous tag, so only the release changed it. Adopted.
-- **contested**: both branches changed it since the previous tag. Listed and left out; `--include-contested` adopts
+- **dev-only**: `main` has the previous tag's copy, or one `dev` ever had. Listed and never adopted, with or without a
+  flag: taking it would revert `dev`.
+- **release-prep**: `main`'s copy is neither, and `dev`'s copy still matches the previous tag, so only the release
+  changed it. Adopted.
+- **contested**: `main`'s copy is neither, and `dev` changed it too. Listed and left out; `--include-contested` adopts
   every contested path.
 
-`--only PATH` (repeatable) adopts exactly the discovered paths it names, release-prep or contested, and no other
-discovered path; the version carriers and changelog are synced either way. Resolve anything left out by hand.
+So a change `dev` makes after the cut stays on `dev`, a revert or deletion included. A release-branch edit that restores
+the previous tag's copy, or any copy `dev` had, however old, reads as dev-only too. Carry such an edit to `dev` in a `dev`
+PR before the next cut, or that cut ships `dev`'s copy again.
+
+`--only PATH` (repeatable) adopts exactly the release-prep or contested paths it names, and no other discovered path,
+and lists the contested paths it does not name as withheld; a guarded, undiverged, dev-only, or misspelled path is
+refused with exit 64. The version carriers and changelog are synced either way. Resolve anything left out by hand.
+`--dry-run` fast-forwards the local `dev`, prints the dev-only and contested paths and the paths it would sync on
+stdout, creates no branch, and returns to the branch it started on, as does any run that stops before its commit. A
+checkout with no local `dev` gets one for the run, and a run that stops before its commit deletes it again. The script
+reads `dev`'s history, so a shallow clone is refused with exit 65 (`git fetch --unshallow origin` deepens it). It exits
+66 when the tag is not found or is not reachable from `origin/main`, 67 when the GitHub Release is missing, still a
+draft, or not readable by `gh`, 68 when the sync branch already exists locally or on `origin`, and 1 when
+`scripts/release/guarded-paths.sh` prints no pattern.
 
 The offline lock refresh needs every crate in the local registry cache. When the lock does not resolve, the script stops
 with exit 70 before committing and leaves `dev` as it found it; run `cargo fetch` and re-run. Without `cargo` on `PATH`
-it stops with exit 69. Guarded paths never enter discovery, so the sync cannot remove `dev`-only content. After
+it stops with exit 69. Guarded paths never enter discovery, so the sync cannot remove what lives only on `dev` by
+design. After
 committing, when the sync carried `CHANGELOG.md` and `git-cliff` is installed, the script runs
 `scripts/generate-changelog.py --dry-run` and warns with the generator's own reason if the regenerated changelog would
 differ (a PR body edited after the release, or a difference in line wrapping only). The warning does not block the
 backport.
 
-The script opens a PR against `dev`; merge it once CI is green. The postflight backport gate looks for its
+The script opens a PR against `dev`, its body listing each changed path under Modified, Created, or Deleted with why it
+is in the sync; merge it once CI is green. The postflight backport gate looks for its
 `chore(release): sync dev after <tag>` subject on `dev`. Never merge `main` into `dev` or push to `dev` directly: the
 squash-merged histories share no recent ancestry, so the merge conflicts on every file both sides touched, and a direct
 push bypasses `dev`'s required checks.
 
-**A release that withholds `anc web` takes a hand backport instead.** Until the web audit ships, the release branch
-strips the web code and the release changelog leaves out the `(web)`-scoped PRs. Stripping `ci.yml`'s web jobs (`web`,
-`web-windows`, and `size`) takes them out of `prune-caches`' `needs` too. The script would read every stripped web file
-as release-prep and delete it from `dev`, so it does not run after such a release. Backport the three bookkeeping files
-from `origin/main` by hand (the `Cargo.toml` version, `Cargo.lock`, and `CHANGELOG.md`) in a PR titled
-`chore(release): sync dev after v<version>`, the subject the postflight backport gate looks for.
-
-The backport is idempotent: re-running on a `dev` already in sync exits 0 and leaves no branch or PR behind.
+The backport is idempotent: re-running on a `dev` already in sync exits 0, leaves no branch or PR behind, and counts the
+dev-only and contested paths that stay as `dev` has them.
 
 After it merges, confirm the branches actually converged. This is what catches a contested path nobody resolved:
 
 ```bash
 git fetch origin
-git diff --name-only origin/dev origin/main | grep -Ev "$(scripts/release/guarded-paths.sh)" || echo "(converged)"
+# An empty pattern matches every path, so each check that reads GUARDED stops on `: "${GUARDED:?}"` when it is empty.
+GUARDED="$(scripts/release/guarded-paths.sh)"
+: "${GUARDED:?}" && git diff --name-only origin/dev origin/main | grep -Ev "$GUARDED" || echo "(converged)"
 ```
 
 → Rationale: [`RELEASES-RATIONALE.md` § Release pipeline](./RELEASES-RATIONALE.md#release-pipeline).
@@ -488,13 +534,15 @@ drift the next regeneration overwrites.
 Two rulesets are committed under `.github/rulesets/` and applied to the repo via the GitHub API:
 
 - `protect-main.json` (required signatures, linear history, squash-only merges via PR, required status checks
-  (`ci / Fmt, clippy, test`, `ci / Windows check`, `ci / Package check`, `ci / Security audit (advisories)`,
+  (`ci / Fmt, clippy`, `ci / Tests (1/1)`, `ci / Windows check`, `ci / Package check`,
+  `ci / Security audit (advisories)`,
   `ci / Security audit (bans licenses sources)`, `ci / Shellcheck`, `ci / Changelog`,
   `guard-docs / check-forbidden-docs`, `guard-provenance / check-provenance`,
   `guard-release / check-release-branch-name`, `lint / actionlint`), creation/deletion blocked, non-fast-forward
   blocked).
 - `protect-dev.json` (required signatures, deletion blocked, non-fast-forward blocked, required status checks
-  (`ci / Fmt, clippy, test`, `ci / Windows check`, `ci / Package check`, `ci / Security audit (advisories)`,
+  (`ci / Fmt, clippy`, `ci / Tests (1/1)`, `ci / Windows check`, `ci / Package check`,
+  `ci / Security audit (advisories)`,
   `ci / Security audit (bans licenses sources)`, `ci / Shellcheck`, `ci / Completions freshness`, `lint / actionlint`,
   `Web feature (clippy, test)`, `changelog-bump / Surface growth needs a minor section`)). PR-only norm is convention +
   `guard-release-branch` on the main side.
@@ -542,18 +590,112 @@ cargo update -p agentnative
 
 # 3. Refresh the skill.json fixture (the host destinations) from upstream and review the diff.
 bash scripts/sync-skill-fixture.sh && git diff src/skill_install/skill.json
+
+# 4. Bump the bundled CA set. `anc web` verifies TLS against webpki-roots rather than
+#    the host trust store, so a public site on a root issued after the last release
+#    fails locally while passing on anc.dev — a parity break that reads as a target
+#    defect. The run's evidence distinguishes a bundled-root rejection, but the fix is
+#    a newer release, so the bundle moves every time.
+cargo update -p webpki-roots && git diff Cargo.lock | rg webpki-roots
+
+# 5. Merge the open web-audit bump PR to dev before cutting the branch, if there is
+#    one. web-audit-bump.yml opens it whenever agentnative-site's dev head changes a
+#    vendored input. This prints what a bump would take right now, without opening
+#    anything:
+bash scripts/web-audit-bump.sh --dry-run
+
+# 6. Refresh the top-level domain list bare `anc <name>` routes against. A stale copy
+#    fails safe, because a new domain stays offline and `anc web <name>` reaches it,
+#    but a release is when a user would next see the new one route. Refresh Linguist's
+#    extensions with it: read the diff for a new name that is also a top-level domain,
+#    which stops routing unless `SITES_OUTNUMBER_FILES` lists it.
+bash scripts/sync-tlds.sh && git diff --stat src/web_audit/tlds-alpha-by-domain.txt
+bash scripts/sync-linguist-extensions.sh && git diff src/web_audit/linguist-extensions.txt
 ```
 
-A difference from these steps is content `dev` did not carry; preflight's diff-B lists it for review, and the backport
+A difference from steps 2 through 6 is content `dev` did not carry; preflight's diff-B lists it for review, and the backport
 brings it to `dev` after the release. `scripts/release/preflight.sh mechanics` checks the `Cargo.toml` version against
 `anc --version` and the top section of `CHANGELOG.md`.
 
+`scripts/release/preflight.sh smoke` runs `scripts/release/web-parity-gate.sh`, which refuses a release whose `anc web`
+differs from anc.dev. `web-audit-release-gate.yml` runs the same script on PRs to `main`, not as a required check.
+[Handling a bump PR](#handling-a-bump-pr) explains each refusal.
+
+### Handling a bump PR
+
+`web-audit-bump.yml` opens one PR, from `bot/web-audit-bump`, whenever agentnative-site's `dev` head changes a vendored
+input or the pin is not on site `dev`. It updates that PR on later runs, and stands down once the branch carries port
+commits, with or without an open PR, so push port work as new commits. Delete the branch to start over. A large bump
+arrives as several commits, each marked `Web-Audit-Bump: part <n>`, because GitHub times out a single large signed
+commit. What counts as the bot's own is a commit GitHub committed that carries the mark, or a merge GitHub committed, so
+an amended commit or a merge pushed from a clone counts as port work. A conflict resolved in GitHub's web editor does
+not, because a conflict there sits in paths the bump regenerates. A `dev` merge leaves an open PR alone when it already
+carries the site's head and the merge touched only planning docs or nothing `scripts/cargo-inputs.sh` counts as a cargo
+input, so its CI is not restarted for nothing.
+
+Once the bot stands down it no longer edits the PR, so before merging a bump that carries port commits, retitle it and
+refresh its body, because the squash commit records both:
+
+```bash
+gh pr edit bot/web-audit-bump --title "feat(web): re-pin to agentnative-site dev <sha> and port <what the port adds>"
+gh pr view bot/web-audit-bump --json body --jq .body > body.md
+# In body.md, rewrite the Divergences, Unported and Web suites sections and the Changelog for the port.
+gh pr edit bot/web-audit-bump --body-file body.md
+```
+
+When the site reverts what an open bump carries, no later run updates that PR, because `dev`'s pin already matches the
+site's head: close it. If it merges anyway, the next run moves the pin, and `web-audit-stale` holds a release until
+then.
+
+While the pin sits on a site PR whose paths site `dev` has never held, a run reports `nothing to bump` with a warning,
+and `web-audit-pin` names the path, so the site PR lands first. A path `dev` held and then dropped fails the run.
+
+**A green bump** moved the pin and reproduces the site, or records where it does not. Read its body's Divergences and
+Unported sections: when both say None, `anc web` matches anc.dev at the new pin, and merging it is all the work there is.
+A body that lists deleted vendored files needs a closer read, because a site change that removes scenarios shrinks the
+parity evidence and no test can see that. A title ending in `(web suites fail, port needed)` means a failure neither the
+ledger nor the unported list absorbs; the body names the tests, and the PR needs a port before it can merge.
+
+When a bump changes a check, also re-run the comparison `docs/web-audit-skill-coverage.md` records.
+
+**A ledger entry** is a corpus element the engine does not reproduce at the pin, in
+`tests/fixtures/web-audit-divergences.toml`. It names the site PR that set the golden value the engine misses. Merging the
+bump is safe, since the gate below holds the release. To close entries, port that site PR's behavior in its own PR: the
+suites fail with `now matches the site; remove this entry` for each element the port fixes, and deleting those entries
+is what makes them pass. Regenerate instead of editing by hand when many move:
+
+```bash
+WEB_AUDIT_SITE_REPO=<site checkout> scripts/web-audit-divergence-ledger.py --since <old pin>
+```
+
+**An unported entry** is a handler kind or eval rule this build cannot run. Its checks skip wherever they apply, so a
+full `anc web` run there exits 3, reads `could not check`, and flags its score as not comparable with anc.dev. Where the
+site's type or an antecedent rules a check out, the run keeps its verdict. Tests that pin a full run's verdict give up
+only that verdict and name the checks in the bump PR. To close one, add the handler to
+`src/web_audit/handlers/` and the kind or rule to `build_support/web_registry/vocab.rs`, then port what the ledger holds
+for those checks. The binding, the skip, and the stand-downs all clear together.
+
+The gate refuses a release with a stable code, what is wrong, and its fix:
+
+| Code                 | Refuses when                                      | Fix                                                                        |
+| -------------------- | ------------------------------------------------- | -------------------------------------------------------------------------- |
+| `web-audit-ledger`   | The divergence ledger has entries                 | Port the site PRs the entries name and delete the entries they close       |
+| `web-audit-unported` | A vendored check binds Unsupported                | Port the handler kind or eval rule the check names                         |
+| `web-audit-pin`      | The vendored pin is not reachable from site `dev` | `gh workflow run web-audit-bump.yml --ref dev`, then merge the PR it opens |
+| `web-audit-stale`    | Site `dev` moved a vendored input past the pin    | Merge the open bump PR, or run `web-audit-bump.yml` and merge its new PR   |
+| `web-audit-gate`     | The tree has no `src/web_audit/`                  | Re-cut it with `scripts/release/cut-release-branch.sh <version>`           |
+| `web-audit-gate`     | The gate died or printed nothing                  | Run `scripts/release/web-parity-gate.sh --bin <anc>` and read its error    |
+
+A release waits on an open bump PR by design: the CLI does not ship behind site `dev`. The default build carries
+`anc web`, so a release tree without `src/web_audit/` is broken, and the gate refuses it. The gate reads the binary
+preflight takes from `BIN_PATH`, built with `cargo build --release`.
+
 ### Required secrets
 
-| Secret                 | Purpose                                                                                                           | Lifecycle                                      |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `CI_RELEASE_TOKEN`     | Fine-grained PAT, Contents R+W, Pull requests R+W. Used by `release.yml` to dispatch the Homebrew formula update. | Rotated annually.                              |
-| `CARGO_REGISTRY_TOKEN` | crates.io API token. Required only for the first publish.                                                         | Removed after Trusted Publishing was enforced. |
+| Secret                 | Purpose                                                                                                                                                                                  | Lifecycle                                      |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `CI_RELEASE_TOKEN`     | Fine-grained PAT, Contents R+W, Pull requests R+W. Used by `release.yml` to dispatch the Homebrew formula update, and by `web-audit-bump.yml` to land its signed commit and open its PR. | Rotated annually.                              |
+| `CARGO_REGISTRY_TOKEN` | crates.io API token. Required only for the first publish.                                                                                                                                | Removed after Trusted Publishing was enforced. |
 
 `GITHUB_TOKEN` is automatic; CI (`ci.yml`) needs `contents: read` and `pull-requests: read`, the latter for the
 changelog check that reads a PR's files, and uses no extra secrets. The jobs that delete caches or start a run hold

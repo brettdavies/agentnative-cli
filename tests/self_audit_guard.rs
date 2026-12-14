@@ -1,15 +1,16 @@
 //! Audits of this repository run a few at a time. Every test that audits it
 //! goes through `common::self_audit`, which holds one of
 //! `common::self_audit::SLOTS` machine-wide slots per run, and the slots hold
-//! their bound.
+//! their bound. A result shared on disk is read back rather than run again.
 
 use std::fs;
 use std::path::Path;
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use common::self_audit::{SLOTS, audit_slot};
+use common::self_audit::{SLOTS, audit_slot, once_per_run};
 
 mod common;
 
@@ -123,4 +124,42 @@ fn no_more_than_slots_holders_run_at_once() {
         (1..=SLOTS).contains(&peak),
         "{peak} threads held a slot at once; the bound is {SLOTS}"
     );
+}
+
+#[test]
+fn concurrent_callers_share_one_result_read_back_from_disk() {
+    let dir = tempfile::tempdir().expect("create a temp directory");
+    let result = dir.path().join("result");
+    let status = Command::new(env!("CARGO_BIN_EXE_anc"))
+        .arg("--not-a-flag")
+        .status()
+        .expect("spawn anc");
+    assert!(!status.success(), "a bad flag should exit non-zero");
+    let expected = Output {
+        status,
+        stdout: b"line one\nline two\n".to_vec(),
+        stderr: b"warning\n".to_vec(),
+    };
+    let runs = AtomicUsize::new(0);
+    let outputs: Vec<Output> = thread::scope(|scope| {
+        let callers: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    once_per_run(Some(result.clone()), || {
+                        runs.fetch_add(1, Ordering::SeqCst);
+                        thread::sleep(Duration::from_millis(100));
+                        expected.clone()
+                    })
+                })
+            })
+            .collect();
+        callers
+            .into_iter()
+            .map(|caller| caller.join().expect("caller thread"))
+            .collect()
+    });
+    assert_eq!(runs.into_inner(), 1, "the audit ran more than once");
+    for output in outputs {
+        assert_eq!(output, expected);
+    }
 }

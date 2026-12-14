@@ -1,12 +1,12 @@
-# Canonical version: 2026.11.02 (rust)
+# Canonical version: 2026.11.07 (rust)
 #
 # Builds every target the release matrix builds, without releasing anything.
 # Copy to .github/workflows/release-matrix-check.yml in the tool repo.
 #
-# A release compiles its binaries once, on the `v*` tag push. What breaks a
-# cross-compiled target is a change to the dependency graph or the toolchain
-# pin, so a pull request to `dev` that makes one pays this matrix, and the tag
-# builds a graph every such change already built.
+# A release compiles its binaries once, in the run its `v*` tag dispatches onto
+# `main`. What breaks a cross-compiled target is a change to the dependency
+# graph or the toolchain pin, so a pull request to `dev` that makes one pays
+# this matrix, and the release builds a graph every such change already built.
 #
 # Nothing here runs for a release. A release pull request targets `main`, and
 # its version bump would match the paths below; the backport of that bump to
@@ -19,7 +19,9 @@
 # expiring between releases, and rebuilds them when they have. A retired
 # runner label or a target the toolchain stopped building fails that run, and
 # GitHub emails it to whoever last edited the cron line, rather than failing
-# the next release.
+# the next release. Every repo's runs share the account's runners, so each
+# repo gives the cron a time no other repo's uses, and a minute other than 0:
+# GitHub delays scheduled runs at the start of every hour.
 #
 # The matrix and its build steps live in the shared workflow this calls, beside
 # the release workflow whose matrix they mirror. Every row is hard-fail there,
@@ -31,6 +33,7 @@ name: Release matrix check
 on:
   workflow_dispatch:
   schedule:
+    # Per repo: a time no other repo's cron uses.
     - cron: "23 10 * * 1"
   # A workspace adds its members' manifests (`crates/*/Cargo.toml`).
   pull_request:

@@ -1,5 +1,6 @@
 //! The exit code an `anc audit` run earns, and the reason its text report
-//! closes on. The table itself is [`crate::exit_codes`].
+//! closes on. The table itself is [`crate::exit_codes`], shared with
+//! `anc web`.
 
 use crate::exit_codes::{EXIT_CLEAN, EXIT_COULD_NOT_CHECK, EXIT_FAILURES, EXIT_WARNINGS, plural};
 use crate::types::{AuditResult, AuditStatus};
@@ -19,9 +20,9 @@ fn errored(status: &AuditStatus) -> bool {
 
 /// Derive the process exit code from the full result set.
 ///
-/// - `3`: an audit errored, or none applied. An error outranks a failure:
-///   a run that could not check part of the tool does not report the rest
-///   as its verdict.
+/// - `3`: an audit errored, or none applied. An error outranks a failure,
+///   as in `anc web`: a run that could not check part of the tool does not
+///   report the rest as its verdict.
 /// - `2`: at least one Fail.
 /// - `1`: at least one Warn.
 /// - `0`: otherwise.
@@ -56,7 +57,7 @@ pub fn exit_code(results: &[AuditResult]) -> i32 {
 pub fn exit_reason(code: i32, results: &[AuditResult]) -> String {
     let count = |pred: fn(&AuditStatus) -> bool| results.iter().filter(|r| pred(&r.status)).count();
     match code {
-        EXIT_CLEAN => "every applicable audit passed".to_string(),
+        EXIT_CLEAN => "clean: no audit warned or failed".to_string(),
         EXIT_WARNINGS => {
             let n = count(|s| matches!(s, AuditStatus::Warn(_)));
             format!("warnings only ({n} {})", plural(n, "warning", "warnings"))
@@ -155,7 +156,18 @@ mod tests {
         );
         assert_eq!(
             exit_reason(0, &[result(S::Pass)]),
-            "every applicable audit passed"
+            "clean: no audit warned or failed"
+        );
+    }
+
+    #[test]
+    fn a_clean_run_with_an_opt_out_row_does_not_claim_a_pass() {
+        let results = [result(AuditStatus::OptOut("declined".into()))];
+        let code = exit_code(&results);
+        assert_eq!(code, 0);
+        assert_eq!(
+            exit_reason(code, &results),
+            "clean: no audit warned or failed"
         );
     }
 }

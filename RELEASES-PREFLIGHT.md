@@ -192,8 +192,9 @@ against the previous release before tagging; `scripts/check-surface-bump.sh` hol
   bash scripts/web-audit-bump.sh --dry-run
   ```
 
-  It compares the vendored paths with `HEAD`, so on the staged release branch, where `HEAD` is `main`, it refuses
-  whenever `dev` has re-pinned since the last release, and its `fix:` line would take the re-pin out of the release.
+  It compares the vendored paths and the divergence ledger with `HEAD`, so on the staged release branch, where `HEAD` is
+  `main`, it refuses whenever `dev` has changed either since the last release, and its `fix:` line would take that
+  change out of the release.
 
 The release binary from `cargo build --release` answers `emit web-checks` for the parity gate; a
 `--no-default-features` binary cannot.

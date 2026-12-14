@@ -5,6 +5,9 @@
 //!
 //! Violation: `process::exit(1)` — a raw integer literal.
 //! Allowed: `process::exit(EXIT_SUCCESS)` — a named constant.
+//!
+//! A call in `cfg(test)`-gated code counts only when the run reads test code
+//! (`--include-tests`), as for `code-unwrap`.
 
 use std::sync::LazyLock;
 
@@ -14,8 +17,9 @@ use ast_grep_language::Rust;
 use crate::audit::Audit;
 use crate::audits::source::pass::{self, Scanner, SourceFile, SourceScan};
 use crate::project::{Language, Project};
-use crate::source::locations_each;
 use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence, SourceLocation};
+
+use super::unwrap::reportable_locations;
 
 static EXIT_CALLS: LazyLock<[Pattern; 2]> = LazyLock::new(|| {
     [
@@ -113,9 +117,8 @@ pub(crate) fn audit_exit_codes(file: &SourceFile<'_, Rust>) -> AuditStatus {
 
 /// Find `process::exit()` calls that use raw integer literals.
 fn find_raw_exit_codes(file: &SourceFile<'_, Rust>) -> Vec<SourceLocation> {
-    locations_each(&file.root(), &*EXIT_CALLS, &file.label())
+    reportable_locations(file, &*EXIT_CALLS)
         .into_iter()
-        .flatten()
         .filter(|m| exits_with_raw_literal(&m.text))
         .collect()
 }

@@ -5,6 +5,8 @@
 //! with unbounded output.
 //!
 //! This is inherently heuristic — prefers Skip/Warn over Fail.
+//! A list pattern in `cfg(test)`-gated code counts only when the run reads test
+//! code (`--include-tests`): a test prints nothing to an agent.
 
 use std::sync::LazyLock;
 
@@ -14,8 +16,10 @@ use ast_grep_language::Rust;
 use crate::audit::Audit;
 use crate::audits::source::pass::{self, Scanner, SourceFile, SourceScan};
 use crate::project::{Language, Project};
-use crate::source::{evidence_preview, has_any, locations_each};
+use crate::source::{evidence_preview, has_any};
 use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence};
+
+use super::unwrap::reportable_locations;
 
 /// Patterns that suggest list/collection output.
 static LIST_PATTERNS: LazyLock<[Pattern; 3]> = LazyLock::new(|| {
@@ -126,10 +130,7 @@ impl SourceScan<Rust> for OutputClampingAudit {
 /// Audit one file for list patterns and clamping.
 pub(crate) fn audit_output_clamping(file: &SourceFile<'_, Rust>) -> AuditStatus {
     let root = file.root();
-    let list_locations: Vec<_> = locations_each(&root, &*LIST_PATTERNS, &file.label())
-        .into_iter()
-        .flatten()
-        .collect();
+    let list_locations = reportable_locations(file, &*LIST_PATTERNS);
 
     if list_locations.is_empty() {
         return AuditStatus::Skip("No list output patterns detected".to_string());

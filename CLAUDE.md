@@ -434,8 +434,10 @@ agentnative. Three rules guard the probe:
 1. **Bare invocation prints help** (`cli.rs`): `arg_required_else_help = true` means children spawned with no args get
    instant help output instead of running `audit .`. This is also correct CLI behavior (P1 principle).
 2. **Safe probing only** (`json_output.rs`): Subcommands are probed with `--help`/`--version` suffixes only, never bare.
-   Bare `subcmd --output json` is unsafe for any CLI with side-effecting subcommands. The one call outside those
-   suffixes is a `.anc.toml [p2] json_probe`: `run_declared_probe` runs the declared arguments exactly as written,
+   Bare `subcmd --output json` is unsafe for any CLI with side-effecting subcommands. A command path two levels deep is
+   probed with `--help` alone (`validate_json_output`, `SAFE_SUFFIXES[..1]`), because `--version` is safe only where the
+   command defines it, and a parser that skips options it does not know would run the command. The one call outside
+   those suffixes is a `.anc.toml [p2] json_probe`: `run_declared_probe` runs the declared arguments exactly as written,
    through the same `BinaryRunner` (no shell, timeout, closed stdin), because the tool's repository or the operator
    chose them. An empty declaration declares nothing, so the bare invocation never runs. The JSON error audits' bad-flag
    probe of a subcommand ends in `--help` (`error_probe.rs`): a parser that rejects unknown flags stops at the bad flag,

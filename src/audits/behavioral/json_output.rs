@@ -163,9 +163,9 @@ fn noting_near_miss(help: &HelpOutput, message: String) -> String {
 /// Never run the binary bare with just `--flag json`, as that could execute
 /// destructive commands.
 fn validate_json_output(runner: &BinaryRunner, prefix: &[&str], declared: &Declared) -> Detected {
-    // Every probe ends in --help or --version, never bare: a subcommand may have
-    // side effects (kubectl apply, docker rm, terraform plan), and a bare
-    // self-probe of anc recurses.
+    // Every probe passes --help or --version after the command path, never a
+    // bare command: a subcommand may have side effects (kubectl apply, docker rm,
+    // terraform plan), and a bare self-probe of anc recurses.
     const SAFE_SUFFIXES: &[&str] = &["--help", "--version"];
     // A command two levels down has just printed its own help, so it parses
     // `--help`; it may never define `--version`, and a parser that skips

@@ -4,20 +4,22 @@
 //! Principle: P4 (Actionable Errors) — CLIs should handle errors explicitly.
 //!
 //! `.unwrap()` calls inside `#[cfg(test)]`-gated items (inline `mod tests`,
-//! gated helper functions, gated `impl` blocks, etc.) are exempt by default,
+//! gated helper functions, gated `impl` blocks, etc.) and in a file or module
+//! that opens with `#![cfg(test)]` are exempt by default,
 //! matching the convention that test code may panic on assertion failure. The
 //! exemption is lifted when `Project::include_tests` is true (the
 //! `--include-tests` CLI flag), restoring the original behavior so callers can
 //! audit test code on demand.
 
-use ast_grep_core::Node;
 use ast_grep_core::tree_sitter::StrDoc;
+use ast_grep_core::{Node, Pattern};
 use ast_grep_language::Rust;
 
 use super::macro_interior;
 use crate::audit::Audit;
 use crate::audits::source::pass::{self, Scanner, SourceFile, SourceScan};
 use crate::project::{Language, Project};
+use crate::source::locations_each;
 use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence, SourceLocation};
 
 /// Audit trait implementation for unwrap detection.
@@ -121,6 +123,7 @@ fn walk<'a>(
     include_cfg_test: bool,
     out: &mut Vec<SourceLocation>,
 ) {
+    let inside_cfg_test = inside_cfg_test || opens_cfg_test(&node);
     let reportable = !inside_cfg_test || include_cfg_test;
 
     if reportable && let Some(snippet) = unwrap_call_snippet(&node) {
@@ -145,28 +148,14 @@ fn walk<'a>(
         ));
     }
 
-    // tree-sitter-rust models `#[cfg(test)]` as an `attribute_item` *sibling*
-    // that precedes the item it decorates (not a child of it). Walk children
-    // sequentially and propagate "next sibling is cfg(test)-gated" state.
+    // tree-sitter-rust models an outer `#[cfg(test)]` as an `attribute_item`
+    // *sibling* that precedes the item it decorates (not a child of it). Walk
+    // children sequentially and propagate "next sibling is cfg(test)-gated"
+    // state.
     let mut next_is_cfg_test = false;
     for child in node.children() {
         let kind = child.kind();
-        if kind.as_ref() == "attribute_item" || kind.as_ref() == "inner_attribute_item" {
-            // Both outer (`#[cfg(test)]`) and inner (`#![cfg(test)]`)
-            // attribute kinds are handled uniformly: when the attribute
-            // resolves to `cfg(test)`, set the one-shot `next_is_cfg_test`
-            // flag so the very next sibling (and only that one) inherits
-            // the gate.
-            //
-            // This is *not* canonical Rust semantics for inner attributes —
-            // a real `#![cfg(test)]` at the head of a mod body gates every
-            // sibling in that mod body — but the asymmetry is intentional
-            // here. Fixing it would require hoisting the gate to the
-            // enclosing `mod_item` or making the flag sticky across
-            // siblings; both are out of scope for this walker. The
-            // resulting behavior (only the next sibling is gated by an
-            // inner attribute) is pinned by
-            // `inner_attribute_one_shot_consumes_on_use_not_fn`.
+        if kind.as_ref() == "attribute_item" {
             if attribute_text_is_cfg_test(child.text().as_ref()) {
                 next_is_cfg_test = true;
             }
@@ -239,18 +228,43 @@ fn is_comment(kind: &str) -> bool {
     kind == "line_comment" || kind == "block_comment"
 }
 
-/// Whether `node` sits inside an item a `#[cfg(test)]` attribute gates.
+/// Whether `node` sits inside an item a `#[cfg(test)]` attribute gates, or
+/// inside a file, module, or block that opens with `#![cfg(test)]`.
 pub(super) fn is_test_gated(node: &Node<'_, StrDoc<Rust>>) -> bool {
     node.ancestors().any(|item| {
-        item.prev_all()
-            .take_while(|sibling| {
-                matches!(
-                    sibling.kind().as_ref(),
-                    "attribute_item" | "line_comment" | "block_comment"
-                )
-            })
-            .any(|sibling| attribute_text_is_cfg_test(sibling.text().as_ref()))
+        opens_cfg_test(&item)
+            || item
+                .prev_all()
+                .take_while(|sibling| {
+                    matches!(
+                        sibling.kind().as_ref(),
+                        "attribute_item" | "line_comment" | "block_comment"
+                    )
+                })
+                .any(|sibling| attribute_text_is_cfg_test(sibling.text().as_ref()))
     })
+}
+
+/// Whether `node` holds an inner `#![cfg(test)]`, which gates the whole file,
+/// module, or block it opens.
+fn opens_cfg_test(node: &Node<'_, StrDoc<Rust>>) -> bool {
+    node.children().any(|child| {
+        child.kind() == "inner_attribute_item" && attribute_text_is_cfg_test(child.text().as_ref())
+    })
+}
+
+/// Every match of each of `patterns` in `file`, in pattern then tree order,
+/// leaving out test-gated code unless the run reads test code.
+pub(super) fn reportable_locations(
+    file: &SourceFile<'_, Rust>,
+    patterns: &[Pattern],
+) -> Vec<SourceLocation> {
+    locations_each(&file.root(), patterns, &file.label(), |m| {
+        file.include_tests() || !is_test_gated(m)
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Strip `#[ ... ]` / `#![ ... ]` framing and check whether the inner attribute
@@ -762,23 +776,18 @@ fn x() {
     }
 
     #[test]
-    fn inner_attribute_one_shot_consumes_on_use_not_fn() {
-        // Pins the intentional one-shot semantics for inner attributes:
-        // `#![cfg(test)]` followed by `use foo;` and then `fn production`
-        // gates only the `use` (which is not item-like) — the `fn` slips
-        // through. This is *not* canonical Rust semantics; the walker is
-        // deliberately one-shot for both outer and inner attributes and
-        // accepts the asymmetry. See the comment block at the top of
-        // `walk` for the rationale.
+    fn inner_cfg_test_attribute_gates_every_item_after_a_use() {
         let source = r#"
 #![cfg(test)]
 use foo;
 
-fn production() {
+fn helper() {
     foo().unwrap();
 }
 "#;
         let status = audit_unwrap(&pass::rust(source, "src/lib.rs"));
+        assert_eq!(status, AuditStatus::Pass);
+        let status = audit_unwrap(&with_tests(source, "src/lib.rs"));
         if let AuditStatus::Fail(evidence) = &status {
             assert_eq!(evidence.lines().count(), 1);
             assert!(evidence.contains("foo().unwrap()"));

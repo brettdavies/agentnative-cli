@@ -10,6 +10,9 @@
 //!   Warn: code opens a browser and no argument definition names one
 //!   N/A: no such call; a tool whose only credentials are static has no browser
 //!   to avoid, and `p1-must-secret-non-leaky-path` governs how it reads them
+//!
+//! A launch in `cfg(test)`-gated code counts only when the run reads test code
+//! (`--include-tests`): a test that opens a browser is no sign-in flow.
 
 use std::sync::LazyLock;
 
@@ -22,8 +25,9 @@ use crate::audit::Audit;
 use crate::audits::behavioral::flag_meaning::names_any;
 use crate::audits::source::pass::{self, Scanner, SourceFile, SourceScan};
 use crate::project::{Language, Project};
-use crate::source::locations_each;
 use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence, SourceLocation};
+
+use super::unwrap::reportable_locations;
 
 /// Calls that open a browser, by the crate that does it.
 const BROWSER_LAUNCH_SHAPES: [&str; 11] = [
@@ -171,10 +175,7 @@ pub struct HeadlessSignals {
 
 fn headless_signals(file: &SourceFile<'_, Rust>) -> HeadlessSignals {
     HeadlessSignals {
-        browser_launches: locations_each(&file.root(), &*BROWSER_LAUNCHES, &file.label())
-            .into_iter()
-            .flatten()
-            .collect(),
+        browser_launches: reportable_locations(file, &*BROWSER_LAUNCHES),
         headless_flag: file.root().dfs().any(|node| defines_headless_flag(&node)),
     }
 }

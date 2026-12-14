@@ -3039,6 +3039,14 @@ The scores describe the plan with its open tasks built. Error Messages reads 6/1
   onto `dev` at 97cefb2 with both commits unchanged. `dev` CI and `web-audit-bump` passed on each. The bump that the
   0666db8 push started opened #367 at site `dev` 5ce98f0, with four ledger entries from site #668
   (`pair-single-label-no-pair`).
+- 2026-12-13: #367 merged to `dev` as ae2a3fe at site `dev` a1116d4, with its four ledger entries. The CLI classes a
+  single-label host local by its name, and the site scored `https://example/` as public. Brett chose that the site
+  refuses single-label hosts by name, as it refuses `localhost`, and drops the scenario from the shared corpus, so the
+  next re-pin clears the entries with no CLI change.
+- 2026-12-13: C7 #301 rebased onto `dev` 3abd326 at 5be8298. The rebase resolved one conflict per commit in `run_web`'s
+  transport setup. Two commits, each test-first, complete step 3: e8d14c8 hands the check the audit's resolver, and
+  5be8298 makes `--no-external-dns` withhold the version read (KTD10). `/devex-review` on 5be8298 and
+  `/compound-engineering:ce-code-review` on 6ae7928..5be8298 start on Opus.
 
 ## GSTACK REVIEW REPORT
 

@@ -70,6 +70,9 @@ const READS_TEST_CODE: &[(&str, &str)] = &[
     ("p6-sigterm", "reads each file as text, never parsed"),
 ];
 
+/// The plant in production code, which every audit flags with or without tests.
+const PRODUCTION: &str = "pub fn production() {}\n\n{plant}\n";
+
 /// Each shape of test-only code, with `{plant}` where the violation goes.
 const SHAPES: &[(&str, &str)] = &[
     (
@@ -99,6 +102,15 @@ fn crate_with(dir: &Path, planted: &str) {
     .expect("write Cargo.toml");
     fs::write(dir.join("src/main.rs"), "mod planted;\n\nfn main() {}\n").expect("write main.rs");
     fs::write(dir.join("src/planted.rs"), planted).expect("write planted.rs");
+}
+
+/// A crate whose `src/planted.rs` is `template` with `plant` in it, and the
+/// project discovered there without test code.
+fn planted(template: &str, plant: &str) -> (tempfile::TempDir, Project) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    crate_with(dir.path(), &template.replace("{plant}", plant));
+    let project = Project::discover_with_tests(dir.path(), false).expect("discover planted crate");
+    (dir, project)
 }
 
 #[test]
@@ -148,11 +160,13 @@ fn a_violation_in_test_code_counts_only_with_include_tests() {
             .iter()
             .find(|audit| audit.id() == *id)
             .expect("PLANTS names a catalog audit");
+        let (_dir, project) = planted(PRODUCTION, plant);
+        let shipped = audit.run(&project).expect("run on production code").status;
+        if !flags(&shipped) {
+            wrong.push(format!("{id}, production code: {shipped:?}"));
+        }
         for (shape, template) in SHAPES {
-            let dir = tempfile::tempdir().expect("tempdir");
-            crate_with(dir.path(), &template.replace("{plant}", plant));
-            let mut project =
-                Project::discover_with_tests(dir.path(), false).expect("discover planted crate");
+            let (_dir, mut project) = planted(template, plant);
             let skipped = audit.run(&project).expect("run without tests").status;
             if flags(&skipped) {
                 wrong.push(format!(

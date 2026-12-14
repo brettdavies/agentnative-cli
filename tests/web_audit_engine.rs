@@ -878,8 +878,8 @@ fn the_vantage_names_the_network_the_target_sits_on() {
     assert_eq!(vantage(BASE), ("public".to_string(), false));
 }
 
-// Deadline scenarios: a target that answers the root and discovery, then
-// never finishes another request.
+// Deadline scenarios: a target that answers the root and discovery at once,
+// then never finishes another request.
 
 enum Stall {
     /// Hold the request for its whole timeout, then report the timeout.
@@ -905,13 +905,19 @@ impl std::fmt::Debug for Sent {
     }
 }
 
-/// How long the stalled site takes to serve its root page. The probe waves after it go
-/// out a full 200 ms per-check timeout apart, because each stalled probe holds its whole
-/// timeout, so the root's delay sets where they fall: the third lands near 575 ms, inside
-/// the last 200 ms before the 700 ms deadline, where the engine cuts a request's timeout
-/// to what is left, with about 75 ms of slack on either side for the runner's timing.
-/// With no delay the fourth wave started near 650 ms on Linux and after 700 ms on macOS.
-const ROOT_DELAY: Duration = Duration::from_millis(150);
+/// The stalled run's per-check timeout, `T`.
+const STALL_TIMEOUT: Duration = Duration::from_millis(200);
+
+/// The stalled run's per-audit deadline, `2T`, so the deadline's last stretch, where the
+/// engine cuts a request's timeout to what is left, is `[T, 2T)`. The root and discovery
+/// answer at once, so the first probes go out a few milliseconds in. Each holds its worker
+/// for its whole timeout, and neither the transport's sleep nor the engine's timed wait
+/// ends early, so no later probe goes out before `T`. One goes out before `2T` unless the
+/// first probes started more than `T` in, which leaves about 190 ms of margin. The first
+/// wave runs its full timeout and ends before the deadline, so its rows, `llms-txt` among
+/// them, end in `error`. The second is the late wave: its timeouts are cut to what is left,
+/// and its rows end as deadline skips.
+const STALL_DEADLINE: Duration = STALL_TIMEOUT.saturating_mul(2);
 
 struct StallTransport {
     mode: Stall,
@@ -947,7 +953,6 @@ impl Transport for StallTransport {
         });
         let path = url::Url::parse(&request.url).unwrap().path().to_string();
         if path == "/" {
-            thread::sleep(ROOT_DELAY.min(request.timeout));
             return Ok(Response {
                 status: 200,
                 headers: Headers::from_pairs([("content-type", "text/html")]),
@@ -990,12 +995,27 @@ fn run_stalled(mode: Stall) -> (Box<RunReport>, Duration, Vec<Sent>) {
         seen: Mutex::new(Vec::new()),
     });
     let mut input = input(transport.clone(), stand_in_handlers());
-    input.per_check_timeout = Duration::from_millis(200);
-    input.per_audit_deadline = Duration::from_millis(700);
+    input.per_check_timeout = STALL_TIMEOUT;
+    input.per_audit_deadline = STALL_DEADLINE;
     let report = complete(run_web_audit(input));
     let elapsed = started.elapsed();
     let seen = transport.seen.lock().unwrap().clone();
     (report, elapsed, seen)
+}
+
+/// The deadline scenarios need the root: with the root fetch failed, the root-dependent
+/// checks never queue, and no probe reaches the deadline's last stretch.
+fn assert_root_answered(report: &RunReport, seen: &[Sent]) {
+    let unresolved = report
+        .results
+        .iter()
+        .filter(|r| r.evidence == "antecedent unresolvable: root fetch failed")
+        .count();
+    assert_eq!(
+        unresolved, 0,
+        "the stalled site's root fetch failed, so {unresolved} checks never queued and no \
+         probe reached the deadline's last stretch: {seen:?}"
+    );
 }
 
 fn deadline_skips(report: &RunReport) -> usize {
@@ -1012,60 +1032,68 @@ fn deadline_skips(report: &RunReport) -> usize {
 #[test]
 fn a_tarpit_that_honors_timeouts_ends_inside_the_deadline_with_shortened_late_requests() {
     let (report, elapsed, seen) = run_stalled(Stall::HonorTimeout);
-    assert!(elapsed < Duration::from_millis(700 + 600), "{elapsed:?}");
+    assert_root_answered(&report, &seen);
+    assert!(
+        elapsed < STALL_DEADLINE + Duration::from_millis(600),
+        "{elapsed:?}"
+    );
     assert_eq!(report.results.len(), CHECKS.len());
     assert!(!report.complete);
     assert!(deadline_skips(&report) > 0);
     let probes: Vec<&Sent> = seen.iter().filter(|s| s.url.contains("__probe/")).collect();
     assert!(
-        probes
-            .iter()
-            .all(|s| s.timeout <= Duration::from_millis(200)),
+        probes.iter().all(|s| s.timeout <= STALL_TIMEOUT),
         "{seen:?}"
     );
     assert!(
-        probes
-            .iter()
-            .any(|s| s.timeout < Duration::from_millis(200)),
+        probes.iter().any(|s| s.timeout < STALL_TIMEOUT),
         "no request carried a shortened timeout: {seen:?}"
     );
-    assert_eq!(row(&report, "robots").status, ScorecardStatus::Error);
+    assert_eq!(row(&report, "llms-txt").status, ScorecardStatus::Error);
 }
 
 #[test]
 fn a_tarpit_that_never_returns_is_abandoned_at_the_deadline() {
-    let (report, elapsed, _) = run_stalled(Stall::Forever);
-    assert!(elapsed < Duration::from_millis(700 + 600), "{elapsed:?}");
+    let (report, elapsed, seen) = run_stalled(Stall::Forever);
+    assert_root_answered(&report, &seen);
+    assert!(
+        elapsed < STALL_DEADLINE + Duration::from_millis(600),
+        "{elapsed:?}"
+    );
     assert_eq!(report.results.len(), CHECKS.len());
     assert!(!report.complete);
     // No stalled request ever returned: each caller reported its timeout at
     // its own deadline, and the checks still queued at the audit's deadline
     // were skipped.
     assert!(deadline_skips(&report) >= 9, "{}", deadline_skips(&report));
-    let robots = row(&report, "robots");
-    assert_eq!(robots.status, ScorecardStatus::Error);
+    let llms_txt = row(&report, "llms-txt");
+    assert_eq!(llms_txt.status, ScorecardStatus::Error);
     assert!(
-        robots.evidence.contains("TimeoutError: deadline exceeded"),
+        llms_txt
+            .evidence
+            .contains("TimeoutError: deadline exceeded"),
         "{}",
-        robots.evidence
+        llms_txt.evidence
     );
 }
 
 #[test]
 fn a_slow_loris_body_ends_inside_the_deadline() {
     let (report, elapsed, seen) = run_stalled(Stall::Trickle);
-    assert!(elapsed < Duration::from_millis(700 + 600), "{elapsed:?}");
+    assert_root_answered(&report, &seen);
+    assert!(
+        elapsed < STALL_DEADLINE + Duration::from_millis(600),
+        "{elapsed:?}"
+    );
     assert_eq!(report.results.len(), CHECKS.len());
     assert!(!report.complete);
     assert!(deadline_skips(&report) > 0);
     let probes: Vec<&Sent> = seen.iter().filter(|s| s.url.contains("__probe/")).collect();
     assert!(
-        probes
-            .iter()
-            .any(|s| s.timeout < Duration::from_millis(200)),
+        probes.iter().any(|s| s.timeout < STALL_TIMEOUT),
         "no request carried a shortened timeout: {seen:?}"
     );
-    assert_eq!(row(&report, "robots").status, ScorecardStatus::Error);
+    assert_eq!(row(&report, "llms-txt").status, ScorecardStatus::Error);
 }
 
 #[test]

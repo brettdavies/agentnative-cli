@@ -44,5 +44,7 @@ jobs:
       - name: Build
         run: cargo build --features web
 
+      # On a tree without src/web_audit/ the build fails, and the gate still names why.
       - name: Gate
+        if: ${{ !cancelled() }}
         run: bash scripts/release/web-parity-gate.sh --bin target/debug/anc

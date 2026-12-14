@@ -19,7 +19,7 @@
 #
 # usage: scripts/release/web-parity-gate.sh --bin PATH
 #
-# Prints one `<pass|fail|skip><TAB><name><TAB><detail>` line per condition.
+# Prints one `<pass|fail><TAB><name><TAB><detail>` line per condition.
 #
 # Env vars:
 #   WEB_AUDIT_SITE_REMOTE_URL  Remote whose `dev` branch to clone and read; a local
@@ -78,7 +78,7 @@ failed=""
 # stops here.
 if [[ ! -d "$REPO_ROOT/src/web_audit" ]]; then
   report fail "web-audit-gate: the tree has no src/web_audit/" \
-    "the default build ships anc web, so every release tree carries its source. Fix: re-cut the release branch from dev without removing src/web_audit/, then rerun. Docs: $DOCS"
+    "the default build ships anc web, so every release tree carries its source; looked in $REPO_ROOT. Fix: re-cut the release branch with scripts/release/cut-release-branch.sh <version>, then rerun. Docs: $DOCS"
   exit 1
 fi
 

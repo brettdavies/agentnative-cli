@@ -2749,10 +2749,15 @@ fn the_gate_refuses_a_tree_without_the_web_audit_source_before_reading_anything_
         out.contains("fail\tweb-audit-gate: the tree has no src/web_audit/"),
         "{out}"
     );
+    let looked_in = format!("looked in {}.", tree.tmp.path().display());
+    assert!(out.contains(&looked_in), "{out}");
     assert!(
-        out.contains("Fix: ") && out.contains(HANDLING_DOCS),
+        out.contains(
+            "Fix: re-cut the release branch with scripts/release/cut-release-branch.sh <version>"
+        ),
         "{out}"
     );
+    assert!(out.contains(HANDLING_DOCS), "{out}");
     assert_eq!(out.lines().count(), 1, "{out}");
 }
 
@@ -2844,17 +2849,19 @@ fn smoke_refuses_a_tree_that_no_longer_carries_the_gate() {
 }
 
 #[test]
-fn the_gate_workflow_runs_the_gate_on_every_tree() {
+fn the_gate_workflow_runs_the_gate_on_every_tree_even_after_a_failed_build() {
     let workflow = fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join(".github/workflows/web-audit-release-gate.yml"),
     )
     .unwrap();
     assert!(
-        workflow.contains("- name: Gate\n        run: bash scripts/release/web-parity-gate.sh"),
+        workflow.contains(
+            "- name: Gate\n        if: ${{ !cancelled() }}\n        run: bash scripts/release/web-parity-gate.sh"
+        ),
         "{workflow}"
     );
-    assert!(!workflow.contains("if:"), "{workflow}");
+    assert_eq!(workflow.matches("if:").count(), 1, "{workflow}");
 }
 
 // The first-run smoke over a stand-in binary. openssl and timeout are the script's own

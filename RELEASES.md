@@ -668,7 +668,7 @@ The gate refuses a release with a stable code, what is wrong, and its fix:
 | `web-audit-unported` | A vendored check binds Unsupported                | Port the handler kind or eval rule the check names                         |
 | `web-audit-pin`      | The vendored pin is not reachable from site `dev` | `gh workflow run web-audit-bump.yml --ref dev`, then merge the PR it opens |
 | `web-audit-stale`    | Site `dev` moved a vendored input past the pin    | Merge the open bump PR, or run `web-audit-bump.yml` and merge its new PR   |
-| `web-audit-gate`     | The tree has no `src/web_audit/`                  | Re-cut the release branch from `dev` without removing `src/web_audit/`     |
+| `web-audit-gate`     | The tree has no `src/web_audit/`                  | Re-cut it with `scripts/release/cut-release-branch.sh <version>`           |
 | `web-audit-gate`     | The gate died or printed nothing                  | Run `scripts/release/web-parity-gate.sh --bin <anc>` and read its error    |
 
 A release waits on an open bump PR by design: the CLI does not ship behind site `dev`. The default build carries

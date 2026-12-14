@@ -1,5 +1,5 @@
 {
-  "REGISTRY_FINGERPRINT": "44f8986a6700",
+  "REGISTRY_FINGERPRINT": "10c6489d56b8",
   "AUDIT_USER_AGENT": "anc-web-audit/1.0 (+https://anc.dev/audit)",
   "PROBE_UA_TOKENS": {
     "{ua:ai-user-fetcher}": "ChatGPT-User/1.0 (+https://openai.com/bot)",

@@ -1037,7 +1037,7 @@
       "tier": "recommended",
       "principle": "P7",
       "status": "absent",
-      "evidence": "https://example.com/robots.txt -> 200 (body no match /^\\s*User-agent:\\s*(\\*|GPTBot|OAI-SearchBot|ChatGPT-User|Claude|ClaudeBot|Anthropic|Google-Extended|PerplexityBot|CCBot|Bytespider)/)",
+      "evidence": "https://example.com/robots.txt -> 200 (body no match /^[ \\t]*User-agent:\\s*(\\*|GPTBot|OAI-SearchBot|ChatGPT-User|Claude|ClaudeBot|Anthropic|Google-Extended|PerplexityBot|CCBot|Bytespider)/)",
       "hosts": [
         {
           "host": "example.com"
@@ -1055,7 +1055,7 @@
       "tier": "recommended",
       "principle": "P7",
       "status": "absent",
-      "evidence": "https://example.com/robots.txt -> 200 (body no match /^\\s*Content-Signal:\\s*(/\\S*[ \\t]+)?(ai-train|search|ai-input)/)",
+      "evidence": "https://example.com/robots.txt -> 200 (body no match /^[ \\t]*Content-Signal:\\s*(/\\S*[ \\t]+)?(ai-train|search|ai-input)/)",
       "hosts": [
         {
           "host": "example.com"

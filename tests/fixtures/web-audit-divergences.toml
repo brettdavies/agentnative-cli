@@ -13,3 +13,24 @@
 # re-pin or a port rather than editing by hand; --since is the pin before the
 # re-pin that opened these entries:
 #   WEB_AUDIT_SITE_REPO=<site checkout> scripts/web-audit-divergence-ledger.py --since <old pin>
+site_sha = "a1116d4f231eec33775de0f2fd69d153975d432e"
+
+[[divergence]]
+scenario = "pair-single-label-no-pair"
+element = "requests"
+owner = "#668"
+
+[[divergence]]
+scenario = "pair-single-label-no-pair"
+element = "row:dns-aid"
+owner = "#668"
+
+[[divergence]]
+scenario = "pair-single-label-no-pair"
+element = "summary"
+owner = "#668"
+
+[[divergence]]
+scenario = "pair-single-label-no-pair"
+element = "vantage"
+owner = "#668"

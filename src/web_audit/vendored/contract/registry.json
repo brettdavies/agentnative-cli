@@ -1446,7 +1446,7 @@
       "with": {
         "path": "/robots.txt",
         "expect": {
-          "body_regex": "^\\s*User-agent:\\s*(\\*|GPTBot|OAI-SearchBot|ChatGPT-User|Claude|ClaudeBot|Anthropic|Google-Extended|PerplexityBot|CCBot|Bytespider)"
+          "body_regex": "^[ \\t]*User-agent:\\s*(\\*|GPTBot|OAI-SearchBot|ChatGPT-User|Claude|ClaudeBot|Anthropic|Google-Extended|PerplexityBot|CCBot|Bytespider)"
         }
       }
     },
@@ -1468,7 +1468,7 @@
       "with": {
         "path": "/robots.txt",
         "expect": {
-          "body_regex": "^\\s*Content-Signal:\\s*(/\\S*[ \\t]+)?(ai-train|search|ai-input)"
+          "body_regex": "^[ \\t]*Content-Signal:\\s*(/\\S*[ \\t]+)?(ai-train|search|ai-input)"
         }
       }
     },

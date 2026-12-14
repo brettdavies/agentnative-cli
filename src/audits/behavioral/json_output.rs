@@ -163,10 +163,9 @@ fn noting_near_miss(help: &HelpOutput, message: String) -> String {
 /// Never run the binary bare with just `--flag json`, as that could execute
 /// destructive commands.
 fn validate_json_output(runner: &BinaryRunner, prefix: &[&str], declared: &Declared) -> Detected {
-    // Safe suffixes: always probe with --help or --version, never bare invocation.
-    // Bare subcommand probing (`&[]`) was removed because it is unsafe in the
-    // general case — subcommands may have side effects (kubectl apply, docker rm,
-    // terraform plan), and for agentnative itself it caused fork bombs.
+    // Every probe ends in --help or --version, never bare: a subcommand may have
+    // side effects (kubectl apply, docker rm, terraform plan), and a bare
+    // self-probe of anc recurses.
     const SAFE_SUFFIXES: &[&str] = &["--help", "--version"];
     // A command two levels down has just printed its own help, so it parses
     // `--help`; it may never define `--version`, and a parser that skips

@@ -239,6 +239,20 @@ fn is_comment(kind: &str) -> bool {
     kind == "line_comment" || kind == "block_comment"
 }
 
+/// Whether `node` sits inside an item a `#[cfg(test)]` attribute gates.
+pub(super) fn is_test_gated(node: &Node<'_, StrDoc<Rust>>) -> bool {
+    node.ancestors().any(|item| {
+        item.prev_all()
+            .take_while(|sibling| {
+                matches!(
+                    sibling.kind().as_ref(),
+                    "attribute_item" | "line_comment" | "block_comment"
+                )
+            })
+            .any(|sibling| attribute_text_is_cfg_test(sibling.text().as_ref()))
+    })
+}
+
 /// Strip `#[ ... ]` / `#![ ... ]` framing and check whether the inner attribute
 /// is a `cfg(...)` invocation whose argument tree mentions a bare `test`
 /// identifier.

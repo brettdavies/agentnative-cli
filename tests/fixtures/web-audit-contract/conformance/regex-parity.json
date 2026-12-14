@@ -3840,7 +3840,7 @@
     {
       "check_id": "robots-ai-rules",
       "field": "body_regex",
-      "pattern": "^\\s*User-agent:\\s*(\\*|GPTBot|OAI-SearchBot|ChatGPT-User|Claude|ClaudeBot|Anthropic|Google-Extended|PerplexityBot|CCBot|Bytespider)",
+      "pattern": "^[ \\t]*User-agent:\\s*(\\*|GPTBot|OAI-SearchBot|ChatGPT-User|Claude|ClaudeBot|Anthropic|Google-Extended|PerplexityBot|CCBot|Bytespider)",
       "flags": "im",
       "results": [
         false,
@@ -4023,7 +4023,7 @@
     {
       "check_id": "content-signals",
       "field": "body_regex",
-      "pattern": "^\\s*Content-Signal:\\s*(/\\S*[ \\t]+)?(ai-train|search|ai-input)",
+      "pattern": "^[ \\t]*Content-Signal:\\s*(/\\S*[ \\t]+)?(ai-train|search|ai-input)",
       "flags": "im",
       "results": [
         false,

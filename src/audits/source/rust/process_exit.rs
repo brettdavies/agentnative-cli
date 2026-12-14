@@ -2,6 +2,8 @@
 //!
 //! Principle: P4 (Actionable Errors) — `process::exit()` should only appear
 //! in main.rs. Library code should return errors, not terminate the process.
+//! A call in `cfg(test)`-gated code counts only when the run reads test code
+//! (`--include-tests`): test code is not library code.
 
 use std::sync::LazyLock;
 
@@ -11,8 +13,9 @@ use ast_grep_language::Rust;
 use crate::audit::Audit;
 use crate::audits::source::pass::{self, Scanner, SourceFile, SourceScan};
 use crate::project::{Language, Project};
-use crate::source::locations_each;
 use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence};
+
+use super::unwrap::reportable_locations;
 
 static PATTERNS: LazyLock<[Pattern; 2]> = LazyLock::new(|| {
     [
@@ -97,10 +100,7 @@ impl SourceScan<Rust> for ProcessExitAudit {
 
 /// Audit one file for `process::exit()` calls.
 pub(crate) fn audit_process_exit(file: &SourceFile<'_, Rust>) -> AuditStatus {
-    let all_matches: Vec<_> = locations_each(&file.root(), &*PATTERNS, &file.label())
-        .into_iter()
-        .flatten()
-        .collect();
+    let all_matches = reportable_locations(file, &*PATTERNS);
 
     if all_matches.is_empty() {
         AuditStatus::Pass

@@ -7,6 +7,8 @@
 //! `build.rs` is also exempt — Cargo build scripts emit metadata via
 //! `println!("cargo:...")` directives by required-by-protocol convention; no
 //! alternative API exists, so flagging them produces noise without recourse.
+//! A call in `cfg(test)`-gated code counts only when the run reads test code
+//! (`--include-tests`), as for `code-unwrap`.
 
 use std::sync::LazyLock;
 
@@ -16,8 +18,9 @@ use ast_grep_language::Rust;
 use crate::audit::Audit;
 use crate::audits::source::pass::{self, Scanner, SourceFile, SourceScan};
 use crate::project::{Language, Project};
-use crate::source::locations_each;
 use crate::types::{AuditGroup, AuditLayer, AuditResult, AuditStatus, Confidence};
+
+use super::unwrap::reportable_locations;
 
 static PRINT_MACROS: LazyLock<[Pattern; 2]> = LazyLock::new(|| {
     [
@@ -129,10 +132,7 @@ fn is_cargo_build_script(path: &str) -> bool {
 
 /// Audit one file for `println!` and `print!` calls.
 pub(crate) fn audit_naked_println(file: &SourceFile<'_, Rust>) -> AuditStatus {
-    let all_matches: Vec<_> = locations_each(&file.root(), &*PRINT_MACROS, &file.label())
-        .into_iter()
-        .flatten()
-        .collect();
+    let all_matches = reportable_locations(file, &*PRINT_MACROS);
 
     if all_matches.is_empty() {
         AuditStatus::Pass

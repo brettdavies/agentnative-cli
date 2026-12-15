@@ -10,7 +10,7 @@ regex; this README is the human-readable companion.
 
 **Message:** Filler adjective: `<matched text>`. Concrete before abstract; let the noun do the work.
 
-**Rationale:** <https://github.com/brettdavies/agentnative/blob/main/BRAND.md#universal-anti-patterns>
+**Rationale:** <https://github.com/brettdavies/agentnative-site/blob/main/BRAND.md#universal-anti-patterns>
 
 **Pack default severity:** `warning` (overridden per-channel via `.vale.ini`).
 
@@ -28,7 +28,7 @@ regex; this README is the human-readable companion.
 
 **Message:** Hedge word: `<matched text>`. MUST is the contract; SHOULD is the contract. Hedges undercut both.
 
-**Rationale:** <https://github.com/brettdavies/agentnative/blob/main/BRAND.md#universal-anti-patterns>
+**Rationale:** <https://github.com/brettdavies/agentnative-site/blob/main/BRAND.md#universal-anti-patterns>
 
 **Pack default severity:** `warning` (overridden per-channel via `.vale.ini`).
 
@@ -49,7 +49,7 @@ regex; this README is the human-readable companion.
 **Message:** Marketing register: `<matched text>`. The standard speaks in third person about contracts, not first person
 about beliefs.
 
-**Rationale:** <https://github.com/brettdavies/agentnative/blob/main/BRAND.md#universal-anti-patterns>
+**Rationale:** <https://github.com/brettdavies/agentnative-site/blob/main/BRAND.md#universal-anti-patterns>
 
 **Pack default severity:** `warning` (overridden per-channel via `.vale.ini`).
 

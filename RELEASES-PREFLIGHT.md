@@ -15,8 +15,8 @@ This checklist covers what CI structurally can't:
 - Real-world behavior against external CLIs (CI only dogfoods `anc` against itself).
 - Distribution paths that only exercise on real artifacts (cross-compile binaries, a skill install from anc.dev into a
   real destination, `cargo install` from a clean machine).
-- What `agentnative-site` needs to know about a release, and which `agentnative-spec` version the release vendors. The
-  site pins `anc` by release and catches up after it, so a release here never waits for the site.
+- What `agentnative-site` needs to know about a release, and which spec version the release vendors. The site pins `anc`
+  by release and catches up after it, so a release here never waits for the site.
 
 Post-tag verification (`release.yml` → homebrew-tap → `finalize-release.yml` → crates.io) lives in
 [`RELEASES-POSTFLIGHT.md`](./RELEASES-POSTFLIGHT.md). The tag push happens AFTER the release-branch cut and the
@@ -180,8 +180,9 @@ against the previous release before tagging; `scripts/check-surface-bump.sh` hol
 - [ ] When `schema_version` changes, `agentnative-site` has the release's `### Breaking changes` before the tag. The
   site adds a schema version to its `SUPPORTED_SCHEMA_VERSIONS` before it moves its `anc` pin, so it catches up on its
   own schedule; the tag does not wait for it.
-- [ ] `agentnative-spec` `VERSION` matches `src/principles/spec/VERSION`. If you bumped one without the other, the
-  `spec_version` field in the scorecard lies.
+- [ ] `scripts/sync-spec.sh` with no arguments leaves no diff: `git status --short src/principles/spec/` prints nothing
+  after it. A diff means the vendored spec differs from the one at the site's latest release tag, and the scorecard's
+  `spec_version` would not name the spec anc.dev serves.
 - [ ] The record at `https://anc.dev/skill.json` resolves, and the archive URL it names downloads. Every destination in
   `src/skill_install/skill.json` matches the record's site copy (`scripts/sync-skill-fixture.sh --check`).
 - [ ] No web-audit bump is waiting. `web-audit-bump.yml` opens a PR from `bot/web-audit-bump` whenever

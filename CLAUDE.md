@@ -188,7 +188,7 @@ new serialized struct takes `#[cfg_attr(test, derive(schemars::JsonSchema))]`. T
 Cumulative history:
 
 - `0.2`: `coverage_summary` (three-way `{must, should, may} × {total, verified}` counts), `audience`, `audit_profile`.
-- `0.3`: `spec_version` (vendored agentnative-spec version, sourced by `build.rs` from `src/principles/spec/VERSION`).
+- `0.3`: `spec_version` (vendored spec version, sourced by `build.rs` from `src/principles/spec/VERSION`).
 - `0.4`: four top-level objects making the scorecard self-describing: `tool`, `anc`, `run`, `target`.
 - `0.5`: `badge` block surfacing agent-native badge eligibility, embed snippet, and badge/scorecard URLs derived from
   the live run.
@@ -240,8 +240,8 @@ Existing field semantics:
 `0.5` addition (`BadgeInfo` in `src/scorecard/mod.rs`):
 
 - `badge`: `BadgeInfo { eligible, score_pct, embed_markdown, scorecard_url, badge_url, convention_url }`. Computed by
-  `compute_badge(results, tool_name)` via `score_pct`, the credit-weighted, behavioral-only leaderboard formula from
-  `agentnative-spec` `principles/scoring.md`: over the denominator set `D` (behavioral rows whose status is in
+  `compute_badge(results, tool_name)` via `score_pct`, the credit-weighted, behavioral-only leaderboard formula from the
+  spec's `principles/scoring.md`: over the denominator set `D` (behavioral rows whose status is in
   `{pass, warn, fail, opt_out}`), `score_pct = round(100 × Σ w(tier)·credit / Σ w(tier))` with `credit(pass)=1.0`,
   `credit(warn)=0.5`, `credit(fail)=credit(opt_out)=0.0`, and tier weights flat (`W_MUST = W_SHOULD = W_MAY = 1.0`, a
   tunable parameter). `n_a` / `skip` / `error` and every non-behavioral (source/project) row are excluded from `D`;

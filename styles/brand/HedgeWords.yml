@@ -2,7 +2,7 @@
 # Source: BRAND.md § Universal anti-patterns: No hedge words.
 extends: existence
 message: "Hedge word: '%s'. MUST is the contract; SHOULD is the contract. Hedges undercut both."
-link: https://github.com/brettdavies/agentnative/blob/main/BRAND.md#universal-anti-patterns
+link: https://github.com/brettdavies/agentnative-site/blob/main/BRAND.md#universal-anti-patterns
 level: warning
 ignorecase: true
 tokens:

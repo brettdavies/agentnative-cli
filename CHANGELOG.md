@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.2] - 2026-12-15
+
+### Changed
+
+- Change `scripts/sync-spec.sh` to vendor the spec from agentnative-site's `src/data/spec/` at the site's latest release tag, and point links and issue routing away from the spec repo. by @brettdavies in [#389](https://github.com/brettdavies/agentnative-cli/pull/389)
+
+**Full Changelog**: [v0.9.1...v0.9.2](https://github.com/brettdavies/agentnative-cli/compare/v0.9.1...v0.9.2)
+
 ## [0.9.1] - 2026-12-14
 
 ### Changed

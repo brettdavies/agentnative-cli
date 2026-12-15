@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.12.12 (generic) -->
+<!-- Canonical version: 2026.12.14 (generic) -->
 <!-- canonical: version-scheme semver -->
 # Releasing `agentnative`
 
@@ -216,7 +216,7 @@ branch: a feature PR's `Fixes #N` does nothing on its merge into `dev`, and the 
 into `main`. An `unread:` line names PRs GitHub did not return: read each one and add what it closes. When the cut's
 output is gone, `scripts/generate-changelog.py --from-dev-prs --dry-run --tag v<version>` on the release branch prints
 the references again and writes nothing. It exits 1 when the branch's changelog section differs from what the PR bodies
-produce, and prints the references either way.
+produce, and prints the references either way. It exits 70 when the run crashes before it can compare.
 
 The script asserts `dev`'s tree onto the `main` base with `git read-tree -u --reset`, one operation that carries the
 deletions too, so a file `main` carries and `dev` deleted or moved cannot ship. It strips the paths `guard-main-docs`
@@ -281,24 +281,27 @@ git log --oneline dev --not origin/main
 git cherry-pick <sha1> <sha2> ...
 
 # 4. Triple-diff verification. An empty pattern matches every path, so each
-#    check that reads GUARDED stops on `: "${GUARDED:?}"` when it is empty.
+#    check that reads GUARDED stops on its `:?` guard when it is empty. Each
+#    listing is NUL-delimited (-z) so git quotes no name.
 GUARDED="$(scripts/release/guarded-paths.sh)"
 
 git diff origin/main..HEAD --stat                                              # A: ship surface
-: "${GUARDED:?}" && git diff HEAD..origin/dev --name-only | grep -Ev "$GUARDED" || echo "(none)"   # B: no missed picks
+: "${GUARDED:?scripts/release/guarded-paths.sh printed no pattern}" && git diff -z HEAD..origin/dev --name-only \
+  | LC_ALL=C tr '\n\0' '\001\n' | LC_ALL=C grep -Ev "$GUARDED" || echo "(none)"  # B: no missed picks
 git diff origin/dev..origin/main --stat | tail -5                              # C: phantom-commits sanity
 
 # Re-confirm no guarded paths leaked. --diff-filter=ACMR for the same reason as the
 # overlay's check B: a deletion of a guarded path main still carries is cleanup, not a
 # leak, and an unfiltered grep aborts a correct release over it.
-: "${GUARDED:?}" && git diff origin/main..HEAD --diff-filter=ACMR --name-only \
-  | grep -E "$GUARDED" \
+: "${GUARDED:?scripts/release/guarded-paths.sh printed no pattern}" && git diff -z origin/main..HEAD --diff-filter=ACMR --name-only \
+  | LC_ALL=C tr '\n\0' '\001\n' | LC_ALL=C grep -E "$GUARDED" \
   && echo "LEAKED: reset and redo" || echo "(clean)"
 
 # D: what this release ADDS to main (see the overlay's check D for why).
 # `--no-renames` lists a doc moved from one main carries as added; rename detection
 # would report it as R, and the A filter would drop it.
-: "${GUARDED:?}" && git diff --no-renames origin/main..HEAD --diff-filter=A --name-only | grep -E '(^docs/|\.md$)' | grep -Ev "$GUARDED" || echo "(none unguarded)"
+: "${GUARDED:?scripts/release/guarded-paths.sh printed no pattern}" && git diff -z --no-renames origin/main..HEAD --diff-filter=A --name-only \
+  | LC_ALL=C tr '\n\0' '\001\n' | LC_ALL=C grep -E '(^docs/|\.md$)' | LC_ALL=C grep -Ev "$GUARDED" || echo "(none unguarded)"
 
 # Patch-id cherry check (noisy in squash-merge workflow; triage per-line).
 git cherry HEAD origin/dev | grep '^+' || echo "(none)"
@@ -325,9 +328,12 @@ Resolution (the standard `git rm` is denied by repo policy; use the plumbing for
 ```bash
 # An empty pattern matches every path, so `:?` stops the listing if the helper printed nothing.
 GUARDED="$(scripts/release/guarded-paths.sh)"
-: "${GUARDED:?}" && git diff --name-only --diff-filter=U | grep -E "$GUARDED" | while IFS= read -r p; do
+: "${GUARDED:?scripts/release/guarded-paths.sh printed no pattern}" && git diff -z --name-only --diff-filter=U \
+  | LC_ALL=C tr '\n\0' '\001\n' | LC_ALL=C grep -E "$GUARDED" | while IFS= read -r p; do
+  p=${p//$'\001'/$'\n'}   # the listing carries a newline inside a name as \001
+  # ./ keeps a name that starts with a dash from reading as an option to any trash.
   # A DD conflict has no file to trash. -L covers a dangling symlink, which --remove would stage.
-  { [ ! -e "$p" ] && [ ! -L "$p" ] || trash "$p"; } && git update-index --remove "$p"
+  { [ ! -e "$p" ] && [ ! -L "$p" ] || trash "./$p"; } && git update-index --remove -- "$p"
 done
 git cherry-pick --continue --no-edit
 ```
@@ -336,8 +342,8 @@ The order matters: while a file is still on disk, `git update-index --remove` st
 and the guarded path ships in the release commit. A conflict on any path outside the guarded set stays unmerged,
 and `--continue` stops on it for a person to resolve.
 
-If `--continue` still lists a guarded path, trash its file if one is on disk, run `git update-index --remove` on the
-path, and run `--continue` again.
+If `--continue` still lists a guarded path, trash its file if one is on disk, run `git update-index --remove -- <path>`,
+and run `--continue` again.
 
 Repeat per conflicting commit. After all picks land, run `git ls-files docs/plans/ docs/brainstorms/`. If anything
 remains, drop it with the same two-step pattern and commit as
@@ -418,7 +424,7 @@ version, `Cargo.lock`, `CHANGELOG.md`) and every other release-only edit back to
 from the released baseline and `anc audit`'s embedded badge URL points at the released slug:
 
 ```bash
-scripts/sync-dev-after-release.sh v0.2.0 --dry-run   # preview: creates no branch, returns to the starting branch
+scripts/sync-dev-after-release.sh v0.2.0 --dry-run   # preview: creates no sync branch, returns to the starting branch
 scripts/sync-dev-after-release.sh v0.2.0
 ```
 
@@ -442,12 +448,12 @@ PR before the next cut, or that cut ships `dev`'s copy again.
 and lists the contested paths it does not name as withheld; a guarded, undiverged, dev-only, or misspelled path is
 refused with exit 64. The version carriers and changelog are synced either way. Resolve anything left out by hand.
 `--dry-run` fast-forwards the local `dev`, prints the dev-only and contested paths and the paths it would sync on
-stdout, creates no branch, and returns to the branch it started on, as does any run that stops before its commit. A
-checkout with no local `dev` gets one for the run, and a run that stops before its commit deletes it again. The script
+stdout, creates no sync branch, and returns to the branch it started on, as does any run that stops before its commit.
+A checkout with no local `dev` gets one for the run, and a run that stops before its commit deletes it again. The script
 reads `dev`'s history, so a shallow clone is refused with exit 65 (`git fetch --unshallow origin` deepens it). It exits
 66 when the tag is not found or is not reachable from `origin/main`, 67 when the GitHub Release is missing, still a
-draft, or not readable by `gh`, 68 when the sync branch already exists locally or on `origin`, and 1 when
-`scripts/release/guarded-paths.sh` prints no pattern.
+draft, or not readable by `gh`, 68 when the sync branch already exists locally or on `origin`, and 78 when
+`scripts/release/guarded-paths.sh` prints no pattern. Exit 1 means a command it ran failed.
 
 The offline lock refresh needs every crate in the local registry cache. When the lock does not resolve, the script stops
 with exit 70 before committing and leaves `dev` as it found it; run `cargo fetch` and re-run. Without `cargo` on `PATH`
@@ -471,9 +477,10 @@ After it merges, confirm the branches actually converged. This is what catches a
 
 ```bash
 git fetch origin
-# An empty pattern matches every path, so each check that reads GUARDED stops on `: "${GUARDED:?}"` when it is empty.
+# An empty pattern matches every path, so each check that reads GUARDED stops on its `:?` guard when it is empty.
 GUARDED="$(scripts/release/guarded-paths.sh)"
-: "${GUARDED:?}" && git diff --name-only origin/dev origin/main | grep -Ev "$GUARDED" || echo "(converged)"
+: "${GUARDED:?scripts/release/guarded-paths.sh printed no pattern}" && git diff -z --name-only origin/dev origin/main \
+  | LC_ALL=C tr '\n\0' '\001\n' | LC_ALL=C grep -Ev "$GUARDED" || echo "(converged)"
 ```
 
 → Rationale: [`RELEASES-RATIONALE.md` § Release pipeline](./RELEASES-RATIONALE.md#release-pipeline).
@@ -598,13 +605,7 @@ bash scripts/sync-skill-fixture.sh && git diff src/skill_install/skill.json
 #    a newer release, so the bundle moves every time.
 cargo update -p webpki-roots && git diff Cargo.lock | rg webpki-roots
 
-# 5. Merge the open web-audit bump PR to dev before cutting the branch, if there is
-#    one. web-audit-bump.yml opens it whenever agentnative-site's dev head changes a
-#    vendored input. This prints what a bump would take right now, without opening
-#    anything:
-bash scripts/web-audit-bump.sh --dry-run
-
-# 6. Refresh the top-level domain list bare `anc <name>` routes against. A stale copy
+# 5. Refresh the top-level domain list bare `anc <name>` routes against. A stale copy
 #    fails safe, because a new domain stays offline and `anc web <name>` reaches it,
 #    but a release is when a user would next see the new one route. Refresh Linguist's
 #    extensions with it: read the diff for a new name that is also a top-level domain,
@@ -613,7 +614,7 @@ bash scripts/sync-tlds.sh && git diff --stat src/web_audit/tlds-alpha-by-domain.
 bash scripts/sync-linguist-extensions.sh && git diff src/web_audit/linguist-extensions.txt
 ```
 
-A difference from steps 2 through 6 is content `dev` did not carry; preflight's diff-B lists it for review, and the backport
+A difference from steps 2 through 5 is content `dev` did not carry; preflight's diff-B lists it for review, and the backport
 brings it to `dev` after the release. `scripts/release/preflight.sh mechanics` checks the `Cargo.toml` version against
 `anc --version` and the top section of `CHANGELOG.md`.
 

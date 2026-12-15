@@ -160,9 +160,9 @@ fields beyond the base `results` / `summary`:
 - `audit_profile`: echoes the applied `--audit-profile <category>` flag value. `null` when no profile is set.
 - `coverage_summary.{must,should,may}.verified`: requirements verified by an audit that actually ran. Audits suppressed
   by `--audit-profile` do not count as verified; suppression means verification was intentionally skipped.
-- `spec_version`: the `agentnative-spec` version this CLI was built against. Sourced at build time from
-  `src/principles/spec/VERSION` by `build.rs`; reads `"unknown"` if that file was missing at build time. Pin against
-  this to know which spec contract the scorecard's requirement IDs reference.
+- `spec_version`: the spec version this CLI was built against. Sourced at build time from `src/principles/spec/VERSION`
+  by `build.rs`; reads `"unknown"` if that file was missing at build time. Pin against this to know which spec contract
+  the scorecard's requirement IDs reference.
 - `tool`: `{ name, binary, version }`. Identifies what was scored. `version` is best-effort (manifest field for project
   mode; for binary/command mode, `<bin> --version`, then each short alias the help declares as a version flag); `null`
   when probing fails or is declined by the self-spawn guard. Schema `0.4` addition.
@@ -173,13 +173,13 @@ fields beyond the base `results` / `summary`:
 - `target`: `{ kind, path, command }`. `kind` is `"project"` / `"binary"` / `"command"`. The unused field is always
   `null`, never missing. Schema `0.4` addition.
 - `badge`: `{ eligible, score_pct, embed_markdown, scorecard_url, badge_url, convention_url }`. Agent-native badge
-  derivation from the live run. `score_pct` is the credit-weighted score defined in `agentnative-spec`
-  `principles/scoring.md`, over behavioral-layer rows only: `round(100 × Σ w·credit / Σ w)`, with credit 1 for `pass`,
-  0.5 for `warn`, and 0 for `fail` and `opt_out`; `n_a`, `skip`, and `error` are excluded. `eligible` is true iff
-  `score_pct >= 70` (`BADGE_ELIGIBILITY_FLOOR_PCT`) and a tool slug was derivable. `embed_markdown` is `null` below the
-  floor (do-not-nag contract). `scorecard_url` / `badge_url` are populated whenever a slug exists, even below the floor;
-  `convention_url` always points at `https://anc.dev/badge`. Schema `0.5` addition. The text-mode hint (`--output text`)
-  prints the same embed snippet only when eligible; below-floor runs print nothing badge-related.
+  derivation from the live run. `score_pct` is the credit-weighted score defined in the spec's `principles/scoring.md`,
+  over behavioral-layer rows only: `round(100 × Σ w·credit / Σ w)`, with credit 1 for `pass`, 0.5 for `warn`, and 0 for
+  `fail` and `opt_out`; `n_a`, `skip`, and `error` are excluded. `eligible` is true iff `score_pct >= 70`
+  (`BADGE_ELIGIBILITY_FLOOR_PCT`) and a tool slug was derivable. `embed_markdown` is `null` below the floor (do-not-nag
+  contract). `scorecard_url` / `badge_url` are populated whenever a slug exists, even below the floor; `convention_url`
+  always points at `https://anc.dev/badge`. Schema `0.5` addition. The text-mode hint (`--output text`) prints the same
+  embed snippet only when eligible; below-floor runs print nothing badge-related.
 
 `--audit-profile` accepts exactly 4 values: `human-tui`, `file-traversal`, `posix-utility`, `diagnostic-only`. Unknown
 values exit 2 with a structured error. The full per-category mapping of suppressed audit IDs is committed to
@@ -277,21 +277,21 @@ constructs, and for the general "the project tests against the edition the proje
 ## Spec source (principles)
 
 The canonical specification of the 7 agent-readiness principles lives in
-[`brettdavies/agentnative`](https://github.com/brettdavies/agentnative), one file per principle under `principles/`. A
-snapshot is **vendored** into this crate at `src/principles/spec/`, and `build.rs` parses its frontmatter at build time
-to generate the `REQUIREMENTS` slice: IDs in the spec frontmatter are the contract this CLI audits against. There is no
-manual sync of requirement IDs; only the `Audit::covers()` declarations are hand-maintained.
+[`brettdavies/agentnative-site`](https://github.com/brettdavies/agentnative-site/tree/main/src/data/spec) under
+`src/data/spec/`, one file per principle under `principles/`, frozen at spec 0.8.0. A snapshot is **vendored** into this
+crate at `src/principles/spec/`, and `build.rs` parses its frontmatter at build time to generate the `REQUIREMENTS`
+slice: IDs in the spec frontmatter are the contract this CLI audits against. There is no manual sync of requirement IDs;
+only the `Audit::covers()` declarations are hand-maintained.
 
 The `anc` audits in `src/audits/` themselves are derived **manually** from each principle's prose. When a principle's
 spec adds, removes, or reworks a requirement, propagate to the relevant audit(s) deliberately.
 
-**Resync cadence:** rerun `scripts/sync-spec.sh` after every new `agentnative-spec` tag. The script queries the remote
-for the latest `v*` tag automatically and falls back to a local checkout (`$HOME/dev/agentnative-spec` by default) if
-the remote is unreachable. The resync is manual.
+**Resync:** `scripts/sync-spec.sh` with no arguments reads the site's latest release tag and falls back to a local site
+checkout (`$HOME/dev/agentnative-site` by default) if the remote is unreachable. The release checklist runs it and
+expects no diff. `scripts/SYNCS.md` lists every sync edge.
 
-For iteration workflow, pressure-test protocol, and per-file structure of the spec itself, see
-[`agentnative:principles/AGENTS.md`](https://github.com/brettdavies/agentnative/blob/main/principles/AGENTS.md). Read
-before proposing a new audit that stretches the existing `P<n>` coverage.
+The spec's iteration workflow, pressure-test protocol, and per-file structure are in `principles/AGENTS.md` of the
+spec's archive, `brettdavies/agentnative-spec-archive`.
 
 When an audit is added or revised, its code or doc comment should name the principle code (`P<n>`) it implements for
 traceability. Do not embed the principle text in the audit source.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.11 (generic)
+# Canonical version: 2026.12.14 (generic)
 #
 # Build the release branch: a clean descendant of main carrying dev's tree.
 #
@@ -55,10 +55,17 @@ set -euo pipefail
 . "$(dirname "$0")/_lib.sh"
 
 # A script re-vendored beside an older _lib.sh would die on the first argument
-# it refuses, with exit 127 where a usage error is 2.
+# it refuses, with exit 127 where a usage error is 2. --help reads this file
+# alone, so it answers even then.
 declare -F require_value usage_error >/dev/null || {
+  case " $* " in
+    *" -h "* | *" --help "*)
+      awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
+      exit 0
+      ;;
+  esac
   echo "scripts/release/_lib.sh is older than this script" >&2
-  echo "fix: refresh it from github-repo-setup's templates/scripts/release/_lib.sh" >&2
+  echo "fix: refresh it from github-repo-setup's copy: cp ~/.claude/skills/github-repo-setup/templates/scripts/release/_lib.sh scripts/release/_lib.sh" >&2
   exit 2
 }
 
@@ -85,17 +92,17 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --base)
-      require_value "$1" $#
+      require_value "$1" $# "${2-}"
       BASE="$2"
       shift 2
       ;;
     --head)
-      require_value "$1" $#
+      require_value "$1" $# "${2-}"
       HEAD_BRANCH="$2"
       shift 2
       ;;
     --branch)
-      require_value "$1" $#
+      require_value "$1" $# "${2-}"
       BRANCH="$2"
       shift 2
       ;;
@@ -301,17 +308,20 @@ if [[ -x "$SCRIPT_DIR/guarded-paths.sh" ]]; then
   GUARDED=$("$SCRIPT_DIR/guarded-paths.sh" 2>/dev/null || true)
 fi
 if [[ -z "$GUARDED" ]]; then
-  gate_fail "guarded-path list" "scripts/release/guarded-paths.sh resolved no pattern"
+  gate_fail "guarded-path list" "scripts/release/guarded-paths.sh resolved no pattern" \
+    "run scripts/release/guarded-paths.sh and fix what it reports, then rerun the cut"
   print_summary
   [[ -n "$DRY_RUN" ]] || print_recovery "the guarded-path list did not resolve"
   exit 2
 fi
 
+# Every listing is read NUL-delimited, so git quotes no name, then split into one
+# line per path, a newline inside a name becoming \001 (see guarded-paths.sh).
 if [[ -n "$DRY_RUN" ]]; then
   # Read the head branch's tree rather than the index, which dry-run never touched.
-  leaked=$(git ls-tree -r --name-only "origin/${HEAD_BRANCH}" | grep -E "$GUARDED" || true)
+  leaked=$(git ls-tree -r -z --name-only "origin/${HEAD_BRANCH}" | LC_ALL=C tr '\n\0' '\001\n' | LC_ALL=C grep -E "$GUARDED" || true)
 else
-  leaked=$(git ls-files | grep -E "$GUARDED" || true)
+  leaked=$(git ls-files -z | LC_ALL=C tr '\n\0' '\001\n' | LC_ALL=C grep -E "$GUARDED" || true)
 fi
 
 if [[ -n "$leaked" ]]; then
@@ -323,7 +333,7 @@ if [[ -n "$leaked" ]]; then
     # the base, and plain `git rm` refuses a path with staged changes. Nothing
     # is lost: the content is on the head branch and its remote, which is the
     # only place a guarded doc is supposed to live.
-    printf '%s\n' "$leaked" | tr '\n' '\0' | xargs -0 git rm -qf --
+    printf '%s\n' "$leaked" | LC_ALL=C tr '\n\001' '\0\n' | xargs -0 git --literal-pathspecs rm -qf --
   fi
   gate_pass "stripped $count guarded path(s) from the release tree"
 else
@@ -373,8 +383,8 @@ fi
 # This is the set a release branch legitimately edits, which is wider than
 # release.env's VERSION_CARRIERS (that one answers what drift.sh may ignore).
 VERSION_CARRIERS='^((.*/)?(Cargo\.toml|Cargo\.lock|package\.json|package-lock\.json|bun\.lock|pyproject\.toml|uv\.lock|VERSION|CHANGELOG\.md))$'
-unexpected=$(git diff --cached --name-only "origin/$HEAD_BRANCH" \
-  | grep -Ev "$GUARDED" | grep -Ev "$VERSION_CARRIERS" || true)
+unexpected=$(git diff --cached -z --name-only "origin/$HEAD_BRANCH" | LC_ALL=C tr '\n\0' '\001\n' \
+  | LC_ALL=C grep -Ev "$GUARDED" | LC_ALL=C grep -Ev "$VERSION_CARRIERS" || true)
 if [[ -n "$unexpected" ]]; then
   gate_fail "staged tree matches origin/$HEAD_BRANCH" \
     "unexpected delta:
@@ -388,7 +398,7 @@ fi
 # guard existed lists every one of them as a plain diff entry, and an
 # unfiltered grep reads that cleanup as a leak and aborts a correct release.
 # guard-main-docs itself only flags added and modified files.
-leak=$(git diff --cached --diff-filter=ACMR --name-only "origin/$BASE" | grep -E "$GUARDED" || true)
+leak=$(git diff --cached -z --diff-filter=ACMR --name-only "origin/$BASE" | LC_ALL=C tr '\n\0' '\001\n' | LC_ALL=C grep -E "$GUARDED" || true)
 if [[ -n "$leak" ]]; then
   gate_fail "no guarded path in the release tree" \
     "leaked:
@@ -402,8 +412,8 @@ fi
 # failed: each entry needs a human reason to ship or a place in extra_paths.
 # --no-renames, because rename detection reports a doc the head moved or
 # rewrote from one the base carries as R, and the A filter then drops it.
-added_docs=$(git diff --cached --no-renames --diff-filter=A --name-only "origin/$BASE" \
-  | grep -E '(^docs/|\.md$)' | grep -Ev "$GUARDED" || true)
+added_docs=$(git diff --cached -z --no-renames --diff-filter=A --name-only "origin/$BASE" | LC_ALL=C tr '\n\0' '\001\n' \
+  | LC_ALL=C grep -E '(^docs/|\.md$)' | LC_ALL=C grep -Ev "$GUARDED" || true)
 if [[ -n "$added_docs" ]]; then
   gate_skip "unguarded docs added to origin/$BASE" \
     "each needs a reason to ship, or registering in the workflow's extra_paths:

@@ -10,9 +10,9 @@ body:
         actual entry lands via a PR against [`src/principles/registry.rs`](../../src/principles/registry.rs)
         and the scoring pipeline generates the scorecard.
 
-        **Want to give feedback on the spec from grading experience?** Use the
-        [`grading-finding`](https://github.com/brettdavies/agentnative/issues/new?template=grading-finding.yml)
-        template in the spec repo instead — that's the pressure-test path for "the spec got it wrong here."
+        **Think a scorecard graded a tool wrong?** Use the
+        [`scoring-bug`](https://github.com/brettdavies/agentnative-cli/issues/new?template=scoring-bug.yml)
+        template instead.
   - type: input
     id: tool
     attributes:

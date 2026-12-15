@@ -949,12 +949,12 @@ mapping lives in `coverage/matrix.json` under `audit_profiles[]`. Agents should 
 `anc audit` and `anc web` return the same four codes, and every text report closes by naming the code it returns and
 what earned it.
 
-| Code | Meaning                                                 |
-| ---- | ------------------------------------------------------- |
-| 0    | Clean: no check warned or failed                        |
-| 1    | Warnings only: a check warned, and none failed          |
-| 2    | Failures present: a check failed, or a usage error      |
-| 3    | Could not check: a check errored, or none applied       |
+| Code | Meaning                                            |
+| ---- | -------------------------------------------------- |
+| 0    | Clean: no check warned or failed                   |
+| 1    | Warnings only: a check warned, and none failed     |
+| 2    | Failures present: a check failed, or a usage error |
+| 3    | Could not check: a check errored, or none applied  |
 
 On the web path, a status becomes a warning or a failure through the tier the check carries: a MUST miss fails, a
 SHOULD or MAY miss warns. On `anc audit`, each audit reports `fail` or `warn` itself; an audit that errored returns 3
@@ -1191,9 +1191,8 @@ cargo run -- audit .
 ```
 
 The full tier breakdown, pre-push hook contents, and commit-message conventions live in
-[`CONTRIBUTING.md`](./CONTRIBUTING.md). Cross-repo routing: principle-level discussion (MUST/SHOULD/MAY tier changes,
-new principles, applicability clauses) goes to the
-[spec repo](https://github.com/brettdavies/agentnative/issues/new/choose); site bugs (rendering, performance) to
+[`CONTRIBUTING.md`](./CONTRIBUTING.md). Cross-repo routing: the spec is frozen at 0.8.0 and takes no principle-level
+changes; site bugs (rendering, performance) go to
 [brettdavies/agentnative-site](https://github.com/brettdavies/agentnative-site/issues/new/choose).
 
 ## License

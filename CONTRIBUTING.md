@@ -1,9 +1,9 @@
 # Contributing to `agentnative-cli`
 
-`anc` is the reference linter for the [agent-native CLI spec](https://github.com/brettdavies/agentnative). This repo
-holds the Rust source, the scoring engine, the language auditors, and the registry. Principle-level discussion (the
-spec's MUST/SHOULD/MAY tiers, new principles, applicability clauses) belongs in the spec repo, not here. For
-visitor-facing cross-repo navigation, see [`anc.dev/contribute`](https://anc.dev/contribute).
+`anc` is the reference linter for the
+[agent-native CLI spec](https://github.com/brettdavies/agentnative-site/tree/main/src/data/spec). This repo holds the
+Rust source, the scoring engine, the language auditors, and the registry. For visitor-facing cross-repo navigation, see
+[`anc.dev/contribute`](https://anc.dev/contribute).
 
 ## Contribution tiers
 
@@ -16,10 +16,8 @@ because the linter is the implementation surface. Most improvements are concrete
 | **2. Proposal** | A new language auditor design, a scoring-engine rework, a new audience or audit profile, a registry expansion                                                                                                                                                             | Issue with the design before opening a PR; maintainer agreement is the gate                                                                                                                                                                                                                                                   | ~1-2 hrs |
 | **3. Code**     | Language auditor implementations, false-positive fixes, scoring-engine improvements, registry submissions ([`add-tool-to-registry`](https://github.com/brettdavies/agentnative-cli/issues/new?template=add-tool-to-registry.yml) template), platform / install-path fixes | PR against `dev` (per branch discipline)                                                                                                                                                                                                                                                                                      | Variable |
 
-For principle-level discussion (MUST/SHOULD/MAY tier changes, new principles, applicability-clause critiques), file a
-`pressure-test` issue in the
-[spec repo](https://github.com/brettdavies/agentnative/issues/new?template=pressure-test.yml). Those discussions don't
-belong here.
+The spec is frozen at 0.8.0 and takes no principle-level changes (MUST/SHOULD/MAY tier changes, new principles,
+applicability clauses), so no repo has an intake for them.
 
 **Response expectations:** Tier 1 and Tier 2 are welcome and get a substantive reply when time allows. Tier 3 PRs are
 reviewed when scope and time permit. A solo maintainer cannot promise merge windows; real PRs land.
@@ -94,14 +92,14 @@ template, which proposes the tool. After triage, the entry lands via a PR agains
 [`src/principles/registry.rs`](src/principles/registry.rs) and the scoring pipeline generates the scorecard. A direct PR
 is also welcome.
 
-The spec repo's [`grading-finding`](https://github.com/brettdavies/agentnative/issues/new?template=grading-finding.yml)
-template is a different path: that's for spec-feedback derived from scoring a real CLI (Tier 1/2 pressure-test variant),
-not for adding a tool to the registry.
+A scorecard that graded a tool wrong takes a different path: file it with this repo's
+[`scoring-bug`](https://github.com/brettdavies/agentnative-cli/issues/new?template=scoring-bug.yml) template, not as a
+registry submission.
 
 ## AI disclosure
 
-Inherits from the spec's AI disclosure policy. See
-[agentnative/CONTRIBUTING.md § AI disclosure policy](https://github.com/brettdavies/agentnative/blob/main/CONTRIBUTING.md#ai-disclosure-policy).
+Inherits from the spec's AI disclosure policy, in `CONTRIBUTING.md` § AI disclosure policy of the spec's archive,
+`brettdavies/agentnative-spec-archive`.
 
 ## Security
 
@@ -117,7 +115,8 @@ patent grant under §3 of the license. See [`LICENSE-MIT`](./LICENSE-MIT) and [`
 
 The full visitor-facing menu lives at [`anc.dev/contribute`](https://anc.dev/contribute). Per-repo intakes:
 
-- [Spec](https://github.com/brettdavies/agentnative): principle text, pressure-tests, versioning policy
+- [Spec](https://github.com/brettdavies/agentnative-site/tree/main/src/data/spec): principle text, frozen at 0.8.0, in
+  the site repo
 - This repo: the linter, the scoring engine, the registry
 - [Site](https://github.com/brettdavies/agentnative-site): anc.dev source, leaderboard renderer, live-scoring
 - [Skill package](https://anc.dev/skill): agent-facing package, install paths; its source lives in the site repo

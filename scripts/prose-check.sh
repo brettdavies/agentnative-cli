@@ -109,8 +109,9 @@ done
 #     full-scan mode's `find -not -name 'AGENTS.md'` which matches basename anywhere.
 #
 # Why some of the excluded paths are out of scope:
-#   - `src/principles/spec/`: vendored from agentnative-spec, which lints it in
-#     its own register; linting it here reports register that is wrong for the CLI.
+#   - `src/principles/spec/`: vendored from agentnative-site's src/data/spec/;
+#     it is spec text in the spec's own register, and linting it here reports
+#     register that is wrong for the CLI.
 #   - `docs/ideation/`: ideation drafts, excluded with the other planning docs.
 #   - `tests/fixtures/`: Rust integration-test fixtures, some of which carry
 #     deliberately malformed prose (perfect-rust/AGENTS.md and siblings).

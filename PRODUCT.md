@@ -16,7 +16,7 @@ The linter channel sits in a three-tier waterfall. Each tier owns a different co
    enforces the literal phrases on contributor PRs against `dev`. The pack is dev-only tooling and does not ship to
    `main`.
 3. **Implementation, `src/`.** The Rust source for `anc`. Behavioral audits executed against compiled binaries; the
-   principle registry codegen'd from `src/principles/spec/` (vendored from `agentnative-spec` via
+   principle registry codegen'd from `src/principles/spec/` (vendored from `agentnative-site`'s `src/data/spec/` via
    [`scripts/sync-spec.sh`](scripts/sync-spec.sh)).
 
 ## Channel: linter
@@ -102,9 +102,9 @@ The pattern in [`BRAND.md`](BRAND.md), specialized for the linter channel:
 
 ## Status
 
-This file is the linter channel's `PRODUCT.md`. The spec channel's equivalent at `agentnative-spec/PRODUCT.md` covers
-the RFC-2119 contract register; the site channel's at `agentnative-site/PRODUCT.md` covers visual-system decisions;
-cross-channel content lives in [`BRAND.md`](BRAND.md).
+This file is the linter channel's `PRODUCT.md`. The spec channel's equivalent at `agentnative-spec-archive/PRODUCT.md`
+covers the RFC-2119 contract register; the site channel's at `agentnative-site/PRODUCT.md` covers visual-system
+decisions; cross-channel content lives in [`BRAND.md`](BRAND.md).
 
 Coverage: markdown surfaces only (`README.md`, `RELEASES.md`, `CLAUDE.md`, `scripts/SYNCS.md`, this file). The
 high-leverage surface is not linted: clap `about=` / `help=` / `long_about=` literals, `eprintln!` / `anyhow::bail!`

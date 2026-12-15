@@ -49,7 +49,7 @@
     },
     "spec_version": {
       "type": "string",
-      "description": "agentnative-spec version this `anc` build was compiled against. Sourced at build time from `src/principles/spec/VERSION`. Reads `unknown` when the vendored VERSION file was missing at build time.",
+      "description": "Spec version this `anc` build was compiled against. Sourced at build time from `src/principles/spec/VERSION`. Reads `unknown` when the vendored VERSION file was missing at build time.",
       "examples": ["0.4.0"]
     },
     "tool": { "$ref": "#/$defs/ToolInfo" },
@@ -275,7 +275,7 @@
     },
     "BadgeInfo": {
       "type": "object",
-      "description": "Agent-native badge metadata derived from this run. `score_pct` is the credit-weighted leaderboard score defined in agentnative-spec `principles/scoring.md`, rounded to an integer percent: over the behavioral rows whose status is `pass`, `warn`, `fail`, or `opt_out`, a `pass` earns full credit, a `warn` half, and a `fail` or `opt_out` none. `n_a`, `skip`, and `error` rows and every source and project row are left out, and a run with no rows to score reads 0. `eligible` is `true` iff `score_pct >= 70` and a tool slug was derivable. `embed_markdown` is populated only when `eligible` (do-not-nag contract); `scorecard_url` / `badge_url` are populated whenever a slug exists so below-floor regressions shift color rather than 404.",
+      "description": "Agent-native badge metadata derived from this run. `score_pct` is the credit-weighted leaderboard score defined in the spec's `principles/scoring.md`, rounded to an integer percent: over the behavioral rows whose status is `pass`, `warn`, `fail`, or `opt_out`, a `pass` earns full credit, a `warn` half, and a `fail` or `opt_out` none. `n_a`, `skip`, and `error` rows and every source and project row are left out, and a run with no rows to score reads 0. `eligible` is `true` iff `score_pct >= 70` and a tool slug was derivable. `embed_markdown` is populated only when `eligible` (do-not-nag contract); `scorecard_url` / `badge_url` are populated whenever a slug exists so below-floor regressions shift color rather than 404.",
       "required": ["eligible", "score_pct", "embed_markdown", "scorecard_url", "badge_url", "convention_url"],
       "additionalProperties": false,
       "properties": {

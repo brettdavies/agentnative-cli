@@ -335,11 +335,11 @@ first red as a real advisory failure until the second attempt also fails.
 
 ## Spec-vendor pipeline
 
-The `agentnative-cli` repo vendors the spec via `scripts/sync-spec.sh` (preferred latest-tag fetch) and exposes the
-vendored content through codegen-derived structures (e.g., principle metadata in `crates/anc-core/src/principles`). The
-spec-fixture-drift CI workflow runs `--check` on every PR; pulling the latest content during the release flow catches
-any spec changes since `dev` was branched and avoids tagging a release with the codegen-derived host map one revision
-behind upstream.
+The `agentnative-cli` repo vendors the spec from `agentnative-site`'s `src/data/spec/` via `scripts/sync-spec.sh`, which
+reads the site's latest release tag by default, and `build.rs` generates the principle registry from the vendored files.
+No CI workflow checks the vendored copy. The release checklist does: `RELEASES-PREFLIGHT.md` asks that a sync with no
+arguments leaves no diff, so a tag never ships a vendored spec that differs from the one anc.dev serves, and the
+scorecard's `spec_version` names the spec its requirement IDs come from.
 
 The skill-fixture refresh (`scripts/sync-skill-fixture.sh`) is the analogous pipeline for skill metadata: the Rust map
 (`SkillHost` / `KNOWN_HOSTS` / `resolve_host`) regenerates from the JSON automatically on the next `cargo build`. No

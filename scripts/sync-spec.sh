@@ -52,14 +52,16 @@
 #
 # Exit codes: 0 vendored, 1 failed with the vendored tree unchanged, 2 usage.
 #
-# A file under src/principles/spec/ that the source no longer holds stays in
-# place, and `git status` shows it at commit time. The CLI-authored README.md
-# and .markdownlint-cli2.yaml there are never written.
+# The script never deletes a file: one under src/principles/spec/ that the
+# source no longer holds stays as it was, and `git status` does not show it.
+# The CLI-authored README.md and .markdownlint-cli2.yaml there are never
+# written.
 set -euo pipefail
 
 DEFAULT_REPO="brettdavies/agentnative-site"
 SPEC_REMOTE_URL="${SPEC_REMOTE_URL:-https://github.com/$DEFAULT_REPO.git}"
-SPEC_ROOT="${SPEC_ROOT:-$HOME/dev/agentnative-site}"
+SPEC_ROOT_DEFAULT="$HOME/dev/agentnative-site"
+SPEC_ROOT="${SPEC_ROOT:-$SPEC_ROOT_DEFAULT}"
 SPEC_REF_ENV="${SPEC_REF:-}"
 SPEC_REF="$SPEC_REF_ENV"
 SPEC_PREFIX="src/data/spec"
@@ -105,6 +107,7 @@ spec_repo="${spec_repo#*github.com[/:]}"
 spec_repo="${spec_repo%/}"
 if [[ -z "$spec_repo" || "$spec_repo" == "$SPEC_REMOTE_URL" || "$spec_repo" != */* ]]; then
   echo "error: could not parse owner/repo from SPEC_REMOTE_URL: $SPEC_REMOTE_URL" >&2
+  echo "fix: env -u SPEC_REMOTE_URL scripts/sync-spec.sh" >&2
   exit 1
 fi
 
@@ -115,6 +118,10 @@ if [[ -n "$SPEC_REF_ENV" ]]; then unset_env+=" -u SPEC_REF"; fi
 if [[ "$spec_repo" != "$DEFAULT_REPO" ]]; then unset_env+=" -u SPEC_REMOTE_URL"; fi
 rerun="scripts/sync-spec.sh"
 if [[ -n "$unset_env" ]]; then rerun="env$unset_env $rerun"; fi
+elsewhere=""
+if [[ "$spec_repo" != "$DEFAULT_REPO" ]]; then
+  elsewhere="; the spec lives in $DEFAULT_REPO under $SPEC_PREFIX/"
+fi
 
 stage="$(mktemp -d -t agentnative-spec-sync-XXXXXX)"
 cleanup() {
@@ -160,9 +167,15 @@ tag_note() {
   if [[ -n "$1" ]]; then echo "latest release tag $1"; else echo "no release tag found"; fi
 }
 
-no_version() {
-  fail "ref $ref of $1 carries no $SPEC_PREFIX/VERSION ($(tag_note "$latest")); nothing was written" \
-    "$rerun" "$rerun --ref dev"
+# fail_local <message> [<fix command>...]: a fallback failure. A SPEC_ROOT
+# that is not the default may be a stale export, so its reset leads the fixes.
+fail_local() {
+  local message="$1"
+  shift
+  if [[ "$SPEC_ROOT" != "$SPEC_ROOT_DEFAULT" ]]; then
+    fail "$message" "env$unset_env -u SPEC_ROOT scripts/sync-spec.sh" "$@"
+  fi
+  fail "$message" "$@"
 }
 
 # === Resolve the ref ====================================================
@@ -174,7 +187,7 @@ api_ok=false
 if [[ -z "$ref" ]]; then
   if latest="$(api_latest_tag)"; then
     if [[ -z "$latest" && -n "$unset_env" ]]; then
-      fail "no release tag on $spec_repo matches v<base>.<epoch>-g<sha7>" "$rerun" "$rerun --ref dev"
+      fail "no release tag on $spec_repo matches v<base>.<epoch>-g<sha7>$elsewhere" "$rerun" "$rerun --ref dev"
     elif [[ -z "$latest" ]]; then
       fail "no release tag on $spec_repo matches v<base>.<epoch>-g<sha7>" "$rerun --ref dev"
     fi
@@ -200,10 +213,11 @@ fi
 # written, and a transport failure on it still takes the local fallback.
 if $api_ok; then
   if ! api -H "Accept: application/vnd.github.raw" \
-    "repos/$spec_repo/contents/$SPEC_PREFIX/VERSION?ref=$ref" >"$files/VERSION"; then
+    "repos/$spec_repo/contents/$SPEC_PREFIX/VERSION?ref=$full_sha" >"$files/VERSION"; then
     if api_missing; then
       if [[ -z "$latest" ]]; then latest="$(api_latest_tag)" || latest=""; fi
-      no_version "$spec_repo"
+      fail "ref $ref of $spec_repo carries no $SPEC_PREFIX/VERSION ($(tag_note "$latest"))$elsewhere; nothing was written" \
+        "$rerun" "$rerun --ref dev"
     fi
     api_ok=false
   fi
@@ -213,24 +227,30 @@ fi
 if $api_ok; then
   source_label="github.com:$spec_repo via gh api"
 else
-  if [[ ! -d "$SPEC_ROOT/.git" ]]; then
-    fail "gh api failed ($(gh_line)) and SPEC_ROOT is not a git repository: $SPEC_ROOT" \
-      "gh auth status" "git clone https://github.com/$DEFAULT_REPO.git $(printf '%q' "$SPEC_ROOT")"
+  root_q="$(printf '%q' "$SPEC_ROOT")"
+  if [[ ! -e "$SPEC_ROOT/.git" && -e "$SPEC_ROOT" ]]; then
+    fail_local "gh api failed ($(gh_line)) and SPEC_ROOT is not a git checkout: $SPEC_ROOT" "gh auth status"
+  elif [[ ! -e "$SPEC_ROOT/.git" ]]; then
+    fail_local "gh api failed ($(gh_line)) and SPEC_ROOT does not exist: $SPEC_ROOT" \
+      "gh auth status" "git clone https://github.com/$DEFAULT_REPO.git $root_q"
   fi
   echo "warning: gh api failed ($(gh_line)); falling back to local $SPEC_ROOT" >&2
   ref="$SPEC_REF"
   latest="$(local_latest_tag)"
   if [[ -z "$ref" ]]; then
     if [[ -z "$latest" ]]; then
-      fail "no release tag in $SPEC_ROOT matches v<base>.<epoch>-g<sha7>" "git -C $SPEC_ROOT fetch --tags origin"
+      fail_local "no release tag in SPEC_ROOT $SPEC_ROOT matches v<base>.<epoch>-g<sha7>" \
+        "git -C $root_q fetch --tags origin"
     fi
     ref="$latest"
   fi
   if ! full_sha="$(git -C "$SPEC_ROOT" rev-parse --verify --quiet "$ref^{commit}")"; then
-    fail "ref $ref not found in $SPEC_ROOT ($(tag_note "$latest"))" "git -C $SPEC_ROOT fetch --tags origin"
+    fail_local "ref $ref not found in SPEC_ROOT $SPEC_ROOT ($(tag_note "$latest"))" \
+      "git -C $root_q fetch --tags origin"
   fi
-  if ! git -C "$SPEC_ROOT" show "$ref:$SPEC_PREFIX/VERSION" >"$files/VERSION" 2>/dev/null; then
-    no_version "$SPEC_ROOT"
+  if ! git -C "$SPEC_ROOT" show "$full_sha:$SPEC_PREFIX/VERSION" >"$files/VERSION" 2>/dev/null; then
+    fail_local "ref $ref of SPEC_ROOT $SPEC_ROOT carries no $SPEC_PREFIX/VERSION ($(tag_note "$latest")); nothing was written" \
+      "$rerun" "$rerun --ref dev"
   fi
   source_label="local $SPEC_ROOT"
 fi
@@ -239,6 +259,7 @@ echo "vendoring $ref (${full_sha:0:7}) from $source_label"
 
 # === Fetch the rest into the staging directory ==========================
 retry="scripts/sync-spec.sh"
+if [[ "$spec_repo" != "$DEFAULT_REPO" ]]; then retry="SPEC_REMOTE_URL=$(printf '%q' "$SPEC_REMOTE_URL") $retry"; fi
 if [[ -n "$SPEC_REF" ]]; then retry+=" --ref $(printf '%q' "$SPEC_REF")"; fi
 
 fetch_failed() {
@@ -250,19 +271,19 @@ fetch_failed() {
 fetch() {
   if $api_ok; then
     api -H "Accept: application/vnd.github.raw" \
-      "repos/$spec_repo/contents/$SPEC_PREFIX/$1?ref=$ref" >"$files/$1" \
+      "repos/$spec_repo/contents/$SPEC_PREFIX/$1?ref=$full_sha" >"$files/$1" \
       || fetch_failed "could not fetch $SPEC_PREFIX/$1 at $ref"
   else
-    git -C "$SPEC_ROOT" show "$ref:$SPEC_PREFIX/$1" >"$files/$1" \
+    git -C "$SPEC_ROOT" show "$full_sha:$SPEC_PREFIX/$1" >"$files/$1" \
       || fetch_failed "could not read $SPEC_PREFIX/$1 at $ref"
   fi
 }
 
 list_principles() {
   if $api_ok; then
-    api "repos/$spec_repo/contents/$SPEC_PREFIX/principles?ref=$ref" --jq '.[].name'
+    api "repos/$spec_repo/contents/$SPEC_PREFIX/principles?ref=$full_sha" --jq '.[].name'
   else
-    git -C "$SPEC_ROOT" ls-tree --name-only "$ref:$SPEC_PREFIX/principles"
+    git -C "$SPEC_ROOT" ls-tree --name-only "$full_sha:$SPEC_PREFIX/principles"
   fi
 }
 

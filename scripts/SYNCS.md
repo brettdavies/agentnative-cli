@@ -128,7 +128,7 @@ sequenceDiagram
 
 | Step                                             | Automation                                                    |
 | ------------------------------------------------ | ------------------------------------------------------------- |
-| spec → cli (`sync-spec.sh`)                      | manual; run after each new spec `v*` tag                      |
+| site spec → cli (`sync-spec.sh`)                 | manual; the release checklist runs it and expects no diff     |
 | site → cli (`sync-skill-fixture.sh`) update      | manual; CI enforces no-drift via `--check`                    |
 | site → cli (`sync-web-audit.sh`)                 | automatic: `web-audit-bump.yml` opens or updates one PR       |
 | cli → site (coverage matrix)                     | manual on the site side; CI enforces no-drift on the cli side |

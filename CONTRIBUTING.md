@@ -98,8 +98,18 @@ registry submission.
 
 ## AI disclosure
 
-Inherits from the spec's AI disclosure policy, in `CONTRIBUTING.md` § AI disclosure policy of the spec's archive,
-`brettdavies/agentnative-spec-archive`.
+All contributions require a one-sentence AI disclosure stating what was AI-written and what was human-written. This
+applies to:
+
+- Issue submissions (required field in all templates)
+- Pull requests
+- Follow-up comments on issues and PRs (if AI-assisted, add disclosure at the end)
+
+**Examples:**
+
+- "Entirely human-written."
+- "Evidence gathered by hand; proposed wording drafted with Claude and edited."
+- "Bug reproduction is human-observed; analysis section was AI-assisted."
 
 ## Security
 

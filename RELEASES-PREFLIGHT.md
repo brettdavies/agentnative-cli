@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.12.12 (generic) -->
+<!-- Canonical version: 2026.12.14 (generic) -->
 # Pre-release verification: `agentnative`
 
 Operational pre-flight checklist. Walk it before step 1 of
@@ -15,8 +15,8 @@ This checklist covers what CI structurally can't:
 - Real-world behavior against external CLIs (CI only dogfoods `anc` against itself).
 - Distribution paths that only exercise on real artifacts (cross-compile binaries, a skill install from anc.dev into a
   real destination, `cargo install` from a clean machine).
-- What `agentnative-site` needs to know about a release, and which `agentnative-spec` version the release vendors. The
-  site pins `anc` by release and catches up after it, so a release here never waits for the site.
+- What `agentnative-site` needs to know about a release, and which spec version the release vendors. The site pins `anc`
+  by release and catches up after it, so a release here never waits for the site.
 
 Post-tag verification (`release.yml` → homebrew-tap → `finalize-release.yml` → crates.io) lives in
 [`RELEASES-POSTFLIGHT.md`](./RELEASES-POSTFLIGHT.md). The tag push happens AFTER the release-branch cut and the
@@ -81,10 +81,10 @@ LAST_TAG=$(git tag --list 'v[0-9]*' --sort=-version:refname | head -n 1)
 SINCE=$(git log origin/dev --format='%H %s' \
   | grep -E -m1 "^[0-9a-f]+ chore\(release\): (sync dev after|backport) ${LAST_TAG//./\\.}( |$)" | cut -d' ' -f1)
 git log "$SINCE..origin/dev" --oneline                          # commits going out
-# An empty pattern matches every path, so each check that reads GUARDED stops on `: "${GUARDED:?}"` when it is empty.
+# An empty pattern matches every path, so each check that reads GUARDED stops on its `:?` guard when it is empty.
 GUARDED="$(scripts/release/guarded-paths.sh)"
-: "${GUARDED:?}" && git diff "$LAST_TAG" origin/dev --name-only \
-  | grep -Ev "$GUARDED"                                         # file-level scope: what ships
+: "${GUARDED:?scripts/release/guarded-paths.sh printed no pattern}" && git diff -z "$LAST_TAG" origin/dev --name-only \
+  | LC_ALL=C tr '\n\0' '\001\n' | LC_ALL=C grep -Ev "$GUARDED"      # file-level scope: what ships
 git diff "$LAST_TAG" origin/dev -- src/scorecard/               # JSON-shape surface
 git log "$SINCE..origin/dev" --grep '^[a-z]\+\(([^)]*)\)\?!:' --oneline   # Conventional-Commits breaking markers, scoped or not
 ```
@@ -180,10 +180,22 @@ against the previous release before tagging; `scripts/check-surface-bump.sh` hol
 - [ ] When `schema_version` changes, `agentnative-site` has the release's `### Breaking changes` before the tag. The
   site adds a schema version to its `SUPPORTED_SCHEMA_VERSIONS` before it moves its `anc` pin, so it catches up on its
   own schedule; the tag does not wait for it.
-- [ ] `agentnative-spec` `VERSION` matches `src/principles/spec/VERSION`. If you bumped one without the other, the
-  `spec_version` field in the scorecard lies.
+- [ ] `scripts/sync-spec.sh` with no arguments leaves no diff: `git status --short src/principles/spec/` prints nothing
+  after it. A diff means the vendored spec differs from the one at the site's latest release tag, and the scorecard's
+  `spec_version` would not name the spec anc.dev serves.
 - [ ] The record at `https://anc.dev/skill.json` resolves, and the archive URL it names downloads. Every destination in
   `src/skill_install/skill.json` matches the record's site copy (`scripts/sync-skill-fixture.sh --check`).
+- [ ] No web-audit bump is waiting. `web-audit-bump.yml` opens a PR from `bot/web-audit-bump` whenever
+  agentnative-site's `dev` head changes a vendored input; merge it to `dev` before the cut. On `dev`, this prints what a
+  bump would take right now, or `nothing to bump`, without opening anything:
+
+  ```bash
+  bash scripts/web-audit-bump.sh --dry-run
+  ```
+
+  It compares the vendored paths and the divergence ledger with `HEAD`, so on the staged release branch, where `HEAD` is
+  `main`, it refuses whenever `dev` has changed either since the last release, and its `fix:` line would take that
+  change out of the release.
 
 The release binary from `cargo build --release` answers `emit web-checks` for the parity gate; a
 `--no-default-features` binary cannot.
@@ -269,9 +281,10 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
   resolve per `RELEASES.md` § Cherry-pick conflicts on guarded paths.
 
   ```bash
-  # An empty pattern matches every path, so each check that reads GUARDED stops on `: "${GUARDED:?}"` when it is empty.
+  # An empty pattern matches every path, so each check that reads GUARDED stops on its `:?` guard when it is empty.
   GUARDED="$(scripts/release/guarded-paths.sh)"
-  : "${GUARDED:?}" && git diff origin/main..HEAD --diff-filter=ACMR --name-only | grep -E "$GUARDED" && echo "LEAKED: reset and redo" || echo "(clean)"
+  : "${GUARDED:?scripts/release/guarded-paths.sh printed no pattern}" && git diff -z origin/main..HEAD --diff-filter=ACMR --name-only \
+    | LC_ALL=C tr '\n\0' '\001\n' | LC_ALL=C grep -E "$GUARDED" && echo "LEAKED: reset and redo" || echo "(clean)"
   ```
 
 - [ ] **Every doc this release adds to `main` is meant to ship.** The leak check is blind to a category nobody
@@ -281,7 +294,8 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
   and the `A` filter would drop it.
 
   ```bash
-  : "${GUARDED:?}" && git diff --no-renames origin/main..HEAD --diff-filter=A --name-only | grep -E '(^docs/|\.md$)' | grep -Ev "$GUARDED"
+  : "${GUARDED:?scripts/release/guarded-paths.sh printed no pattern}" && git diff -z --no-renames origin/main..HEAD --diff-filter=A --name-only \
+    | LC_ALL=C tr '\n\0' '\001\n' | LC_ALL=C grep -E '(^docs/|\.md$)' | LC_ALL=C grep -Ev "$GUARDED"
   ```
 
 - [ ] `CHANGELOG.md` versioned section has no `[Unreleased]` placeholder and matches the bumped version.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.12 (generic)
+# Canonical version: 2026.12.14 (generic)
 #
 # Emits one ERE matching every path that must never reach `main`, for `grep -E`.
 #
@@ -21,9 +21,17 @@
 #
 # Usage:
 #   GUARDED="$(scripts/release/guarded-paths.sh)"
-#   : "${GUARDED:?}" && git diff origin/main..HEAD --name-only | grep -E "$GUARDED"
+#   : "${GUARDED:?}" && git diff -z origin/main..HEAD --name-only |
+#     LC_ALL=C tr '\n\0' '\001\n' | LC_ALL=C grep -E "$GUARDED"
 #
-# Exit 1 when nothing resolves, so a missing workflow cannot pass as "clean".
+# The listing is NUL-delimited, since git otherwise quotes a name holding a
+# non-ASCII byte, a double quote, or a backslash, and the pattern misses it. tr
+# makes one line per path, turning a newline inside a name into \001 so grep
+# still sees the whole name; grep's own -z flag is not the same on every Mac. A
+# name holding a literal \001 does not survive the swap back, so the cut stops on it.
+#
+# Exit 1 when nothing resolves, so a missing workflow cannot pass as "clean", and
+# on an extra_paths entry of wildcards alone, which would guard unrelated paths.
 
 if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
   for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do
@@ -104,6 +112,11 @@ while IFS= read -r path; do
   path="${path#"${path%%[![:space:]]*}"}"
   path="${path%"${path##*[![:space:]]}"}"
   [[ -n "$path" ]] || continue
+  if [[ "$path" =~ ^[*?/]+$ ]]; then
+    echo "guarded-paths: extra_paths entry '$path' is wildcards alone, so it guards unrelated paths" >&2
+    echo "fix: name the file or directory to guard in $WORKFLOW" >&2
+    exit 1
+  fi
   # `extra_paths` may repeat a path the reusable's base already covers.
   [[ -n "${seen[$path]:-}" ]] && continue
   seen[$path]=1

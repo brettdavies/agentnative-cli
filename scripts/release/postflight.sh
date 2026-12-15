@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.12 (generic)
+# Canonical version: 2026.12.14 (generic)
 #
 # Verify the vX.Y.Z tag's downstream pipeline landed cleanly. Also reusable
 # for verifying a deployed env (staging or prod) when the project ships
@@ -85,9 +85,17 @@ RELEASE_TAKES_ACCESS_TOKEN=1
 # A hand-merged skeleton can outpace a vendored library: delegate_to_subscript in
 # an older one reads a flag as the script's path and reports nothing, which passes,
 # and one without take_access_token leaves the Access token in the environment.
+# --help reads this file alone, so it answers even then.
 declare -F take_access_token surface_reachable usage_error require_value >/dev/null || {
+  case " $* " in
+    *" -h "* | *" --help "*)
+      unset CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET
+      awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
+      exit 0
+      ;;
+  esac
   echo "scripts/release/_lib.sh is older than this script" >&2
-  echo "fix: refresh it from github-repo-setup's templates/scripts/release/_lib.sh" >&2
+  echo "fix: refresh it from github-repo-setup's copy: cp ~/.claude/skills/github-repo-setup/templates/scripts/release/_lib.sh scripts/release/_lib.sh" >&2
   exit 2
 }
 
@@ -116,37 +124,37 @@ usage() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --env)
-      require_value "$1" $#
+      require_value "$1" $# "${2-}"
       ENV="$2"
       shift 2
       ;;
     --repo)
-      require_value "$1" $#
+      require_value "$1" $# "${2-}"
       REPO="$2"
       shift 2
       ;;
     --tap-repo)
-      require_value "$1" $#
+      require_value "$1" $# "${2-}"
       TAP_REPO="$2"
       shift 2
       ;;
     --tag)
-      require_value "$1" $#
+      require_value "$1" $# "${2-}"
       TAG="$2"
       shift 2
       ;;
     --crate)
-      require_value "$1" $#
+      require_value "$1" $# "${2-}"
       CRATE="$2"
       shift 2
       ;;
     --staging-url)
-      require_value "$1" $#
+      require_value "$1" $# "${2-}"
       STAGING_URL="$2"
       shift 2
       ;;
     --prod-url)
-      require_value "$1" $#
+      require_value "$1" $# "${2-}"
       PROD_URL="$2"
       shift 2
       ;;
@@ -826,11 +834,12 @@ gate_surface_smoke() {
   if ! repo_declares_surface && skip_unvendored "$surface_script"; then
     return
   fi
-  header "Surface smoke (delegated to surface-smoke.sh against $ENV)"
   if ! repo_declares_surface && [[ ! -e "$surface_script" && ! -L "$surface_script" ]]; then
-    gate_fail "surface-smoke" "the repo declares no deployed URL and ships no surface-smoke.sh, so this gate never ran" "vendor surface-smoke.sh and set $(printf '%s' "$ENV" | tr '[:lower:]' '[:upper:]')_URL_DEFAULT in scripts/release/release.env, or run all, which skips it"
+    header "Surface smoke ($ENV)"
+    gate_fail "surface-smoke" "the repo declares no deployed URL and ships no surface-smoke.sh, so this gate never ran" "vendor surface-smoke.sh and set $(printf '%s' "$ENV" | tr '[:lower:]' '[:upper:]')_URL_DEFAULT in scripts/release/release.env, or run all, which skips it: $0 --env $ENV all"
     return
   fi
+  header "Surface smoke (delegated to surface-smoke.sh against $ENV)"
   subscript_runnable "$surface_script" || return 0
   if [[ -z "$url" ]]; then
     skip_or_fail "surface-smoke" "no URL configured for env=$ENV" "pass the URL for this env (--env staging with --staging-url, or --prod-url), or set STAGING_URL_DEFAULT or PROD_URL_DEFAULT in scripts/release/release.env"

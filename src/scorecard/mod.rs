@@ -49,8 +49,8 @@ pub const SCHEMA_VERSION: &str = "0.10";
 /// percent. A score that meets or exceeds this floor qualifies a tool to
 /// embed the badge.
 ///
-/// Authority is the spec's scoring contract (`agentnative-spec`
-/// `principles/scoring.md`): the floor is deliberately low so the badge
+/// Authority is the spec's scoring contract (vendored at
+/// `src/principles/spec/principles/scoring.md`): the floor is deliberately low so the badge
 /// can spread the standard, with exclusivity carried by the cohort bands
 /// the site renders rather than by a high gate. A tool below the floor
 /// still gets a rendered scorecard and badge SVG; only the README embed
@@ -106,7 +106,7 @@ pub struct Scorecard {
     /// Reserved for `anc` v0.1.3; emitted as `null` in v0.1.1 / v0.1.2.
     /// Pre-launch additive (schema `0.2`).
     pub audit_profile: Option<String>,
-    /// agentnative-spec version this CLI was built against. Sourced at build
+    /// Spec version this CLI was built against. Sourced at build
     /// time from `src/principles/spec/VERSION` by `build.rs`. Reads
     /// `"unknown"` if the vendored VERSION file was missing at build time
     /// (build still succeeds; warning emitted). Pre-launch additive
@@ -133,7 +133,7 @@ pub struct Scorecard {
 /// Agent-native badge metadata derived from the current run.
 ///
 /// `score_pct` is the credit-weighted leaderboard score defined in
-/// `agentnative-spec` `principles/scoring.md`, computed by `score_pct`
+/// the spec's `principles/scoring.md`, computed by `score_pct`
 /// over behavioral-layer rows only. When the denominator set is empty (no
 /// scoring data — e.g., `--principle 99` filters every audit out) the
 /// score is reported as `0` and `eligible` is `false`.
@@ -210,7 +210,7 @@ pub fn compute_badge(results: &[AuditResult], tool_name: &str) -> BadgeInfo {
 }
 
 /// Per-tier weights for the leaderboard formula, published **flat** per
-/// `agentnative-spec` `principles/scoring.md` (`w(must) = w(should) =
+/// the spec's `principles/scoring.md` (`w(must) = w(should) =
 /// w(may) = 1`): every behavioral audit counts the same regardless of its
 /// RFC-2119 tier. The weights are a tunable parameter, not a constant baked
 /// into the formula — a future non-flat re-tune (e.g. weighting MUST
@@ -249,7 +249,7 @@ fn status_credit(status: &AuditStatus) -> Option<f64> {
     }
 }
 
-/// Compute the rounded integer leaderboard score defined in `agentnative-spec`
+/// Compute the rounded integer leaderboard score defined in the spec's
 /// `principles/scoring.md`.
 ///
 /// The score reflects **shipped-binary behavior only**: solely
@@ -2387,7 +2387,7 @@ mod tests {
 
     #[test]
     fn score_pct_matches_scoring_md_worked_example() {
-        // The worked example in agentnative-spec principles/scoring.md:
+        // The worked example in the spec's principles/scoring.md:
         // 20 pass, 7 warn, 0 fail, 1 opt_out, 1 n_a, 14 skip.
         // D = 20 + 7 + 0 + 1 = 28 rows; numerator = 20 + 7×0.5 = 23.5;
         // round(100 × 23.5 / 28) = 84 → Strong band.

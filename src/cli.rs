@@ -24,17 +24,40 @@ a directory named web needs `anc ./web`."
     };
 }
 
-#[derive(Parser)]
-#[command(name = "anc", version, about = "The agent-native CLI linter")]
-#[command(arg_required_else_help = true)]
-#[command(
-    long_about = "The agent-native CLI linter — audits a CLI tool against the agent-readiness spec.
-
-Runs three layers of audits against a target: behavioral (spawn the binary and inspect output), source (ast-grep over Rust/Python files), and project (manifest, completions, bundle presence). The result is a scorecard you can read interactively (text mode) or pipe into another tool (`--output json`).
-
-Default output format is text; color and progress affordances auto-detect the TTY and disappear when stdout is piped or redirected (NO_COLOR-compatible). Use `--verbose` / `-v` to escalate diagnostic detail when debugging unexpected results.
+/// The `long_about` paragraphs both builds share. A macro so their `concat!`
+/// can take it.
+macro_rules! long_about_tail {
+    () => {
+        "Default output format is text; color and progress affordances auto-detect the TTY and disappear when stdout is piped or redirected (NO_COLOR-compatible). Use `--verbose` / `-v` to escalate diagnostic detail when debugging unexpected results.
 
 Input model: targets are passed as positional path arguments or via `--command <name>`. Stdin is not consumed; `-` is reserved and behaves like a literal filename rather than a stdin sentinel."
+    };
+}
+
+#[derive(Parser)]
+#[command(name = "anc", version)]
+#[command(arg_required_else_help = true)]
+#[cfg_attr(
+    feature = "web",
+    command(
+        about = "Audits websites and CLIs for AI agent readiness",
+        long_about = concat!("Audits websites and CLIs for AI agent readiness, from your own machine.
+
+`anc audit` runs three layers of audits against a CLI: behavioral (spawn the binary and inspect output), source (ast-grep over Rust/Python files), and project (manifest, completions, bundle presence). `anc web` runs the anc.dev web-audit checks against a site. Each result is a scorecard you can read interactively (text mode) or pipe into another tool (`--output json`).
+
+", long_about_tail!())
+    )
+)]
+#[cfg_attr(
+    not(feature = "web"),
+    command(
+        about = "Audits CLIs for AI agent readiness",
+        long_about = concat!("Audits CLIs for AI agent readiness, from your own machine.
+
+`anc audit` runs three layers of audits against a CLI: behavioral (spawn the binary and inspect output), source (ast-grep over Rust/Python files), and project (manifest, completions, bundle presence). Each result is a scorecard you can read interactively (text mode) or pipe into another tool (`--output json`).
+
+", long_about_tail!())
+    )
 )]
 #[cfg_attr(
     feature = "web",

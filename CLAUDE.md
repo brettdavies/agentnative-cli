@@ -1,6 +1,6 @@
 # agentnative
 
-The agent-native CLI linter. Audits whether CLI tools follow 7 agent-readiness principles.
+`anc` audits websites and CLIs for AI agent readiness, grading CLIs against the 8 agent-native principles.
 
 ## Architecture
 

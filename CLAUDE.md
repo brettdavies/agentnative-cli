@@ -1,6 +1,6 @@
 # agentnative
 
-`anc` audits websites and CLIs for agent readiness, grading CLIs against the 8 agent-native principles.
+`anc` audits websites and CLIs for AI agent readiness, grading CLIs against the 8 agent-native principles.
 
 ## Architecture
 

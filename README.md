@@ -1191,7 +1191,7 @@ cargo run -- audit .
 
 The full tier breakdown, pre-push hook contents, and commit-message conventions live in
 [`CONTRIBUTING.md`](./CONTRIBUTING.md). Cross-repo routing: anc.dev, website audits, tool proposals, the skill package,
-and spec questions and error reports go to
+and questions and error reports about the spec go to
 [brettdavies/agentnative-site](https://github.com/brettdavies/agentnative-site/issues/new/choose). A check that graded a
 CLI tool wrong stays here, including on a scorecard at `anc.dev/score/<tool>`. The spec is frozen at 0.8.0 and takes no
 principle-level changes.

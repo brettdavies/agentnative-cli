@@ -51,7 +51,7 @@ body:
 
         1. **Search first.** Run `gh search issues --repo brettdavies/agentnative-cli "<keywords>"` to check for duplicates.
         2. **AI disclosure is required.** Fill the field above honestly.
-        3. **CLI grading findings only.** anc.dev, website audits, the skill package, spec questions, and tool proposals go to [brettdavies/agentnative-site](https://github.com/brettdavies/agentnative-site/issues/new/choose). A wrong website-check verdict goes there even when it came from `anc web`; a crash, flag, or output bug in `anc web` stays in this repo.
+        3. **CLI grading findings only.** A check that graded a CLI tool wrong belongs here, including on a scorecard at `anc.dev/score/<tool>`. anc.dev, website audits, the skill package, spec questions and error reports, and tool proposals go to [brettdavies/agentnative-site](https://github.com/brettdavies/agentnative-site/issues/new/choose). A wrong website-check verdict goes there even when it came from `anc web` or shows at `anc.dev/score/<host>`; a crash, flag, or output bug in `anc web` stays in this repo (Scoring bug template).
         4. See [CONTRIBUTING.md](https://github.com/brettdavies/agentnative-cli/blob/main/CONTRIBUTING.md) for full guidelines.
         </details>
     validations:

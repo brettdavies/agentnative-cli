@@ -1,8 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: "Site bugs (rendering, performance, deployment)"
+  - name: "anc.dev, website audits, leaderboard, skill package, and spec"
     url: "https://github.com/brettdavies/agentnative-site/issues/new/choose"
-    about: "For bugs on anc.dev, file on the site repo."
-  - name: "Skill package issues (package content, install paths, host runtimes)"
-    url: "https://github.com/brettdavies/agentnative-site/issues/new/choose"
-    about: "For bugs or proposals about the hosted agent-facing skill package, file on the site repo."
+    about: "For anc.dev, website audits, adding a tool to the leaderboard, the skill package, and the spec (frozen at 0.8.0), file on the site repo. A wrong website-check verdict goes there whether it came from anc.dev or anc web. A crash, flag, or output bug in anc web is filed here."

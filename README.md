@@ -1173,11 +1173,10 @@ and how. Each scorecard conforms to the JSON Schema emitted by `anc emit schema`
 
 Three shapes of contribution, in order of cost:
 
-1. **Signal** (false-positive report, scoring bug, feature request, registry submission): file an issue with the
-   matching template at
+1. **Signal** (false-positive report, scoring bug, feature request): file an issue with the matching template at
 [github.com/brettdavies/agentnative-cli/issues/new/choose](https://github.com/brettdavies/agentnative-cli/issues/new/choose).
-2. **Proposal** (new language auditor, scoring-engine rework, registry expansion): open a design issue first; the
-   maintainer signs off before code lands.
+2. **Proposal** (new language auditor, scoring-engine rework): open a design issue first; the maintainer signs off
+   before code lands.
 3. **Code**: PR against `dev` (per branch discipline).
 
 Local setup:
@@ -1191,9 +1190,10 @@ cargo run -- audit .
 ```
 
 The full tier breakdown, pre-push hook contents, and commit-message conventions live in
-[`CONTRIBUTING.md`](./CONTRIBUTING.md). Cross-repo routing: the spec is frozen at 0.8.0 and takes no principle-level
-changes; site bugs (rendering, performance) go to
-[brettdavies/agentnative-site](https://github.com/brettdavies/agentnative-site/issues/new/choose).
+[`CONTRIBUTING.md`](./CONTRIBUTING.md). Cross-repo routing: anc.dev, website audits, tool proposals, the skill package,
+and spec questions go to
+[brettdavies/agentnative-site](https://github.com/brettdavies/agentnative-site/issues/new/choose); the spec is frozen at
+0.8.0 and takes no principle-level changes.
 
 ## License
 

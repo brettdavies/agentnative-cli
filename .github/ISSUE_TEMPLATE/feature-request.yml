@@ -37,7 +37,7 @@ body:
 
         1. **Search first.** Run `gh search issues --repo brettdavies/agentnative-cli "<keywords>"` to check for duplicates.
         2. **AI disclosure is required.** Fill the field above honestly.
-        3. **Auditor features only.** The spec is frozen at 0.8.0 and takes no changes.
+        3. **CLI features only.** The spec is frozen at 0.8.0 and takes no changes. anc.dev, website-audit checks, the skill package, spec questions, and tool proposals go to [brettdavies/agentnative-site](https://github.com/brettdavies/agentnative-site/issues/new/choose).
         4. See [CONTRIBUTING.md](https://github.com/brettdavies/agentnative-cli/blob/main/CONTRIBUTING.md) for full guidelines.
         </details>
     validations:

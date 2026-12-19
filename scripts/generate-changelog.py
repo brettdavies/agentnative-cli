@@ -1,5 +1,5 @@
 #!/usr/bin/env -S PYTHONDONTWRITEBYTECODE=1 uv run --script
-# Canonical version: 2026.12.14 (generic)
+# Canonical version: 2026.12.18 (generic)
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -17,7 +17,8 @@ Usage:
     generate-changelog.py --bump [--crate NAME] [--tag TAG] [repo-path]
 
 Options:
-    --tag vX.Y.Z   Override version tag (default: extracted from branch name).
+    --tag vX.Y.Z   Override version tag (default: the version the release branch's
+                   name carries, as "Version detection" below describes).
     --print-tag    Print the resolved version tag and exit (no git-cliff run).
     --from-dev-prs Build the version section from the PRs merged into the
                    integration branch that no earlier release carried, instead
@@ -69,9 +70,11 @@ Options:
 --check, --audit-sections, --bump, --print-tag and --from-dev-prs each name a
 mode, so a run takes at most one of them.
 
-Version detection: the branch name must match release/vN.N.N (with optional
-suffix like release/v1.0.5-ci-migration). Pass --tag when not on a release
-branch.
+Version detection: the branch name carries the version. release/vN.N.N gives
+vN.N.N, and a suffix such as release/v1.0.5-ci-migration names the branch, not
+the version. A site's release/v<base>.<epoch>-g<sha7> gives the whole stamp.
+release/YYYY.MM.DD (optionally .N) gives the bare date, for a repo that tags
+without a v. Pass --tag on any other branch.
 
 Pipeline:
     1. git-cliff emits a versioned section from commits since the last tag
@@ -92,8 +95,6 @@ from __future__ import annotations
 
 import argparse
 import difflib
-from datetime import datetime, timezone
-from fnmatch import fnmatch
 import json
 import os
 import re
@@ -103,7 +104,10 @@ import sys
 import tempfile
 import tomllib
 import traceback
+from datetime import datetime, timezone
+from fnmatch import fnmatch
 from pathlib import Path
+from typing import NoReturn, cast
 
 # The six headings of references/versioning.md in github-repo-setup, emitted in
 # this order; any other `###` heading a PR body uses follows them. "Breaking
@@ -125,13 +129,13 @@ MINOR_HEADINGS = {"Added", "Deprecated"}
 BREAKING_BUMPS = ("major", "minor")
 
 
-def fail(msg: str) -> None:
+def fail(msg: str) -> NoReturn:
     print(f"error: {msg}", file=sys.stderr)
     sys.exit(1)
 
 
 def run(cmd: list[str], **kw) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, text=True, capture_output=True, **kw)
+    return subprocess.run(cmd, text=True, capture_output=True, check=False, **kw)
 
 
 def have(cmd: str) -> bool:
@@ -255,7 +259,7 @@ def run_git_cliff(
         args += ["--prepend", str(changelog)]
     else:
         args += ["-o", str(changelog)]
-    if subprocess.run(args).returncode != 0:
+    if subprocess.run(args, check=False).returncode != 0:
         sys.exit(1)
     if scope:
         # cliff.toml's body strips only a bare leading `v`, so a member's tag
@@ -325,9 +329,12 @@ def pr_touches_member(
     if paths is None:
         proc = run(
             [
-                "gh", "api", "--paginate",
+                "gh",
+                "api",
+                "--paginate",
                 f"repos/{owner}/{repo}/pulls/{num}/files",
-                "--jq", ".[].filename",
+                "--jq",
+                ".[].filename",
             ],
             timeout=60,
         )
@@ -416,14 +423,14 @@ def prefetch_prs(owner: str, repo: str, numbers: list[int]) -> None:
     for start in range(0, len(pending), 50):
         chunk = pending[start : start + 50]
         aliases = "\n".join(
-            f'  p{n}: pullRequest(number: {n}) {{ number title body '
-            f'author {{ login }} '
-            f'files(first: 100) {{ nodes {{ path }} pageInfo {{ hasNextPage }} }} }}'
+            f"  p{n}: pullRequest(number: {n}) {{ number title body "
+            f"author {{ login }} "
+            f"files(first: 100) {{ nodes {{ path }} pageInfo {{ hasNextPage }} }} }}"
             for n in chunk
         )
         query = (
             f'query {{ repository(owner: "{owner}", name: "{repo}") {{\n'
-            f'{aliases}\n}} }}'
+            f"{aliases}\n}} }}"
         )
         proc = run(["gh", "api", "graphql", "-f", f"query={query}"], timeout=120)
         if proc.returncode != 0:
@@ -510,7 +517,7 @@ def extract_changelog_sections(
     fence: str | None = None
     for line in content.split("\n"):
         if fence is not None:
-            sections[current][-1] += "\n" + line
+            sections[cast("str", current)][-1] += "\n" + line
             if line.strip().startswith(fence):
                 fence = None
             continue
@@ -672,7 +679,7 @@ def version_from_tag(tag: str, prefix: str = "") -> str:
     """
     if prefix and tag.startswith(prefix):
         return tag[len(prefix) :]
-    return tag[1:] if tag.startswith("v") else tag
+    return tag.removeprefix("v")
 
 
 def resolve_version_tag(version: str, prefix: str = "") -> str | None:
@@ -737,13 +744,20 @@ def dev_release_anchor(base: str, prev_tag: str | None) -> str | None:
         sha, _, subject = line.partition(" ")
         if backport.match(subject):
             return sha
-    commit = run(["git", "rev-parse", "--verify", "--quiet", f"{prev_tag}^{{commit}}"]).stdout.strip()
+    commit = run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{prev_tag}^{{commit}}"]
+    ).stdout.strip()
     if not commit:
         return None
-    if run(["git", "merge-base", "--is-ancestor", commit, f"origin/{base}"]).returncode == 0:
+    if (
+        run(["git", "merge-base", "--is-ancestor", commit, f"origin/{base}"]).returncode
+        == 0
+    ):
         return prev_tag
     when = run(["git", "log", "-1", "--format=%cI", commit]).stdout.strip()
-    bound = run(["git", "rev-list", "-1", f"--before={when}", f"origin/{base}"]).stdout.strip()
+    bound = run(
+        ["git", "rev-list", "-1", f"--before={when}", f"origin/{base}"]
+    ).stdout.strip()
     if bound:
         print(
             f"no `sync dev after {prev_tag}` backport on {base}; "
@@ -873,7 +887,9 @@ def release_line(tag: str) -> str:
 def listed_before(content: str, version: str | None) -> set[int]:
     """PR numbers a changelog lists outside VERSION's section: what earlier releases carried."""
     this_section = extract_version_section(content, version) if version else ""
-    return set(pr_numbers_from_section(content)) - set(pr_numbers_from_section(this_section))
+    return set(pr_numbers_from_section(content)) - set(
+        pr_numbers_from_section(this_section)
+    )
 
 
 def unreleased_pr_numbers(
@@ -886,7 +902,9 @@ def unreleased_pr_numbers(
     if prev_tag:
         previous = extract_version_section(content, version_from_tag(prev_tag, prefix))
         cited = set(pr_numbers_from_section(previous))
-    numbers = carried_over_pr_numbers(base, prev_tag, cited) + merged_pr_numbers(base, prev_tag)
+    numbers = carried_over_pr_numbers(base, prev_tag, cited) + merged_pr_numbers(
+        base, prev_tag
+    )
     listed = listed_before(content, version)
     return sorted({n for n in numbers if n not in listed})
 
@@ -904,11 +922,11 @@ def seed_version_section(changelog: Path, version: str) -> None:
     # UTC, because cliff.toml renders its own header from `{{ timestamp | date() }}`
     # in UTC. A local date here makes the two generation modes stamp different days
     # for one release whenever the operator's offset crosses midnight.
-    stamp = datetime.now(timezone.utc).date().isoformat()
+    stamp = datetime.now(timezone.utc).date().isoformat()  # noqa: UP017 -- check-surface-bump.sh imports this file on Python 3.10
     section = f"## [{version}] - {stamp}\n\n"
     first = re.search(r"^## \[", content, re.MULTILINE)
     if first:
-        content = content[: first.start()] + section + content[first.start():]
+        content = content[: first.start()] + section + content[first.start() :]
     else:
         content = content.rstrip("\n") + "\n\n" + section
     changelog.write_text(content)
@@ -958,9 +976,7 @@ def rewrite_version_section(
                 f"{prev_tag}...{tag})\n"
             )
 
-    section_re = re.compile(
-        rf"## \[{re.escape(version)}\].*?(?=\n## \[|\Z)", re.DOTALL
-    )
+    section_re = re.compile(rf"## \[{re.escape(version)}\].*?(?=\n## \[|\Z)", re.DOTALL)
     new_content = section_re.sub(new_section.rstrip() + "\n", content, count=1)
     changelog.write_text(new_content)
 
@@ -1115,12 +1131,16 @@ def audit_sections_mode(
     for num in pr_nums:
         pr = fetch_pr(owner, repo_name, num)
         if not pr:
-            findings.append(f"#{num}: GitHub did not return it, so its section is unchecked")
+            findings.append(
+                f"#{num}: GitHub did not return it, so its section is unchecked"
+            )
             continue
         title = (pr.get("title") or "").strip()
         kind, _ = classify_body(pr.get("body") or "", title, heading)
         if kind == "title":
-            findings.append(f"#{num} {title}: no '## {label}' section, so the title becomes its entry")
+            findings.append(
+                f"#{num} {title}: no '## {label}' section, so the title becomes its entry"
+            )
         else:
             counts[kind] += 1
 
@@ -1174,7 +1194,9 @@ def from_dev_prs_mode(
         closes, unread = closing_references(owner, repo_name, pr_nums)
         if crate_config and pr_nums:
             total = len(pr_nums)
-            pr_nums, by_block = member_pr_numbers(owner, repo_name, pr_nums, crate_config)
+            pr_nums, by_block = member_pr_numbers(
+                owner, repo_name, pr_nums, crate_config
+            )
             if crate_config["include_paths"]:
                 print(
                     f"{len(pr_nums)} of {total} PRs belong to {args.crate} "
@@ -1210,7 +1232,9 @@ def from_dev_prs_mode(
             print_closing_references(closes, unread)
             return status
 
-        print(f"Updated {changelog} from {len(pr_nums)} PRs merged into {args.dev_branch}")
+        print(
+            f"Updated {changelog} from {len(pr_nums)} PRs merged into {args.dev_branch}"
+        )
         print_closing_references(closes, unread)
         return 0
     finally:
@@ -1304,7 +1328,9 @@ def bump_mode(
         heading = rf"^## {re.escape(crate_config['heading'])}\s*$"
     entries = collect_entries(owner, repo_name, pr_nums, heading) if pr_nums else {}
     headings = [cat for cat in CATEGORIES if entries.get(cat)]
-    headings += [cat for cat, bullets in entries.items() if bullets and cat not in CATEGORIES]
+    headings += [
+        cat for cat, bullets in entries.items() if bullets and cat not in CATEGORIES
+    ]
     window = f"since {prev}" if prev else "in its whole history"
     if not headings:
         print(
@@ -1330,10 +1356,14 @@ def bump_mode(
     print(f"  {bump} bump over {prev or 'no earlier release (from 0.0.0)'}")
     print(f"  headings {window}: {', '.join(headings)} -> {by_headings}")
     if breaking_bump == "minor" and MAJOR_HEADINGS.intersection(headings):
-        print(f'  breaking_bump = "minor" in {manifest}: Breaking changes counts as a minor')
+        print(
+            f'  breaking_bump = "minor" in {manifest}: Breaking changes counts as a minor'
+        )
     outside = [cat for cat in headings if cat not in CATEGORIES]
     if outside:
-        print(f"  outside the six headings: {', '.join(outside)}; each counts as a patch")
+        print(
+            f"  outside the six headings: {', '.join(outside)}; each counts as a patch"
+        )
     if msrv_then or msrv_now:
         verdict = "raised, a minor" if msrv_raised else "not raised"
         print(
@@ -1414,7 +1444,7 @@ def main() -> int:
     # Exit 1 tells this run's caller the changelog drifted, so a crash takes its own code.
     try:
         return run_mode(args)
-    except Exception:
+    except Exception:  # noqa: BLE001 -- any crash must exit 70 so the caller cannot read it as drift (exit 1)
         traceback.print_exc()
         print(
             "error: the dry run crashed before it could compare (exit 70, not drift); "
@@ -1439,7 +1469,11 @@ def run_mode(args: argparse.Namespace) -> int:
         prefix = crate_config["tag_prefix"]
         # A release branch names the binary's tag, so only a member on some
         # other tag line has to be told which one is being cut.
-        if not args.tag and not (args.check or args.audit_sections or args.bump) and prefix != "v":
+        if (
+            not args.tag
+            and not (args.check or args.audit_sections or args.bump)
+            and prefix != "v"
+        ):
             fail(f"--crate needs --tag {prefix}X.Y.Z")
 
     if not cliff_toml.exists():
@@ -1487,11 +1521,9 @@ def run_mode(args: argparse.Namespace) -> int:
     # doesn't append a second copy of the same version. The PR-body expansion
     # below still runs either way, so an existing section is refreshed from
     # the current PR bodies (and dry-run has something real to compare).
-    section_header_re = re.compile(
-        rf"^## \[{re.escape(version)}\]", re.MULTILINE
-    )
-    duplicate_section = (
-        changelog.exists() and bool(section_header_re.search(changelog.read_text()))
+    section_header_re = re.compile(rf"^## \[{re.escape(version)}\]", re.MULTILINE)
+    duplicate_section = changelog.exists() and bool(
+        section_header_re.search(changelog.read_text())
     )
     if duplicate_section and not args.dry_run:
         print(

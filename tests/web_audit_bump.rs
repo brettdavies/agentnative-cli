@@ -762,6 +762,45 @@ fn new_pin_only_is_a_decide_flag() {
 // The report.
 
 #[test]
+fn a_restore_the_index_lock_blocks_names_what_it_left_and_how_to_restore_it() {
+    let f = Fixture::new();
+    f.site_commit(SITE_FILES[0], "moved\n", "feat: a registry move (#2)");
+    f.site_commit(
+        &format!("{SITE_CORPUS}/run-b/scorecard.json"),
+        "{\"score\": 2}\n",
+        "feat: a new scenario (#3)",
+    );
+    let lock = f.repo.join(".git/index.lock");
+    fs::write(&lock, "").unwrap();
+    let scratch = f.repo.with_file_name("scratch");
+    fs::create_dir(&scratch).unwrap();
+
+    let output = f
+        .bump_command(&["--dry-run"])
+        .env("TMPDIR", &scratch)
+        .output()
+        .expect("run the bump script");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{err}");
+    assert!(err.lines().any(|l| l.starts_with("error: ")), "{err}");
+    for path in [PIN_FILE, REGISTRY] {
+        assert!(err.contains(&format!("\n  {path}\n")), "{path}: {err}");
+    }
+    let fix = err
+        .lines()
+        .find_map(|l| l.strip_prefix("fix: "))
+        .expect("a fix line");
+    assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0, "{err}");
+
+    fs::remove_file(&lock).unwrap();
+    let mut restore = Command::new("bash");
+    restore.current_dir(&f.repo).args(["-c", fix]);
+    scrub_repo_env(&mut restore);
+    assert_ok(&restore.output().expect("run the fix line"));
+    f.assert_tree_clean();
+}
+
+#[test]
 fn a_dry_run_reports_the_bump_and_restores_the_tree() {
     let f = Fixture::new();
     f.site_commit(SITE_FILES[0], "moved\n", "feat: a registry move (#2)");

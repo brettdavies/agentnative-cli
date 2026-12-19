@@ -171,7 +171,7 @@ read -r old <"$pin_file" || [[ -n $old ]]
 work="$(mktemp -d -t agentnative-web-audit-bump-XXXXXX)"
 restore() {
   local status=$?
-  local failed="" left
+  local failed="" left held
   if [[ $mode != "prepare" ]]; then
     git restore --source=HEAD --staged --worktree -- "${tracked[@]}" || failed="yes"
     git clean -fdq -- "${tracked[@]}" || failed="yes"
@@ -180,9 +180,13 @@ restore() {
   if [[ -n $failed ]]; then
     mapfile -d '' -t left < <(git status --porcelain -z --no-renames --untracked-files=all -- "${tracked[@]}")
     left=("${left[@]#???}")
-    [[ ${#left[@]} -gt 0 ]] || left=("${tracked[@]}")
+    held=", which still hold what the bump wrote"
+    if [[ ${#left[@]} -eq 0 ]]; then
+      left=("${tracked[@]}")
+      held="; check these"
+    fi
     {
-      echo "error: could not restore the vendored paths, which still hold what the bump wrote"
+      echo "error: could not restore the vendored paths$held"
       printf '  %s\n' "${left[@]}"
       printf 'fix: git restore --source=HEAD --staged --worktree --'
       printf ' %q' "${tracked[@]}"

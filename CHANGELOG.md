@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.3] - 2026-12-19
+
+### Changed
+
+- Describe `anc` as a website and CLI auditor in `anc --help` and the crate's crates.io description. by @brettdavies in [#392](https://github.com/brettdavies/agentnative-cli/pull/392)
+- Update `anc web`'s checks, fixes and settings to match agentnative-site `0fb26dc3`. by @brettdavies in [#394](https://github.com/brettdavies/agentnative-cli/pull/394)
+
+### Fixed
+
+- Fix a passing llms.txt format or when-to-use row in `anc web` reading `<url> -> error`; it names what the row read. by @brettdavies in [#394](https://github.com/brettdavies/agentnative-cli/pull/394)
+
+**Full Changelog**: [v0.9.2...v0.9.3](https://github.com/brettdavies/agentnative-cli/compare/v0.9.2...v0.9.3)
+
 ## [0.9.2] - 2026-12-15
 
 ### Changed

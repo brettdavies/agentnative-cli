@@ -635,7 +635,7 @@
       "tier": "recommended",
       "principle": "P2",
       "status": "absent",
-      "evidence": "https://example.com/llms.txt -> error (no markdown link index)",
+      "evidence": "https://example.com/llms.txt: h1 present; no summary blockquote; no markdown link index",
       "hosts": [
         {
           "host": "example.com"
@@ -653,7 +653,7 @@
       "tier": "recommended",
       "principle": "P2",
       "status": "absent",
-      "evidence": "llms-txt-links -> error (llms.txt has no followable links)",
+      "evidence": "llms.txt has no followable links",
       "hosts": []
     },
     {
@@ -666,7 +666,7 @@
       "tier": "recommended",
       "principle": "P2",
       "status": "absent",
-      "evidence": "https://example.com/llms.txt -> error (no when-to-use heading)",
+      "evidence": "https://example.com/llms.txt: no when-to-use heading",
       "hosts": [
         {
           "host": "example.com"

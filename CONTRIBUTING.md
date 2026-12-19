@@ -2,7 +2,7 @@
 
 `anc` is the reference linter for the
 [agent-native CLI spec](https://github.com/brettdavies/agentnative-site/tree/main/src/data/spec). This repo holds the
-Rust source, the scoring engine, the language auditors, and the registry. For visitor-facing cross-repo navigation, see
+Rust source, the scoring engine, and the language auditors. For visitor-facing cross-repo navigation, see
 [`anc.dev/contribute`](https://anc.dev/contribute).
 
 ## Contribution tiers
@@ -10,11 +10,11 @@ Rust source, the scoring engine, the language auditors, and the registry. For vi
 `anc` accepts three shapes of contribution. All three are welcome; none is required. CLI work skews toward Tier 3
 because the linter is the implementation surface. Most improvements are concrete code.
 
-| Tier            | Shape                                                                                                                                                                                                                                                                     | Intake                                                                                                                                                                                                                                                                                                                        | Effort   |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| **1. Signal**   | False-positive report, scoring bug, feature request, install or platform issue, registry omission                                                                                                                                                                         | [`false-positive`](https://github.com/brettdavies/agentnative-cli/issues/new?template=false-positive.yml) / [`scoring-bug`](https://github.com/brettdavies/agentnative-cli/issues/new?template=scoring-bug.yml) / [`feature-request`](https://github.com/brettdavies/agentnative-cli/issues/new?template=feature-request.yml) | ~5 min   |
-| **2. Proposal** | A new language auditor design, a scoring-engine rework, a new audience or audit profile, a registry expansion                                                                                                                                                             | Issue with the design before opening a PR; maintainer agreement is the gate                                                                                                                                                                                                                                                   | ~1-2 hrs |
-| **3. Code**     | Language auditor implementations, false-positive fixes, scoring-engine improvements, registry submissions ([`add-tool-to-registry`](https://github.com/brettdavies/agentnative-cli/issues/new?template=add-tool-to-registry.yml) template), platform / install-path fixes | PR against `dev` (per branch discipline)                                                                                                                                                                                                                                                                                      | Variable |
+| Tier            | Shape                                                                                                              | Intake                                                                                                                                                                                                                                                                                                                        | Effort   |
+| --------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| **1. Signal**   | False-positive report, scoring bug, feature request, install or platform issue                                     | [`false-positive`](https://github.com/brettdavies/agentnative-cli/issues/new?template=false-positive.yml) / [`scoring-bug`](https://github.com/brettdavies/agentnative-cli/issues/new?template=scoring-bug.yml) / [`feature-request`](https://github.com/brettdavies/agentnative-cli/issues/new?template=feature-request.yml) | ~5 min   |
+| **2. Proposal** | A new language auditor design, a scoring-engine rework, a new audience or audit profile                            | Issue with the design before opening a PR; maintainer agreement is the gate                                                                                                                                                                                                                                                   | ~1-2 hrs |
+| **3. Code**     | Language auditor implementations, false-positive fixes, scoring-engine improvements, platform / install-path fixes | PR against `dev` (per branch discipline)                                                                                                                                                                                                                                                                                      | Variable |
 
 The spec is frozen at 0.8.0 and takes no principle-level changes (MUST/SHOULD/MAY tier changes, new principles,
 applicability clauses), so no repo has an intake for them.
@@ -46,8 +46,7 @@ git config core.hooksPath scripts/hooks   # activate the hooks (next section)
 ```
 
 The `anc` binary lives at `target/debug/anc` after build; `cargo run -- audit .` against any CLI's source tree runs the
-full scoring pipeline locally. For the registry source of truth (the list of tools rendered on `anc.dev/scorecards`),
-see [`src/principles/registry.rs`](src/principles/registry.rs).
+full scoring pipeline locally.
 
 ## Pre-push hook battery
 
@@ -76,9 +75,10 @@ PRs that pass the hook locally also pass CI. Fix locally before pushing; the hoo
 - **Scope:** keep PRs small and single-purpose where possible. False-positive fixes and new language auditors each
   warrant their own PR.
 - **Tests:** new auditors ship with a unit test and a regression fixture; scoring-engine changes ship with before/after
-  scorecards for at least three tools from the registry.
-- **Full-corpus before/after:** before a scoring-engine change merges, a maintainer scores the whole registry with the
-  base and head builds in one pinned scorer image and attaches the row diff to the PR. The harness lives in
+  scorecards for at least three tools from the site's
+  [`registry.yaml`](https://github.com/brettdavies/agentnative-site/blob/dev/registry.yaml).
+- **Full-corpus before/after:** before a scoring-engine change merges, a maintainer scores the whole site registry with
+  the base and head builds in one pinned scorer image and attaches the row diff to the PR. The harness lives in
   `agentnative-site`: `bash docker/score/compare.sh diff --cli ~/dev/agentnative-cli --image <image-id> --noise
   <noise.tsv> <base-ref> <head-ref>`. Its
   [README](https://github.com/brettdavies/agentnative-site/blob/dev/docker/score/README.md#comparing-two-anc-builds)
@@ -86,11 +86,11 @@ PRs that pass the hook locally also pass CI. Fix locally before pushing; the hoo
 
 ## Registry submissions
 
-Adding a tool to the leaderboard ([`anc.dev/scorecards`](https://anc.dev/scorecards)) goes through this repo's
-[`add-tool-to-registry`](https://github.com/brettdavies/agentnative-cli/issues/new?template=add-tool-to-registry.yml)
-template, which proposes the tool. After triage, the entry lands via a PR against
-[`src/principles/registry.rs`](src/principles/registry.rs) and the scoring pipeline generates the scorecard. A direct PR
-is also welcome.
+Adding a tool to the leaderboard ([`anc.dev/scorecards`](https://anc.dev/scorecards)) goes through the site repo's
+[`add-tool-to-registry`](https://github.com/brettdavies/agentnative-site/issues/new?template=add-tool-to-registry.yml)
+template, which proposes the tool. After triage, the entry lands in the site's
+[`registry.yaml`](https://github.com/brettdavies/agentnative-site/blob/dev/registry.yaml) and the scoring pipeline
+generates the scorecard.
 
 A scorecard that graded a tool wrong takes a different path: file it with this repo's
 [`scoring-bug`](https://github.com/brettdavies/agentnative-cli/issues/new?template=scoring-bug.yml) template, not as a
@@ -127,6 +127,7 @@ The full visitor-facing menu lives at [`anc.dev/contribute`](https://anc.dev/con
 
 - [Spec](https://github.com/brettdavies/agentnative-site/tree/main/src/data/spec): principle text, frozen at 0.8.0, in
   the site repo
-- This repo: the linter, the scoring engine, the registry
-- [Site](https://github.com/brettdavies/agentnative-site): anc.dev source, leaderboard renderer, live-scoring
+- This repo: the linter, the scoring engine, the language auditors
+- [Site](https://github.com/brettdavies/agentnative-site): anc.dev source, leaderboard renderer, live-scoring, website
+  audits, tool proposals
 - [Skill package](https://anc.dev/skill): agent-facing package, install paths; its source lives in the site repo

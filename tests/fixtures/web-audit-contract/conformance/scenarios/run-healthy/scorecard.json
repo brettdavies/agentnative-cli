@@ -715,7 +715,7 @@
       "tier": "recommended",
       "principle": "P2",
       "status": "pass",
-      "evidence": "https://example.com/llms.txt -> error",
+      "evidence": "https://example.com/llms.txt: h1 present; summary blockquote present; link index present",
       "hosts": [
         {
           "host": "example.com"
@@ -751,7 +751,7 @@
       "tier": "recommended",
       "principle": "P2",
       "status": "pass",
-      "evidence": "https://example.com/llms.txt -> error",
+      "evidence": "https://example.com/llms.txt: when-to-use or programmatic-access heading present",
       "hosts": [
         {
           "host": "example.com"

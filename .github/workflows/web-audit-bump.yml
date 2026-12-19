@@ -40,7 +40,7 @@ env:
 
 jobs:
   prepare:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     outputs:
       ready: ${{ steps.bump.outputs.ready }}
@@ -91,7 +91,7 @@ jobs:
   publish:
     needs: prepare
     if: needs.prepare.outputs.ready == 'yes'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       # The scripts come from this checkout, never from the artifact.

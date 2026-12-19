@@ -43,7 +43,8 @@ jobs:
   dispatch:
     name: Dispatch the release onto main
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    # actionlint 1.7.12 rejects this label unless .github/actionlint.yaml declares it.
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       actions: write

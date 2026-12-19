@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.12.15 (generic) -->
+<!-- Canonical version: 2026.12.19 (generic) -->
 <!-- canonical: version-scheme semver -->
 # Releasing `agentnative`
 

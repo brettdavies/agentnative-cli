@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.11 (rust)
+# Canonical version: 2026.12.19 (rust)
 #
 # Fail a pull request whose changelog block uses a heading outside the six, or
 # whose CLI surface grows while the block names no minor-or-higher section (or,
@@ -284,16 +284,7 @@ changelog_block() {
 import importlib.util
 import re
 import sys
-import types
 from pathlib import Path
-
-# generate-changelog.py imports tomllib for its cliff.toml reader, which this
-# check never calls, and Python 3.10 (the reusable CI's ubuntu-22.04) has no
-# tomllib; the heading below is read without it for the same reason.
-try:
-    import tomllib  # noqa: F401
-except ModuleNotFoundError:
-    sys.modules["tomllib"] = types.ModuleType("tomllib")
 
 tree, body = Path(sys.argv[1]), Path(sys.argv[2])
 spec = importlib.util.spec_from_file_location(

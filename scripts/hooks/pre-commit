@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.11.03 (generic)
+# Canonical version: 2026.12.19 (generic)
 #
 # Pre-commit hook: fast, staged-file-scoped checks that catch the cheap
 # mistakes before they reach a commit. The whole-repo CI mirror lives in the
@@ -62,8 +62,9 @@ fail=0
 # `commit <paths>`, GIT_INDEX_FILE names the temporary index the commit is built
 # from, and `staged` has to read it. So does check_markdown, whose `git show
 # :<path>` and `git ls-files` read the staged blobs and the tracked lint
-# configs from that index; no other check below runs git. A check whose tool
-# does (a test suite that builds scratch repositories, cargo resolving a git
+# configs from that index. The concurrency check asks git only for this
+# repository's root, from that root. A check whose tool runs git elsewhere (a
+# test suite that builds scratch repositories, cargo resolving a git
 # dependency) runs through without_git_repo_env, so the tool's git calls find
 # its own repository rather than this one:
 #

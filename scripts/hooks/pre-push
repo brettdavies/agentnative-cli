@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.11.03 (generic)
+# Canonical version: 2026.12.19 (generic)
 #
 # Local CI mirror: the whole-repo pre-push gate. Runs the same checks as the
 # GitHub Actions CI pipeline, so a push that survives the hook passes CI and a
@@ -83,6 +83,12 @@ cd "$repo_root" || exit 1
 # A CI action that checks one file at a time without -x reports SC1091 here.
 # shellcheck source=scripts/hooks/_lib.sh disable=SC1091
 . ./scripts/hooks/_lib.sh || exit 1
+# The two files are one pair. A library without `note` would leave that call a
+# `command not found` that fails no step.
+declare -F note >/dev/null || {
+  echo "pre-push: scripts/hooks/_lib.sh and scripts/hooks/pre-push must come from the same canon version; _lib.sh has no note function." >&2
+  exit 1
+}
 
 if push_only_deletes; then
   echo "Nothing to check: the push only deletes."
@@ -164,7 +170,7 @@ if $run_cargo; then
   # 6. Security audit (licenses + advisories)
   step "deny" "cargo deny check" check_deny || fail=1
 else
-  pass "cargo steps: this push changes no cargo input"
+  note "cargo steps: this push changes no cargo input"
 fi
 
 # Steps 1-6 above stay serial: every one of them takes the cargo build lock, so
@@ -187,9 +193,9 @@ step_bg "core-env guard" "scripts/hooks/core-env-guard.sh" check_core_env_all
 step_wait || fail=1
 
 # 9. Windows cross-check (fast): verify no unconditional use of unix-only APIs.
-# Catches the libc::SIGPIPE class of issue without invoking a Windows toolchain
-#: runs in milliseconds. Step 10 is the comprehensive backstop. Inline rather
-# than in the library: pre-commit has no use for it, and the pattern is
+# Catches the libc::SIGPIPE class of issue without invoking a Windows
+# toolchain: runs in milliseconds. Step 10 is the comprehensive backstop. Inline
+# rather than in the library: pre-commit has no use for it, and the pattern is
 # per-project.
 #
 # CUSTOMIZE: the libc pattern below assumes the project's only unix-only

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.11.03 (generic)
+# Canonical version: 2026.12.19 (generic)
 #
 # Shared helpers for the git hook pair. Sourced by scripts/hooks/pre-commit and
 # scripts/hooks/pre-push, never executed directly.
@@ -16,7 +16,7 @@
 #   - announces a skip caused by a missing tool on stderr. A silent skip is
 #     indistinguishable from a passing check, which is how an under-provisioned
 #     machine comes to look green. An empty file list is not announced: nothing
-#     staged of a given type is not a gap in the gate.
+#     of a given type in scope is not a gap in the gate.
 #   - is driven by `step`, which turns those three outcomes into output and a
 #     0/1 status every caller aggregates the same way: `step ... || fail=1`.
 #
@@ -48,17 +48,20 @@ if [ -t 1 ]; then
   _HOOK_RED=$'\033[0;31m'
   _HOOK_GREEN=$'\033[0;32m'
   _HOOK_BOLD=$'\033[1m'
+  _HOOK_DIM=$'\033[2m'
   _HOOK_RESET=$'\033[0m'
 else
   _HOOK_RED=''
   _HOOK_GREEN=''
   _HOOK_BOLD=''
+  _HOOK_DIM=''
   _HOOK_RESET=''
 fi
 
 banner() { printf '%s%s%s\n' "$_HOOK_BOLD" "$1" "$_HOOK_RESET"; }
 pass() { printf '  %s✓%s %s\n' "$_HOOK_GREEN" "$_HOOK_RESET" "$1"; }
 step_failed() { printf '  %s✗%s %s\n' "$_HOOK_RED" "$_HOOK_RESET" "$1" >&2; }
+note() { printf '  %s-%s %s\n' "$_HOOK_DIM" "$_HOOK_RESET" "$1"; }
 
 # The status meaning "this check did not run": distinct from both 0 and a tool
 # failure, so `step` can tell a skip from a pass.
@@ -374,9 +377,9 @@ msrv_version() {
   awk -F\" '/^rust-version *= *"/ {print $2; exit}' Cargo.toml 2>/dev/null || true
 }
 
-# Compile against the rust-version declared in Cargo.toml. A library crate
-# declares a lower MSRV than the rust-toolchain.toml pin, and this validates
-# the promise a consumer on that MSRV depends on.
+# Compile against the rust-version declared in Cargo.toml, which equals the
+# rust-toolchain.toml pin, and so validate the promise a consumer on that
+# version depends on.
 check_msrv() {
   local msrv
   cargo_ready "msrv" || return
@@ -469,10 +472,31 @@ check_core_env_all() {
 # Workflows and markdown
 # ---------------------------------------------------------------------------
 
+# actionlint 1.7.12 writes a run: block into shellcheck's stdin before it
+# starts shellcheck, so a block larger than the pipe buffer blocks it forever
+# (rhysd/actionlint#650, fixed after that release). A Linux pipe holds 64 KiB,
+# or 8 KiB once the user exceeds fs.pipe-user-pages-soft, which busy hosts do;
+# the issue reports smaller buffers on macOS and Windows. The bound turns that
+# hang into a failure that names the cause.
+HOOK_ACTIONLINT_TIMEOUT_SECONDS="${HOOK_ACTIONLINT_TIMEOUT_SECONDS:-60}"
+
 check_actionlint() {
   [ "$#" -gt 0 ] || return "$HOOK_SKIPPED"
   have actionlint || skip "actionlint" "install via \`brew install actionlint\`" || return
-  actionlint "$@"
+  local bound=() rc=0 started=$SECONDS
+  if have timeout; then
+    bound=(timeout -k 5 "$HOOK_ACTIONLINT_TIMEOUT_SECONDS")
+  elif have gtimeout; then
+    bound=(gtimeout -k 5 "$HOOK_ACTIONLINT_TIMEOUT_SECONDS")
+  fi
+  "${bound[@]}" actionlint "$@" || rc=$?
+  # timeout exits 137 for its own -k kill and for any other SIGKILL; only its
+  # own comes after the bound.
+  if [ "${#bound[@]}" -gt 0 ] && { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } \
+    && ((SECONDS - started >= HOOK_ACTIONLINT_TIMEOUT_SECONDS)); then
+    echo "actionlint did not finish in ${HOOK_ACTIONLINT_TIMEOUT_SECONDS}s. A run: block larger than this host's pipe buffer hangs actionlint 1.7.12 (https://github.com/rhysd/actionlint/issues/650); move the largest run: block into a script under scripts/. If the run is only slow, raise HOOK_ACTIONLINT_TIMEOUT_SECONDS." >&2
+  fi
+  return "$rc"
 }
 
 check_actionlint_all() {
@@ -521,8 +545,10 @@ check_markdown() {
     mkdir -p "$tree/$(dirname "$f")"
     git show ":$f" >"$tree/$f" || rc=1
   done
+  # markdownlint-cli2 prints its progress, the whole file list included, on
+  # stdout and each issue on stderr, so only stderr is kept.
   if [ "$rc" -eq 0 ]; then
-    (cd "$tree" && markdownlint-cli2 "$@") || rc=$?
+    (cd "$tree" && markdownlint-cli2 "$@" >/dev/null) || rc=$?
   fi
   rm -rf "$tree"
   return "$rc"

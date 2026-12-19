@@ -1,5 +1,5 @@
 #!/usr/bin/env -S PYTHONDONTWRITEBYTECODE=1 uv run --script
-# Canonical version: 2026.12.18 (generic)
+# Canonical version: 2026.12.19 (generic)
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -104,7 +104,7 @@ import sys
 import tempfile
 import tomllib
 import traceback
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import NoReturn, cast
@@ -922,7 +922,7 @@ def seed_version_section(changelog: Path, version: str) -> None:
     # UTC, because cliff.toml renders its own header from `{{ timestamp | date() }}`
     # in UTC. A local date here makes the two generation modes stamp different days
     # for one release whenever the operator's offset crosses midnight.
-    stamp = datetime.now(timezone.utc).date().isoformat()  # noqa: UP017 -- check-surface-bump.sh imports this file on Python 3.10
+    stamp = datetime.now(UTC).date().isoformat()
     section = f"## [{version}] - {stamp}\n\n"
     first = re.search(r"^## \[", content, re.MULTILINE)
     if first:

@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.12.15 (generic) -->
+<!-- Canonical version: 2026.12.19 (generic) -->
 # Post-release verification: `agentnative`
 
 Operational post-flight checklist. Runs **after** the `release/v<version> → main` PR merges and you push the tag
@@ -51,12 +51,15 @@ Flags:
 
 Run once the tag is pushed.
 
-- [ ] **`release.yml` green end-to-end.** The run is the one titled `Release vX.Y.Z`, which `gh run list --workflow
-  release.yml --event workflow_dispatch --limit 3` lists. `gh run watch <id> --exit-status` then verify with
-  `gh run view <id> --json conclusion --jq .conclusion` because the watcher exit code alone is not authoritative (a
-  completed watcher is not a green watcher). Builds the seven cross-compile targets, publishes to crates.io via OIDC
-  Trusted Publishing, and dispatches `update-formula` into the homebrew-tap. Run `scripts/release/postflight.sh release`
-  for the automated check.
+- [ ] **`release.yml` green end-to-end.** The run is the one titled `Release vX.Y.Z`, which
+  `gh run list --workflow release.yml --event workflow_dispatch --limit 3` lists. `gh run watch <id> --exit-status` then
+  verify with `gh run view <id> --json conclusion --jq .conclusion` because the watcher exit code alone is not
+  authoritative (a completed watcher is not a green watcher). Builds the seven cross-compile targets, publishes to
+  crates.io via OIDC Trusted Publishing, and dispatches `update-formula` into the homebrew-tap. Run
+  `scripts/release/postflight.sh release` for the automated check. That gate skips while only the `Dispatch vX.Y.Z` run
+  exists, so run it again once the `Release vX.Y.Z` run has started. It fails when the dispatch run failed with no
+  `Release vX.Y.Z` run to read, and points at
+  [`RELEASES.md` § When the dispatch job fails](./RELEASES.md#when-the-dispatch-job-fails).
 - [ ] **Homebrew-tap dispatch landed.** `gh run list -R brettdavies/homebrew-tap --limit 5` should show a recent
   `Update agentnative to v<version>` run SUCCESS. Its `land` job pushes the formula bump to tap `main` as one
   `chore(agentnative): bump to v<version>` commit, with no bottle:

@@ -116,9 +116,7 @@ Run once the tag is pushed.
   `scripts/sync-dev-after-release.sh vX.Y.Z` cuts `chore/sync-dev-after-vX.Y.Z`, writes the released version into
   `Cargo.toml`, refreshes the workspace entries in `Cargo.lock` offline, copies `CHANGELOG.md` from `main`, and opens
   the PR. Other release-only edits (generator config, README polish, `RELEASES.md` meta-edits) are discovered, not added
-  by hand. `--only PATH` (repeatable) adopts exactly the release-prep or contested paths it names. Preview the set with
-  `--dry-run`, which creates no sync branch and returns to the branch it started on. Keeps the next release's PREFLIGHT
-  `diff-B` step quiet so a real missed change stands out instead of hiding in expected divergence noise.
+  by hand.
 
   The script sorts every path `main` and `dev` disagree about into three classes, bounded by the previous release tag.
   It adopts the release-prep paths, where `main`'s copy is the release branch's own and `dev` still has the previous
@@ -126,6 +124,10 @@ Run once the tag is pushed.
   never adopts it, since taking it would revert `dev`: a release-branch edit that restores one reaches `dev` only through
   a dev PR. It withholds a contested path, where `dev` moved the path too, until `--include-contested` takes them all or
   `--only PATH` takes the ones you name. Read the dev-only and contested lists in its output before merging the PR.
+
+  `--only PATH` (repeatable) adopts exactly the release-prep or contested paths it names. Preview the set with
+  `--dry-run`, which creates no sync branch and returns to the branch it started on. Keeps the next release's PREFLIGHT
+  `diff-B` step quiet so a real missed change stands out instead of hiding in expected divergence noise.
 
   The gate (`scripts/release/postflight.sh backport`) is signal-agnostic about which files moved: it looks for the
   subject the script gives the backport, `chore(release): sync dev after <tag>` (its PR title and squash commit) or

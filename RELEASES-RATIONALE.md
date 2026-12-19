@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.12.11 (generic) -->
+<!-- Canonical version: 2026.12.15 (generic) -->
 # Releases rationale
 
 Companion to [`RELEASES.md`](./RELEASES.md). RELEASES.md is the runbook (commands, paths, decision tables). This file
@@ -19,9 +19,9 @@ Read this when:
 `deleteBranchOnMerge: true` setting doesn't touch `dev` as long as `dev` is never the head of a PR. Using a short-lived
 `release/*` head is what keeps the setting compatible with a forever integration branch.
 
-Engineering docs (`docs/plans/`, `docs/solutions/`, `docs/brainstorms/`, `docs/reviews/`) live on `dev` only. They never
-reach `main`. `guard-main-docs.yml` blocks them from PRs targeting `main`, and `guard-release-branch.yml` rejects any PR
-to main whose head isn't `release/*`.
+The guarded paths (`docs/plans/` and `docs/solutions/` among them; `scripts/release/guarded-paths.sh` prints the whole
+set) live on `dev` only. They never reach `main`. `guard-main-docs.yml` blocks them from PRs targeting `main`, and
+`guard-release-branch.yml` rejects any PR to main whose head isn't `release/*`.
 
 ### Why the release branch is cut from `main`, never from `dev`
 
@@ -32,13 +32,13 @@ rename/delete pairs git cannot auto-resolve. The conflict pile is an artifact of
 shipping.
 
 Always cut the release branch from `origin/main` and bring `dev`'s content onto it as a forward diff, never by
-reconciling histories. The default is the whole-tree overlay (`git checkout origin/dev -- .`, then strip the guarded
-set): `main` ships `dev`'s tree minus a small, known exclusion set, so asserting that end-state directly is simpler and
-safer than hand-resolving a merge. The overlay commit carries no per-PR history, so the changelog is built from the PRs
-merged into `dev` since the previous release (`generate-changelog.py --from-dev-prs`) rather than from the branch's
-commits; the result is the same per-PR section a cherry-picked branch would yield. Cherry-picking the dev squash-commits
-is kept only as an exception for a repo with a stated reason it cannot overlay, at the cost of guarded-path conflict
-handling.
+reconciling histories. The default is the whole-tree overlay (`dev`'s tree asserted onto the base with
+`git read-tree -u --reset`, then the guarded set stripped): `main` ships `dev`'s tree minus a small, known exclusion
+set, so asserting that end-state directly is simpler and safer than hand-resolving a merge. The overlay commit carries
+no per-PR history, so the changelog is built from the PRs merged into `dev` since the previous release
+(`generate-changelog.py --from-dev-prs`) rather than from the branch's commits; the result is the same per-PR section a
+cherry-picked branch would yield. Cherry-picking the dev squash-commits is kept only as an exception for a repo with a
+stated reason it cannot overlay, at the cost of guarded-path conflict handling.
 
 Either way, the release must start from a `main` that `dev` fully contains. Security PRs, hotfixes, and config edits
 land on `main` first, and both constructions take `dev`'s content for the files they touch, so anything `main` holds
@@ -69,19 +69,19 @@ kebab-case, short, descriptive.
 
 Every section of a PR body is user-facing substance only: the **net diff**, what is changing for the consumer that was
 not already there, not the commit history or intermediate state that produced it. Workflow mechanics (cherry-pick,
-regenerate, pre-push gate, CI behavior) is documented in RELEASES.md and `.github/`, NOT in the PR body. Triple-diff
-output ("A: 12 files, B: none, C: clean"), leak-check narration ("`guard-main-docs` runs clean", "no guarded paths
-leaked"), patch-id cherry-check counts, pre-push gate results, CI check status, exclusion rationale, and other
-verification artifacts stay local; anomalies get fixed before push, not audit-trailed in the body.
+regenerate, pre-push gate, CI behavior) are documented in RELEASES.md and `.github/`, NOT in the PR body. Triple-diff
+output, leak-check narration, patch-id cherry-check counts, pre-push gate results, CI check status, exclusion rationale,
+and other verification artifacts stay local; anomalies get fixed before push, not audit-trailed in the body.
 
 The PR body is read by humans reviewing what shipped. Workflow mechanics and tool-fix provenance are noise from that
 perspective; they belong in this file, the script outputs, and the commit history respectively.
 
 ### Why `feat`/`fix` are preferred over `chore`
 
-`cliff.toml` skips `^chore` (and `^style` / `^test` / `^ci` / `^build`) regardless of body content. Mistyping a
-user-facing change as `chore` silently strips it from release notes. Prefer `feat` / `fix` when the change has any
-user-observable effect (config defaults, env vars, default behaviors).
+`cliff.toml` drops commits whose subject starts with `chore`, `style`, `test`, `ci`, or `build` regardless of body
+content. Mistyping a user-facing change as `chore` silently strips it from release notes. Prefer `feat` / `fix` when the
+change has any user-observable effect (config defaults, env vars, default behaviors, new commands, output format
+changes).
 
 Security advisory bumps in particular use `fix(deps):`, never `chore(deps):`, so they appear in the changelog. A bumped
 dependency that closes a CVE is user-visible value, not internal tooling.
@@ -95,9 +95,9 @@ Conditionally-absent sections force every reader to mentally check "did the auth
 
 ### Why no AI attribution
 
-`Co-Authored-By: Claude …`, `🤖 Generated with [Claude Code]`, or any similar AI-attribution trailer is banned from
-commit messages and PR bodies. Commits and PRs stand on their own technical content. Attribution trailers are noise and
-they age poorly as tools shift.
+`Co-Authored-By: Claude ...`, robot emoji / "Generated with Claude Code" trailers, or any similar AI-attribution trailer
+is banned from commit messages and PR bodies. Commits and PRs stand on their own technical content. Attribution trailers
+are noise and they age poorly as tools shift.
 
 ### Why no hard line wraps
 
@@ -114,9 +114,9 @@ harmless: the release PR merges into `main`, so `--from-dev-prs`, which reads `d
 
 ### Why internal-tooling commits don't appear in `## Changelog`
 
-`chore(cliff): ...`, `chore(prose-check): ...`, and similar internal tooling commits don't appear in the PR body's
-`## Changelog`. They are not user-facing. They belong in commit history and in the Files Modified / Key Details sections
-of the PR body, not in the source-of-truth release notes.
+`chore(cliff): ...`, `chore(prose-check): ...`, and similar internal-tooling commits don't appear in the PR body's
+`## Changelog`. They are not user-facing. They belong in commit history and in the Files Modified section of the PR
+body, not in the source-of-truth release notes.
 
 ## Triple-diff verification
 
@@ -171,8 +171,8 @@ git show <sha> --stat                       # what did it touch?
 git diff origin/main..HEAD -- <those-files> # already on release?
 ```
 
-If every touched file is guarded (`docs/plans/`, `docs/brainstorms/`, etc.) OR the content is already on main via a
-prior squash, it's a false positive (no action). Otherwise cherry-pick the commit and re-run the triple-diff.
+If every touched file is guarded OR the content is already on main via a prior squash, it's a false positive (no
+action). Otherwise cherry-pick the commit and re-run the triple-diff.
 
 ## CHANGELOG generation
 
@@ -239,17 +239,18 @@ Always use annotated tags (`-a -m`). Bare `git tag <name>` silently fails with `
 where `tag.gpgsign=true` is set globally (a brettdavies dotfile default). See
 [solutions: git tag fails with tag.gpgsign, use annotated tags](https://github.com/brettdavies/solutions-docs/blob/main/best-practices/git-tag-fails-with-tag-gpgsign-use-annotated-tags-2026-04-13.md).
 
-Subsequent releases use the OIDC Trusted Publishing flow built into `release.yml`: no static token in CI. The initial
-publish (`v0.1.0`) requires a regular crates.io API token because Trusted Publishing needs the crate to exist first.
+For Rust CLI repos, subsequent releases use the OIDC Trusted Publishing flow built into `release.yml`: no static token
+in CI. The initial publish requires a regular crates.io API token because Trusted Publishing needs the crate to exist
+first; that token is removed after the bootstrap publish.
 
 ### Why `make_latest: false` then `finalize-release`
 
-The GitHub Release is created visible-but-not-latest (`make_latest: false`) so its archives resolve by tag at once,
-which the tap's bump needs, while `cargo-binstall` and `/releases/latest` keep resolving the previous version until
-Homebrew can install the new one. The tap verifies the archives, tests the formula bump on four platforms, and lands
-it; it builds no bottle, so nothing is uploaded back to this repo's release. It then dispatches `finalize-release` back
-to this repo, which idempotently flips `make_latest: true`. End result: crate on crates.io, GitHub Release marked
-latest, Homebrew formula updated, all atomically advertised.
+The GitHub Release is created visible-but-not-latest (`make_latest: false`): visible, so `cargo-binstall` and the
+release's asset URLs resolve while the tap works; not latest, so `/releases/latest` does not point at a version Homebrew
+cannot install yet. The tap verifies the archives, tests the formula bump on four platforms, and lands it; it builds no
+bottle, so nothing is uploaded back to this repo's release. It then dispatches `finalize-release` back to this repo,
+which idempotently flips `make_latest: true`. End result: crate on crates.io, GitHub Release marked latest, Homebrew
+formula updated, all atomically advertised.
 
 ### Why CI warms `dev` and `main`, and deletes what no run can read
 

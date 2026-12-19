@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.09.14 (generic)
+# Canonical version: 2026.12.15 (generic)
 #
 # Concurrency-group namespacing guard.
 #
@@ -72,7 +72,7 @@ for wf in .github/workflows/*.yml .github/workflows/*.yaml; do
         fi
         ;;
       *)
-        echo "WARN: $wf calls $target $count times; that reusable must declare no workflow-level concurrency group" >&2
+        echo "WARN: $wf calls $target $count times; this check cannot read a reusable in another repo, so confirm that any workflow-level concurrency group it declares reads an input that differs between those calls" >&2
         ;;
     esac
   done < <(

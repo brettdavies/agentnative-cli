@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.12.14 (generic) -->
+<!-- Canonical version: 2026.12.19 (generic) -->
 # Pre-release verification: `agentnative`
 
 Operational pre-flight checklist. Walk it before step 1 of
@@ -233,10 +233,6 @@ The release builds cross-compiled binaries and the homebrew tap dispatches downs
 - [ ] Last green run of `release.yml` (on this branch or a sibling) cross-compiled all seven targets listed in
   `RELEASES.md` § Tagging and publishing. If the workflow has changed since, dry-run with
   `cargo build --release --target <target>` for each.
-- [ ] In a clean container or fresh machine: download a **prior** release archive, run `anc --version` and
-  `anc audit <some-repo>`. Confirms the archive layout (binary + completions + README + licenses) still works without
-  the project's toolchain. Install of the **newly** published artifact happens post-tag in
-  [`RELEASES-POSTFLIGHT.md`](./RELEASES-POSTFLIGHT.md).
 - [ ] `anc skill install <host>` for each host slug in `src/skill_install/skill.json`, with `HOME` set to a clean
   temporary directory. Confirms the install reads the live record at `https://anc.dev/skill.json`, downloads the archive
   it names, and passes every check, not just the test fixture.
@@ -257,8 +253,10 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
   reads it as nothing user-facing.
 - [ ] `cargo run -- emit coverage-matrix --check` exits 0; `git status` shows `docs/coverage-matrix.md` and
   `coverage/matrix.json` pristine.
-- [ ] `rust-toolchain.toml` last bumped ≥7 days ago (supply-chain quarantine). If a bump landed inside the window, hold
-  or revert it before tagging.
+- [ ] The pinned toolchain's release is ≥7 days old (supply-chain quarantine), counted from the release date of the
+  stable that `rust-toolchain.toml` names, not from the day the repo bumped it. The `mechanics` gate reads the
+  `released YYYY-MM-DD` comment in that file. If the pinned release is inside the window, hold or revert the pin before
+  tagging.
 - [ ] No unmerged dependency advisories from `cargo deny check advisories`. The full local pre-push check
   (`scripts/hooks/pre-push`) mirrors CI; run it explicitly before pushing the release branch.
 - [ ] The `Release matrix check` run of the newest pull request merged to `dev` that ran the check is green.

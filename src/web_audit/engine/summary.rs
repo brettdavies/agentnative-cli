@@ -211,10 +211,22 @@ pub fn summarize_evidence(check: &WebCheck, outcome: &ProbeOutcome) -> String {
         );
     }
 
-    if check.handler == HandlerBinding::LlmsTxtQuality
-        && let Some(line) = link_evidence(outcome)
-    {
-        return line;
+    if check.handler == HandlerBinding::LlmsTxtQuality {
+        if let Some(line) = link_evidence(outcome) {
+            return line;
+        }
+        // An item with no response status reports on the retained llms.txt body,
+        // not on a fetch. Every reason prints: a format miss reports three
+        // findings and the row turns on any of them.
+        if outcome.status != ProbeStatus::Error
+            && first.get("status").is_none()
+            && let Some(why) = joined_why(first, "; ").filter(|why| !why.is_empty())
+        {
+            return match first.get("url") {
+                None => why,
+                url => format!("{}: {why}", js_str(url)),
+            };
+        }
     }
 
     if check.eval == Some(EvalBinding::LegacyAliasRedirects) {
@@ -633,6 +645,44 @@ mod tests {
             summarize_evidence(links, &outcome(ProbeStatus::Pass, vec![resolved.clone()])),
             "https://x/a.md -> 200"
         );
+    }
+
+    #[test]
+    fn a_body_report_names_what_the_llms_txt_row_read() {
+        for id in ["llms-txt-format", "llms-txt-when-to-use", "llms-txt-links"] {
+            let check = check_by_id(id).unwrap();
+            let line =
+                |status, item: Value| summarize_evidence(check, &outcome(status, vec![item]));
+            let report = |why: Value| json!({"url": "https://x/llms.txt", "ok": true, "why": why});
+            assert_eq!(
+                line(ProbeStatus::Pass, report(json!(["first", "second"]))),
+                "https://x/llms.txt: first; second",
+                "{id}"
+            );
+            assert_eq!(
+                line(ProbeStatus::Absent, json!({"why": ["first", "second"]})),
+                "first; second",
+                "{id}"
+            );
+            for (status, generic) in [
+                (json!(200), "https://x/llms.txt -> 200"),
+                (Value::Null, "https://x/llms.txt -> error"),
+            ] {
+                let fetched =
+                    json!({"url": "https://x/llms.txt", "status": status, "why": ["first"]});
+                assert_eq!(line(ProbeStatus::Pass, fetched), generic, "{id}");
+            }
+            assert_eq!(
+                line(ProbeStatus::Error, report(json!(["first"]))),
+                "https://x/llms.txt -> error (first)",
+                "{id}"
+            );
+            assert_eq!(
+                line(ProbeStatus::Pass, report(json!([""]))),
+                "https://x/llms.txt -> error",
+                "{id}"
+            );
+        }
     }
 
     #[test]

@@ -29,9 +29,11 @@
 # pin off dev, such as a site PR's head, moves onto dev, even when the bytes match,
 # because that commit can vanish from the site's history.
 #
-# Every mode but --prepare leaves the vendored paths as it found them, and every mode
-# refuses to start when one is dirty. sync-web-audit.sh owns what is vendored and how
-# it is read; the only vendored-adjacent path named here is the divergence ledger.
+# Every mode but --prepare leaves the vendored paths as it found them; when a restore
+# fails, it exits non-zero, naming the paths it left changed and the command that
+# restores them. Every mode refuses to start when one is dirty. sync-web-audit.sh owns
+# what is vendored and how it is read; the only vendored-adjacent path named here is
+# the divergence ledger.
 #
 # Env vars:
 #   WEB_AUDIT_SITE_REPO        Local agentnative-site repository whose `dev` branch
@@ -168,11 +170,33 @@ read -r old <"$pin_file" || [[ -n $old ]]
 
 work="$(mktemp -d -t agentnative-web-audit-bump-XXXXXX)"
 restore() {
+  local status=$?
+  local failed="" left held
   if [[ $mode != "prepare" ]]; then
-    git restore --source=HEAD --staged --worktree -- "${tracked[@]}"
-    git clean -fdq -- "${tracked[@]}"
+    git restore --source=HEAD --staged --worktree -- "${tracked[@]}" || failed="yes"
+    git clean -fdq -- "${tracked[@]}" || failed="yes"
   fi
   rm -rf "$work"
+  if [[ -n $failed ]]; then
+    mapfile -d '' -t left < <(git status --porcelain -z --no-renames --untracked-files=all -- "${tracked[@]}")
+    left=("${left[@]#???}")
+    held=", which still hold what the bump wrote"
+    if [[ ${#left[@]} -eq 0 ]]; then
+      left=("${tracked[@]}")
+      held="; check these"
+    fi
+    {
+      echo "error: could not restore the vendored paths$held"
+      printf '  %s\n' "${left[@]}"
+      printf 'fix: git restore --source=HEAD --staged --worktree --'
+      printf ' %q' "${tracked[@]}"
+      printf ' && git clean -fdq --'
+      printf ' %q' "${tracked[@]}"
+      printf '\n'
+    } >&2
+    [[ $status -ne 0 ]] || status=1
+    exit "$status"
+  fi
 }
 trap restore EXIT
 

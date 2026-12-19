@@ -1,4 +1,4 @@
-# Canonical version: 2026.11.03 (generic)
+# Canonical version: 2026.12.19 (generic)
 #
 # Dependabot configuration.
 #
@@ -42,7 +42,7 @@ updates:
       time: "09:00"
       timezone: America/Chicago
     cooldown:
-      default-days: 7
+      default-days: 3
     open-pull-requests-limit: 1
     labels:
       - dependencies
@@ -65,7 +65,7 @@ updates:
       time: "09:00"
       timezone: America/Chicago
     cooldown:
-      default-days: 7
+      default-days: 3
     open-pull-requests-limit: 3
     labels:
       - dependencies

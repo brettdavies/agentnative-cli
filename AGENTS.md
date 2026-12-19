@@ -1,7 +1,7 @@
 ---
 name: agentnative
 binary: anc
-description: Agent-native CLI linter that audits whether a CLI follows the 8 agent-readiness principles. Bundle covers operator-facing usage, project structure, and the audit catalog.
+description: Audits websites and CLIs for AI agent readiness, CLIs against the 8 agent-native principles and websites against the anc.dev web checks. Bundle covers operator-facing usage, project structure, and the audit catalog.
 homepage: https://anc.dev
 repository: https://github.com/brettdavies/agentnative-cli
 ---

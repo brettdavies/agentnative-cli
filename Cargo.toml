@@ -1,13 +1,13 @@
 [package]
 name = "agentnative"
-version = "0.9.2"
+version = "0.9.3"
 edition = "2024"
-description = "The agent-native CLI linter — audit whether your CLI follows agent-readiness principles"
+description = "Audits websites and CLIs for AI agent readiness from your own machine: llms.txt, Markdown, MCP server and WebMCP checks matching anc.dev, for public, localhost and private sites; behavioral probes of any CLI plus Rust and Python source audits against the 8 agent-native principles; JSON scorecards and a score badge."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/brettdavies/agentnative-cli"
 homepage = "https://anc.dev"
 documentation = "https://docs.rs/agentnative"
-keywords = ["cli", "linter", "agent", "ast-grep", "developer-tools"]
+keywords = ["agent-readiness", "linter", "cli", "llms-txt", "mcp"]
 categories = ["command-line-utilities", "development-tools"]
 authors = ["Brett Davies <pm8fp22mbg@privaterelay.appleid.com>"]
 readme = "README.md"

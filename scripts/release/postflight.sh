@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.14 (generic)
+# Canonical version: 2026.12.15 (generic)
 #
 # Verify the vX.Y.Z tag's downstream pipeline landed cleanly. Also reusable
 # for verifying a deployed env (staging or prod) when the project ships
@@ -48,8 +48,11 @@
 #   --tag vX.Y.Z            Override the tag (default: derived from Cargo.toml; falls back to latest git tag,
 #                           which a site, with SITE_VERSION_BASE set, always uses: its stamp tag is its version).
 #                           Pass it explicitly for a library release: <crate>-vX.Y.Z
-#   --crate NAME            Override the crate name for the `crates` gate. Default: the root Cargo.toml
-#                           [package].name, or the sole workspace default member when the root is virtual
+#   --crate NAME            Override the crate name for the `crates` gate. Default: the member whose
+#                           tag_prefix a library tag (<crate>-vX.Y.Z) carries; else the release
+#                           package's [package].name (the root Cargo.toml, or the RELEASE_MANIFEST
+#                           that release.env names when the root is virtual); else the sole workspace
+#                           member, and more than one needs --crate
 #   --staging-url URL       Override the staging URL for surface-smoke
 #   --prod-url URL          Override the prod URL for surface-smoke
 #
@@ -825,7 +828,7 @@ gate_tags() {
 # the suite in scripts/release/surface-smoke.sh and the `all` runner picks it
 # up automatically. The sub-script must accept --result-file PATH per the
 # contract in _lib.sh's delegate_to_subscript helper. Same suite as preflight
-# uses against the local dev server; only the URL differs.
+# runs against a staging URL or the local dev server; only the URL differs.
 
 gate_surface_smoke() {
   local surface_script url

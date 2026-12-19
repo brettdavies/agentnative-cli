@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.14 (generic)
+# Canonical version: 2026.12.15 (generic)
 #
 # Shared bash utilities for the release-(pre|post)flight orchestrators and any
 # project-authored surface-smoke suite that wants to participate in the
@@ -440,20 +440,24 @@ have_bin() {
 
 # 1Password helpers (read-only) ----------------------------------------------
 #
-# Reads from the secrets-dev vault via the 1password skill's read_field.sh. The
-# skill enforces --vault secrets-dev and the brettdavies naming/tagging
-# conventions; calling `op read` directly would bypass those. Set
-# OP_SERVICE_ACCOUNT_TOKEN in the environment (or use a service-account-bound
-# shell) before invoking. Returns empty string if the skill isn't installed or
-# the field doesn't exist; callers gate on `[[ -n "$value" ]]` and SKIP cleanly.
+# Reads from the secrets-dev vault via the 1password skill's read_field.sh,
+# which passes the skill's default vault (secrets-dev, set in the skill's
+# scripts/_defaults.sh) and applies the brettdavies naming/tagging conventions;
+# calling `op read` directly would bypass those. Set OP_SERVICE_ACCOUNT_TOKEN in
+# the environment (or use a service-account-bound shell) before invoking. Asks
+# read_field.sh for the one field `$2` of item `$1`. Prints no value and returns
+# 1 if the skill isn't installed or read_field.sh fails (no such item or field);
+# read_field.sh's one-line reason reaches stderr, and a value reaches stdout
+# alone. A caller under `set -e` writes `|| true` and then gates on
+# `[[ -n "$value" ]]` to SKIP cleanly.
 #
-# Example: dev_bearer=$(read_1p "<APP-NAME>" credential)
+# Example: dev_bearer=$(read_1p "<APP-NAME>" credential || true)
 
 readonly OP_SKILL="${OP_SKILL:-$HOME/.claude/skills/1password/scripts}"
 
 read_1p() {
   [[ -x "$OP_SKILL/read_field.sh" ]] || return 1
-  "$OP_SKILL/read_field.sh" "$1" "$2" 2>/dev/null
+  "$OP_SKILL/read_field.sh" "$1" "$2"
 }
 
 # Final summary --------------------------------------------------------------

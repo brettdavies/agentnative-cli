@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.12.14 (generic) -->
+<!-- Canonical version: 2026.12.15 (generic) -->
 <!-- canonical: version-scheme semver -->
 # Releasing `agentnative`
 
@@ -46,8 +46,8 @@ gh pr create --base dev --title "feat(scope): what changed"
 Paths that live only on `dev` and never ship to `main` can be committed directly to `dev` without a feature branch or
 PR. The `guard-main-docs` workflow blocks them from `main` PRs regardless. The exception applies to:
 
-- Engineering docs: `docs/brainstorms/`, `docs/ideation/`, `docs/plans/`, `docs/research/`, `docs/reviews/`,
-  `docs/solutions/`, and anything under `.context/`.
+- Engineering docs: `docs/architecture/`, `docs/brainstorms/`, `docs/ideation/`, `docs/plans/`, `docs/research/`,
+  `docs/reviews/`, `docs/solutions/`, and anything under `.context/`.
 - Prose-check stack: `styles/`, `.vale.ini`, `scripts/prose-check.sh`.
 
 The standard feature → PR → squash-merge flow remains required for everything else, including consumer-facing markdown
@@ -125,14 +125,14 @@ plain `anc --version` line, `anc X.Y.Z`, which scripts parse.
 
 ### The six headings
 
-| Heading            | Holds                                                                   | Bump  |
-| ------------------ | ----------------------------------------------------------------------- | ----- |
+| Heading | Holds | Bump |
+| --- | --- | --- |
 | `Breaking changes` | a contract surface removed, renamed, or retyped, or its meaning changed | major |
-| `Added`            | a new contract surface                                                  | minor |
-| `Changed`          | a visible change outside the contract                                   | patch |
-| `Deprecated`       | a contract surface marked for removal                                   | minor |
-| `Fixed`            | behavior brought back to the documented contract                        | patch |
-| `Documentation`    | documentation only                                                      | patch |
+| `Added` | a new contract surface | minor |
+| `Changed` | a visible change outside the contract | patch |
+| `Deprecated` | a contract surface marked for removal | minor |
+| `Fixed` | behavior brought back to the documented contract | patch |
+| `Documentation` | documentation only | patch |
 
 `generate-changelog.py` writes them in this order and any other heading after them. A contract removal is a
 `Breaking changes` bullet that starts with "Remove"; a removal outside the contract goes under `Changed`, or is left
@@ -175,9 +175,9 @@ None: anc follows the bump, the pre-1.0 rule, and the MSRV rule as written.
 Before cutting a release branch, walk [`RELEASES-PREFLIGHT.md`](./RELEASES-PREFLIGHT.md) end-to-end. Any unchecked item
 holds the release.
 
-Engineering docs (`docs/plans/`, `docs/solutions/`, `docs/brainstorms/`, `docs/reviews/`) live on `dev` only.
-`guard-main-docs.yml` blocks them from reaching `main`, and `guard-release-branch.yml` rejects any PR to main whose head
-isn't `release/*`.
+The guarded paths (`docs/plans/` and `docs/solutions/` among them; `scripts/release/guarded-paths.sh` prints the whole
+set) live on `dev` only. `guard-main-docs.yml` blocks them from reaching `main`, and `guard-release-branch.yml` rejects
+any PR to main whose head isn't `release/*`.
 
 **Branch naming**: `release/v<version>` or `release/v<version>-<slug>` (e.g. `release/v0.1.0`,
 `release/v0.2.0-python-checks`). The `v<version>` prefix is required: `scripts/generate-changelog.py` extracts the
@@ -317,11 +317,11 @@ procedure.
 
 ### Cherry-pick conflicts on guarded paths
 
-Cherry-picks of feature PRs that touched `docs/plans/` / `docs/brainstorms/` / `docs/ideation/` / `docs/reviews/` /
-`docs/solutions/` / `.context/` files will hit modify/delete conflicts on the release branch. Those paths exist on `dev`
-but are blocked from `main` by `guard-main-docs.yml`, so the cherry-pick sees them as "deleted in HEAD, modified in
-`<commit>`". A PR that renames such a file (e.g., a repo-wide noun rename) also produces rename/delete conflicts on the
-same paths.
+Cherry-picks of feature PRs that touched a guarded path (`docs/plans/`, `docs/solutions/`, `.context/`, and the rest of
+the set `scripts/release/guarded-paths.sh` prints) will hit modify/delete conflicts on the release branch. Those paths
+exist on `dev` but are blocked from `main` by `guard-main-docs.yml`, so the cherry-pick sees them as "deleted in HEAD,
+modified in `<commit>`". A PR that renames such a file (e.g., a repo-wide noun rename) also produces rename/delete
+conflicts on the same paths.
 
 Resolution (the standard `git rm` is denied by repo policy; use the plumbing form):
 
@@ -357,7 +357,7 @@ After the `release/v<version> → main` PR merges, tag and push:
 ```bash
 git checkout main && git pull
 git tag -a -m "Release v0.2.0" v0.2.0
-git push origin main --tags
+git push origin v0.2.0
 ```
 
 Always use annotated tags (`-a -m`), and tag `main`'s head. The tag push runs `.github/workflows/release.yml`, which
@@ -756,7 +756,9 @@ BAD=v0.2.0       # the release being rolled back
 # (cargo install, cargo binstall, which follows the crates.io index) skip it.
 cargo yank --version "${BAD#v}" agentnative
 
-# GitHub Release: re-point /releases/latest at the last-good tag.
+# GitHub Release: re-point /releases/latest, which install scripts and `gh release download` read,
+# at the last-good tag. cargo-binstall does not read it: it takes the newest unyanked version from
+# the index, so the yank above is what moves it.
 gh release edit "$PREV" --latest
 gh release edit "$BAD" --prerelease
 

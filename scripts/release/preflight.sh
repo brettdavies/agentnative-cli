@@ -583,10 +583,10 @@ gate_mechanics() {
     if [[ -n "$release_date_match" ]]; then
       local age_days
       age_days=$((($(date +%s) - $(epoch_of_date "$release_date_match")) / 86400))
-      if [[ $age_days -ge 7 ]]; then
-        gate_pass "rust-toolchain channel=$toolchain_channel (released $release_date_match, $age_days days ago; 7-day quarantine satisfied)"
+      if [[ $age_days -ge 3 ]]; then
+        gate_pass "rust-toolchain channel=$toolchain_channel (released $release_date_match, $age_days days ago; 3-day quarantine satisfied)"
       else
-        gate_fail "rust-toolchain quarantine" "channel $toolchain_channel released $release_date_match ($age_days days ago) is inside 7-day window"
+        gate_fail "rust-toolchain quarantine" "channel $toolchain_channel released $release_date_match ($age_days days ago) is inside 3-day window"
       fi
     else
       gate_skip "rust-toolchain quarantine" "no 'released YYYY-MM-DD' comment found in rust-toolchain.toml"

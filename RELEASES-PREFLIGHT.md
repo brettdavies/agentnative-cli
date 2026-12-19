@@ -31,25 +31,28 @@ Most of this checklist can run from one script. Build the release binary first
 scripts/release/preflight.sh all
 ```
 
+`all` runs `canon-drift`, which needs `jaq`, `tar`, and `gh` logged in with read access to `brettdavies/agent-skills`.
+
 The preflight script (`scripts/release/preflight.sh`) is **project-authored**: the shared scaffolding (gate helpers,
-1Password reads, `shred -u` tempdir cleanup, subcommand dispatch, surface, changelog-sections, semver and mechanics
-gates) is vendored from the `github-repo-setup` skill's skeleton, and the project-specific smoke body lives in a sibling
-script (`scripts/release/smoke.sh`) that the roster delegates to, as it delegates drift to the vendored
+1Password reads, `shred -u` tempdir cleanup, subcommand dispatch, canon-drift, surface, changelog-sections, semver and
+mechanics gates) is vendored from the `github-repo-setup` skill's skeleton, and the project-specific smoke body lives in
+a sibling script (`scripts/release/smoke.sh`) that the roster delegates to, as it delegates drift to the vendored
 `scripts/release/drift.sh`. `all` runs the drift gate first, since nothing else matters while `main` holds changes `dev`
-never received. The recipes in the sections below document what each gate verifies and serve as the manual fallback when
-running by hand.
+never received, and canon-drift second. The recipes in the sections below document what each gate verifies and serve as
+the manual fallback when running by hand.
 
 Sub-commands let you re-run one section in isolation:
 
-| Sub-command          | What it checks                                                                                                              | Source of truth                                                |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `drift`              | Commits on `main` that `dev` lacks, `.github/` parity, lockfile packages `main` has newer                                   | `scripts/release/drift.sh`                                     |
-| `surface`            | Commits since the last release reached `dev`, files changed since the last tag, breaking markers                            | `git log`, `git diff`                                          |
-| `smoke`              | Schema parity, multi-target audit runs, scorecard validation, negative control, web divergence ledger                       | `scripts/release/smoke.sh`                                     |
-| `mechanics`          | Version, lockfile, toolchain age, advisories, leak check, unguarded docs, diff-B, migration guide                           | `Cargo.toml`, `CHANGELOG.md`, `cargo deny`, `guarded-paths.sh` |
-| `changelog-sections` | No PR merged into `dev` since the last release leaves its changelog entry to its title for want of a `## Changelog` section | `generate-changelog.py --audit-sections`, `gh`                 |
-| `semver`             | cargo-semver-checks against the release type the version bump claims over the last `v` tag                                  | `cargo semver-checks`                                          |
-| `all`                | Every above sequentially, drift first                                                                                       |                                                                |
+| Sub-command          | What it checks                                                                                                                                                                                         | Source of truth                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `drift`              | Commits on `main` that `dev` lacks, `.github/` parity, lockfile packages `main` has newer                                                                                                              | `scripts/release/drift.sh`                                     |
+| `canon-drift`        | Every vendored copy against agent-skills' template for it, through agent-skills' `check-canonical-drift.sh` run from a tarball of its `main`; fails on any drifted copy or any canon it could not read | agent-skills `main`, via `gh`                                  |
+| `surface`            | Commits since the last release reached `dev`, files changed since the last tag, breaking markers                                                                                                       | `git log`, `git diff`                                          |
+| `smoke`              | Schema parity, multi-target audit runs, scorecard validation, negative control, web divergence ledger                                                                                                  | `scripts/release/smoke.sh`                                     |
+| `mechanics`          | Version, lockfile, toolchain age, advisories, leak check, unguarded docs, diff-B, migration guide                                                                                                      | `Cargo.toml`, `CHANGELOG.md`, `cargo deny`, `guarded-paths.sh` |
+| `changelog-sections` | No PR merged into `dev` since the last release leaves its changelog entry to its title for want of a `## Changelog` section                                                                            | `generate-changelog.py --audit-sections`, `gh`                 |
+| `semver`             | cargo-semver-checks against the release type the version bump claims over the last `v` tag                                                                                                             | `cargo semver-checks`                                          |
+| `all`                | Every above sequentially, drift first                                                                                                                                                                  |                                                                |
 
 Flags:
 
@@ -145,6 +148,34 @@ Dependabot raises the same fix again.
 - [ ] `dev`-newer packages are the routine updates this release ships; the gate counts them and does not list them.
 
 <!-- canonical:end drift-gate -->
+
+### Vendored copies against canon
+
+Driven by `scripts/release/preflight.sh canon-drift`.
+
+`drift` compares `main` with `dev`, so a vendored copy that both branches hold at the same old version passes it. This
+gate compares each copy with the template agent-skills keeps for it. It reads the current commit of agent-skills `main`
+under `gh`'s own login (the repository is private), extracts that commit's tarball into a temporary directory that the
+script removes on exit, and runs that tree's `github-repo-setup/scripts/check-canonical-drift.sh --json` on this
+repository. The check runs with only `PATH`, `HOME`, and `TMPDIR`, so no token variable reaches it, but it runs as the
+caller with the caller's home and network: it can read and write what that home holds, `gh`'s stored login included, so
+the gate trusts agent-skills `main` as it trusts a checkout of it. The gate prints the canon commit it compared with.
+
+- [ ] Every present copy is in sync, a skeleton, absent, or declared `canonical: repo-owned`.
+
+  A copy that differs from its source fails the gate, which names the file, the stamp the copy carries, and the stamp
+  canon carries. Refresh it from its source, or mark the lines the repository keeps: `canonical:repo-begin` and
+  `canonical:repo-end` around lines that differ in a `normalized` or `section` entry. A `verbatim` entry compares bytes
+  and reads no region, so a file in one that keeps a difference declares `canonical: repo-owned` in its first 10 lines,
+  with the reason on the same line. `repo-owned` stops the check from comparing that file at all.
+
+- [ ] The check read every source it needs.
+
+  Four of canon's sources are files in the maintainer's home (the markdownlint config, the editorconfig, the
+  gitattributes block, and the PR template), which the check reads from the machine it runs on, not from the tarball.
+  A source it cannot find reports `source-missing`, which fails this gate although the check's own exit code does not.
+  A canon the gate could not fetch (not logged in to `gh`, no read access, no network), a tarball without the check, and
+  a check that cannot run each fail the gate with a `fix:` line.
 
 ### Dependabot preflight
 
@@ -313,8 +344,8 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
 
 ### Post-tag verification
 
-Moved to [`RELEASES-POSTFLIGHT.md`](./RELEASES-POSTFLIGHT.md) because tagging happens **after** the release-branch cut
-and PR-to-main merge, so verification of the tag-triggered pipeline (`release.yml` → homebrew-tap →
+Post-tag verification lives in [`RELEASES-POSTFLIGHT.md`](./RELEASES-POSTFLIGHT.md): tagging happens **after** the
+release-branch cut and PR-to-main merge, so verification of the tag-triggered pipeline (`release.yml` → homebrew-tap →
 `finalize-release.yml` → crates.io publish → fresh-machine install smokes) is post-flight, not pre-flight. Run
 `scripts/release/postflight.sh all` immediately after `git push origin vX.Y.Z`.
 

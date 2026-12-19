@@ -1,4 +1,4 @@
-# Canonical version: 2026.11.04 (rust)
+# Canonical version: 2026.12.14 (rust)
 #
 # Fails a pull request whose changelog block uses a heading outside the six, or
 # whose anc surface grows or shrinks without what that change needs;
@@ -18,8 +18,9 @@ on:
 permissions:
   contents: read
 
-# A literal token leads the key: a key built only from context is one the
-# called workflow also produces, and its queue would cancel this run.
+# A literal token leads the key, so it cannot match a group a reusable workflow
+# builds from context. rust-changelog-bump.yml declares none, so this is the
+# only group.
 concurrency:
   group: changelog-bump-${{ github.ref }}
   cancel-in-progress: true

@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.12.15 (generic) -->
+<!-- Canonical version: 2026.12.19 (generic) -->
 # Releases rationale
 
 Companion to [`RELEASES.md`](./RELEASES.md). RELEASES.md is the runbook (commands, paths, decision tables). This file
@@ -78,10 +78,10 @@ perspective; they belong in this file, the script outputs, and the commit histor
 
 ### Why `feat`/`fix` are preferred over `chore`
 
-`cliff.toml` drops commits whose subject starts with `chore`, `style`, `test`, `ci`, or `build` regardless of body
-content. Mistyping a user-facing change as `chore` silently strips it from release notes. Prefer `feat` / `fix` when the
-change has any user-observable effect (config defaults, env vars, default behaviors, new commands, output format
-changes).
+`cliff.toml` drops commits whose subject starts with `chore`, `style`, `test`, `ci`, or `build`, unless the subject
+carries `!` or the body carries `BREAKING CHANGE:`, which go to the Breaking group first. Mistyping a user-facing change
+as `chore` silently strips it from release notes. Prefer `feat` / `fix` when the change has any user-observable effect
+(config defaults, env vars, default behaviors, new commands, output format changes).
 
 Security advisory bumps in particular use `fix(deps):`, never `chore(deps):`, so they appear in the changelog. A bumped
 dependency that closes a CVE is user-visible value, not internal tooling.
@@ -145,7 +145,7 @@ guarded.
 ### Why the release enumerates what it adds
 
 The leak check screens the diff against the registered set, so it says nothing about a category nobody registered. A new
-engineering directory or a stray note under `docs/` passes the local check and `guard-main-docs` alike. Step D lists
+engineering directory or a stray note under `docs/` passes the local check and `guard-main-docs` alike. Check D lists
 every `docs/` file and every markdown file the release adds to `main` outside the guarded set and puts them in front of
 a human; each one needs a reason to ship, or it gets registered in `extra_paths` and dropped from the branch. Root-level
 markdown is in scope because an agent-facing glossary at the repo root is exactly the kind of addition a `docs/`-only

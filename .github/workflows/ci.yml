@@ -1,4 +1,4 @@
-# Canonical version: 2026.11.07 (rust)
+# Canonical version: 2026.12.19 (rust)
 #
 # Source repo CI wrapper: calls the centralized reusable workflows.
 # Copy to .github/workflows/ci.yml in the tool repo.
@@ -8,15 +8,15 @@
 # Without that script the scope job fails, and every Rust job runs.
 # rust-ci.yml runs fmt and clippy, the tests under cargo-nextest (the `ci`
 # profile in .config/nextest.toml), cargo-deny check, package check, Windows
-# check, and changelog verification (on PRs to main), plus each job an input
-# below turns on.
-# lint-basics.yml runs actionlint and markdownlint.
+# check, shellcheck, and changelog verification (on PRs to main), plus each job
+# an input below turns on.
+# lint.yml calls lint-basics.yml, which runs actionlint and markdownlint.
 # No secrets required: only contents: read and pull-requests: read, and
 # actions: write on the prune-caches job, which deletes caches.
 #
 # Checks run on pull requests: merges to main and dev are squash merges, so the
 # merge commit's tree equals the PR head these jobs already verified. The
-# compensating local gate is the hook pair at scripts/hooks/, which mirrors
+# compensating local gate is the hook pair at scripts/hooks/, which runs most of
 # these jobs before the push leaves the machine.
 #
 # A push to dev, or a manual dispatch, is a warm run; finalize-release.yml
@@ -49,11 +49,11 @@ permissions:
   contents: read
   pull-requests: read
 
-# The group key leads with a literal token naming this workflow. A key built
-# only from context (`${{ github.workflow }}`) is one the reusables called below
-# also produce, because `github.workflow` resolves to this caller's name inside
-# a called workflow; both then land in one group and a reusable's queue cancels
-# this run. The reusables carry their own `rust-ci-` and `lint-basics-` tokens.
+# The group key leads with a literal token naming this workflow. Inside a called
+# workflow `github.workflow` resolves to this caller's name, so a key built only
+# from context can equal one a reusable builds, and the two runs then cancel each
+# other. The reusables called below lead with their own tokens
+# (`rust-change-scope-`, `rust-ci-`).
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -74,8 +74,9 @@ env:
 jobs:
   # Whether the change can reach cargo, by scripts/cargo-inputs.sh. A
   # documentation-only PR skips every Rust job, and a skipped job reports
-  # success, so required checks still pass. The `ci` job runs unless this
-  # answered `false`, so a scope job that fails runs the full battery.
+  # success, so required checks still pass. The jobs in `ci` are skipped only
+  # when this answered `false` (the `docs_only` input), so a scope job that fails
+  # runs the full battery.
   scope:
     if: github.event_name == 'pull_request'
     uses: brettdavies/.github/.github/workflows/rust-change-scope.yml@main
@@ -84,7 +85,7 @@ jobs:
     needs: scope
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     uses: brettdavies/.github/.github/workflows/rust-ci.yml@main
-    # The rust-ci inputs a caller sets, one line each. The reusable's
+    # The rust-ci inputs a caller most often sets, one line each. The reusable's
     # on.workflow_call.inputs lists every input with its description and default.
     #   advisories_blocking         an advisory fails the run (set below)
     #   audit_ref                   the ref the Security audit job checks out; default the run's commit

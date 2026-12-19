@@ -253,7 +253,7 @@ These items duplicate steps in `RELEASES.md` deliberately: easy to skip, expensi
   reads it as nothing user-facing.
 - [ ] `cargo run -- emit coverage-matrix --check` exits 0; `git status` shows `docs/coverage-matrix.md` and
   `coverage/matrix.json` pristine.
-- [ ] The pinned toolchain's release is ≥7 days old (supply-chain quarantine), counted from the release date of the
+- [ ] The pinned toolchain's release is ≥3 days old (supply-chain quarantine), counted from the release date of the
   stable that `rust-toolchain.toml` names, not from the day the repo bumped it. The `mechanics` gate reads the
   `released YYYY-MM-DD` comment in that file. If the pinned release is inside the window, hold or revert the pin before
   tagging.

@@ -127,7 +127,9 @@ jobs:
   # required `ci / <job>` name. rust-cache keys on the reusable's job ids, not
   # this caller's, so these are the caches the `ci` call restores. It turns on
   # the same optional jobs as the `ci` call, so each of those has a cache to
-  # restore.
+  # restore. It must also pass the same `test_runner`: that input picks the job
+  # ids (`cargo` runs `check`; `nextest` runs `fmt-clippy` and `tests`), so a
+  # different value warms caches that `ci` never restores.
   warm:
     if: github.event_name != 'pull_request'
     uses: brettdavies/.github/.github/workflows/rust-ci.yml@main

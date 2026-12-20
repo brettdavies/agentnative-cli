@@ -16,4 +16,4 @@ permissions:
 
 jobs:
   preflight:
-    uses: brettdavies/.github/.github/workflows/dependabot-preflight.yml@4981e4f8f9b08eac465635a6d547ae078a059bd5 # main as of 2026-09-07
+    uses: brettdavies/.github/.github/workflows/dependabot-preflight.yml@f2d57f0d6b73a5733edf0d010e0b95e34028e771 # main as of 2026-12-19

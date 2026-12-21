@@ -387,9 +387,10 @@ check_msrv() {
   [ -n "$msrv" ] || skip "msrv" "no rust-version in Cargo.toml" || return
   # Here-string, not a pipe: `grep -q` exits at its first match, and under
   # `pipefail` a producer killed that way makes a matching pipeline non-zero.
-  # See references/pre-push-hook-steps.md § "A pipeline's exit status is not a
-  # verdict". rustup's output is far too small to trip it today; the form is
-  # what keeps that true when a check like this is copied somewhere it matters.
+  # See github-repo-setup's references/pre-push-hook-steps.md § "A pipeline's
+  # exit status is not a verdict". rustup's output is far too small to trip it
+  # today; the form is what keeps that true when a check like this is copied
+  # somewhere it matters.
   grep -q "^${msrv}" <<<"$(rustup toolchain list 2>/dev/null)" \
     || skip "msrv (${msrv})" "install via \`rustup toolchain install ${msrv}\`" || return
   cargo "+${msrv}" check --quiet 2>&1

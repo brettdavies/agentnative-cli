@@ -40,6 +40,9 @@
 #                       Access service token for a gated staging host. Set both for the one command;
 #                       the script restarts without them in its environment, so no child can read
 #                       them, and hands them to the surface smoke alone, on a pipe
+#   CANON_FETCH_TIMEOUT_SECONDS
+#                       Whole seconds canon-drift allows each of its two fetches (default 60). The
+#                       bound needs GNU timeout or gtimeout; with neither, a fetch runs unbounded
 #
 # Exit codes:
 #   0 = all gates passed (or skipped with reason)
@@ -273,6 +276,9 @@ gate_drift() {
 
 readonly CANON_REPO="brettdavies/agent-skills"
 readonly CANON_CHECK="github-repo-setup/scripts/check-canonical-drift.sh"
+# Each fetch takes under 2 s on a fast link. The tarball is about 7 MB, so 60 s
+# still covers a link near 1 Mbit/s.
+CANON_FETCH_TIMEOUT_SECONDS="${CANON_FETCH_TIMEOUT_SECONDS:-60}"
 CANON_TMP=""
 
 cleanup_canon() {
@@ -288,6 +294,31 @@ canon_failure() {
   cleanup_canon
 }
 
+# canon_fetch ARGS...: `gh api ARGS`, bounded when this machine has GNU timeout
+# or gtimeout, with its stderr in $CANON_TMP/err. Returns 124 only when the bound
+# ended it, naming that in the same file, and 1 for any other failure.
+# --foreground keeps gh in the script's process group, so Ctrl-C still reaches it.
+canon_fetch() {
+  local bound=() tool rc=0 started=$SECONDS
+  # The probe passes over a missing tool and BusyBox's, which has no --foreground.
+  for tool in timeout gtimeout; do
+    "$tool" --foreground 1 true >/dev/null 2>&1 || continue
+    bound=("$tool" --foreground -k 5 "$CANON_FETCH_TIMEOUT_SECONDS")
+    break
+  done
+  # Under set -u, bash before 4.4 rejects a bare expansion of an empty array.
+  ${bound[@]+"${bound[@]}"} gh api "$@" 2>"$CANON_TMP/err" || rc=$?
+  [[ "$rc" -ne 0 ]] || return 0
+  # timeout exits 137 for its own -k kill and for any other SIGKILL; only its
+  # own comes after the bound.
+  if [[ ${#bound[@]} -gt 0 && ($rc -eq 124 || $rc -eq 137) ]] \
+    && ((SECONDS - started >= CANON_FETCH_TIMEOUT_SECONDS)); then
+    echo "the fetch did not finish in ${CANON_FETCH_TIMEOUT_SECONDS}s" >"$CANON_TMP/err"
+    return 124
+  fi
+  return 1
+}
+
 gate_canon_drift() {
   header "Canon drift (vendored copies against $CANON_REPO)"
   require_bin gh
@@ -296,21 +327,36 @@ gate_canon_drift() {
 
   local rerun="scripts/release/preflight.sh canon-drift"
   local auth_fix="check gh auth status: the gate reads $CANON_REPO, a private repository, with gh's own login; then rerun $rerun"
-  local sha tree status=0 records summary in_sync owned drifted
+  local sha tree status=0 records summary in_sync owned drifted fetched=0 fix timeout_fix
 
+  # The elapsed-time test is integer arithmetic, and timeout reads 0 as no bound.
+  if [[ ! "$CANON_FETCH_TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
+    canon_failure "CANON_FETCH_TIMEOUT_SECONDS is '$CANON_FETCH_TIMEOUT_SECONDS', not a whole number of seconds above 0" \
+      "unset it for the 60s default, or rerun as CANON_FETCH_TIMEOUT_SECONDS=120 $rerun"
+    return
+  fi
+  timeout_fix="check that this machine reaches api.github.com; if the fetch is only slow, rerun as CANON_FETCH_TIMEOUT_SECONDS=$((CANON_FETCH_TIMEOUT_SECONDS * 3)) $rerun"
   CANON_TMP=$(mktemp -d "${TMPDIR:-/tmp}/preflight-canon-XXXXXX")
   tree="$CANON_TMP/tree"
   mkdir "$tree"
 
   # heads/main names the branch; a bare main can resolve to a tag of that name.
-  if ! sha=$(gh api "repos/$CANON_REPO/commits/heads/main" --jq .sha 2>"$CANON_TMP/err") || [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-    canon_failure "could not read the current commit of $CANON_REPO main: $(tr '\n' ' ' <"$CANON_TMP/err" | head -c 300)" "$auth_fix"
+  sha=$(canon_fetch "repos/$CANON_REPO/commits/heads/main" --jq .sha) || fetched=$?
+  if [[ "$fetched" -ne 0 || ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+    fix=$auth_fix
+    [[ "$fetched" -ne 124 ]] || fix=$timeout_fix
+    canon_failure "could not read the current commit of $CANON_REPO main: $(tr '\n' ' ' <"$CANON_TMP/err" | head -c 300)" "$fix"
     return
   fi
   printf "  canon: %s main at %s\n" "$CANON_REPO" "$sha"
 
-  if ! gh api "repos/$CANON_REPO/tarball/$sha" 2>"$CANON_TMP/err" | tar -xzf - -C "$tree" --strip-components=1 2>>"$CANON_TMP/err"; then
-    canon_failure "could not fetch and extract the tarball of $CANON_REPO at $sha: $(tr '\n' ' ' <"$CANON_TMP/err" | head -c 300)" "$auth_fix"
+  # A file, not a pipe into tar: under pipefail tar's status on a cut-off stream
+  # would replace the one that says the bound ended the fetch.
+  canon_fetch "repos/$CANON_REPO/tarball/$sha" >"$CANON_TMP/canon.tar.gz" || fetched=$?
+  if [[ "$fetched" -ne 0 ]] || ! tar -xzf "$CANON_TMP/canon.tar.gz" -C "$tree" --strip-components=1 2>>"$CANON_TMP/err"; then
+    fix=$auth_fix
+    [[ "$fetched" -ne 124 ]] || fix=$timeout_fix
+    canon_failure "could not fetch and extract the tarball of $CANON_REPO at $sha: $(tr '\n' ' ' <"$CANON_TMP/err" | head -c 300)" "$fix"
     return
   fi
   if [[ ! -f "$tree/$CANON_CHECK" ]]; then
@@ -349,7 +395,7 @@ gate_canon_drift() {
   } <<<"$summary" || true
   drifted=${drifted%$'\n'}
   if [[ -n "$drifted" ]]; then
-    local fix="refresh each file from its source in $CANON_REPO at ${sha:0:12} (github-repo-setup/references/canonical-source-pointers.md there says how), or keep a difference: canonical:repo-begin and canonical:repo-end around the lines that differ in a normalized or section entry, or canonical: repo-owned in the first 10 lines of a file in a verbatim entry, which stops the check from comparing that file; then rerun $rerun"
+    fix="refresh each file from its source in $CANON_REPO at ${sha:0:12} (github-repo-setup/references/canonical-source-pointers.md there says how), or keep a difference: canonical:repo-begin and canonical:repo-end around the lines that differ in a normalized or section entry, or canonical: repo-owned in the first 10 lines of a file in a verbatim entry, which stops the check from comparing that file; then rerun $rerun"
     # An unread source is this machine's gap, and repo-owned would end that file's
     # comparison for good.
     [[ "$drifted" != *": source-missing, "* ]] \

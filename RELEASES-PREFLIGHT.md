@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.12.19 (generic) -->
+<!-- Canonical version: 2026.12.21 (generic) -->
 # Pre-release verification: `agentnative`
 
 Operational pre-flight checklist. Walk it before step 1 of
@@ -56,9 +56,12 @@ Sub-commands let you re-run one section in isolation:
 
 Flags:
 
-- `--smoke-home PATH`: reuse an existing seeded `$SMOKE_HOME` instead of creating + seeding
-- `--no-cleanup`: keep `$SMOKE_HOME` after exit (default: shred on exit)
+- `--smoke-home PATH`: reuse an existing seeded `$SMOKE_HOME` instead of creating + seeding; it is never shredded
+- `--no-cleanup`: after exit, keep the `$SMOKE_HOME` a gate seeded (default: shred it)
 - `--tag TAG`: override `LAST_TAG` resolution (default: the newest `v[0-9]*` tag)
+
+An exported `SMOKE_HOME` is reused like `--smoke-home` and never shredded. A home that is reused, or kept by
+`--no-cleanup`, holds its seeded credentials until you shred it.
 
 `anc` is a single-binary CLI with no deployed HTTP surface, so `scripts/release/surface-smoke.sh` is not vendored.
 Under `all` the surface-smoke gate skips; the `surface-smoke` sub-command, asked for by name, fails, since a by-name run
@@ -175,8 +178,8 @@ the gate trusts agent-skills `main` as it trusts a checkout of it. The gate prin
   gitattributes block, and the PR template), which the check reads from the machine it runs on, not from the tarball.
   A source it cannot find reports `source-missing`, which fails this gate although the check's own exit code does not.
   A canon the gate could not fetch (not logged in to `gh`, no read access, no network, or a fetch still running after
-  `CANON_FETCH_TIMEOUT_SECONDS`, 60 by default, on a machine with GNU `timeout` or `gtimeout`), a tarball without the check,
-  and a check that cannot run each fail the gate with a `fix:` line.
+  `CANON_FETCH_TIMEOUT_SECONDS`, 60 by default, on a machine whose `timeout` or `gtimeout` accepts `--foreground`), a
+  tarball without the check, and a check that cannot run each fail the gate with a `fix:` line.
 
 ### Dependabot preflight
 

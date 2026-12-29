@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.15 (generic)
+# Canonical version: 2026.12.21 (generic)
 #
 # Shared bash utilities for the release-(pre|post)flight orchestrators and any
 # project-authored surface-smoke suite that wants to participate in the
@@ -739,26 +739,58 @@ surface_reachable() {
 # need an isolated $HOME so the dev machine's real config / token store is
 # never touched. `shred -u` overwrites bytes before unlinking the tempdir on
 # exit (closes the exfil window for cred recovery off the FS, backups, or the
-# trash bin). Refuses to operate outside /tmp or $HOME as a path-typo guardrail
-# (mirrors the 1Password skill's stage_secret.sh contract).
+# trash bin). Refuses a path that does not resolve to somewhere below /tmp or
+# $HOME, a path-typo guardrail (mirrors the 1Password skill's stage_secret.sh
+# contract).
 #
 # Callers source _lib.sh, set SMOKE_HOME via mktemp inside their seed function,
-# and the EXIT trap handles cleanup. Set NO_CLEANUP=1 to skip the shred (useful
-# for debugging the seeded state after a failed gate).
+# and the EXIT trap handles cleanup. cleanup_smoke shreds whatever SMOKE_HOME
+# names, so a caller sets it only to a home it made; preflight.sh's trap calls it
+# only for a home ensure_smoke_home seeded. A seeded home that is refused stays on
+# disk: one whose path is relative, as a relative TMPDIR makes it, or resolves
+# outside /tmp and $HOME, as a TMPDIR that links out of $HOME does. Set
+# NO_CLEANUP=1 to skip the shred (useful for debugging the seeded state after a
+# failed gate).
 
 SMOKE_HOME="${SMOKE_HOME:-}"
 NO_CLEANUP="${NO_CLEANUP:-0}"
 
+# physical_dir PATH: the directory PATH names with every symlink resolved.
+physical_dir() (
+  cd -P -- "$1" 2>/dev/null && pwd -P
+)
+
+# True when the resolved directory $1 lies below the resolved /tmp or $HOME. A
+# root is ignored unless it is absolute and names the same directory as its
+# resolved form, and unless it is not /: an empty or relative $HOME would stand
+# for the working directory, one ending in a newline for its sibling, and / for
+# everything, including //path, since pwd -P keeps a leading //.
+shred_allows() {
+  local root resolved_root
+  for root in /tmp "${HOME:-}"; do
+    [[ "$root" == /* ]] || continue
+    resolved_root="$(physical_dir "$root")" || continue
+    [[ "$resolved_root" != / && "$resolved_root" -ef "$root" ]] || continue
+    [[ "$1" == "$resolved_root"/* ]] && return 0
+  done
+  return 1
+}
+
 shred_tmpdir() {
-  local dir="$1"
+  local dir="$1" resolved
   [[ -n "$dir" && -d "$dir" ]] || return 0
-  case "$dir" in
-    /tmp/* | "$HOME"/*) ;;
-    *)
-      echo "refusing to shred outside /tmp or \$HOME: $dir" >&2
-      return 1
-      ;;
-  esac
+  resolved="$(physical_dir "$dir")" || resolved=""
+  # A relative path names whatever the working directory is, and a typo that
+  # empties a variable ends in ".". Command substitution drops trailing newlines,
+  # so a directory named "x<newline>" resolves to its sibling "x", and a symlink
+  # "x" to it resolves to the link itself, which find does not walk: the resolved
+  # path must be a real directory and the one given. GNU find does not follow a
+  # symlinked starting point, so the resolved path is what it walks.
+  if [[ "$dir" != /* || -L "$resolved" || ! "$resolved" -ef "$dir" ]] || ! shred_allows "$resolved"; then
+    echo "refusing to shred outside /tmp or \$HOME: $dir" >&2
+    return 1
+  fi
+  dir="$resolved"
   if command -v shred >/dev/null 2>&1; then
     find "$dir" -type f -exec shred -u {} + 2>/dev/null || true
   else

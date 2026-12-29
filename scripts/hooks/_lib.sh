@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.19 (generic)
+# Canonical version: 2026.12.20 (generic)
 #
 # Shared helpers for the git hook pair. Sourced by scripts/hooks/pre-commit and
 # scripts/hooks/pre-push, never executed directly.
@@ -484,12 +484,22 @@ HOOK_ACTIONLINT_TIMEOUT_SECONDS="${HOOK_ACTIONLINT_TIMEOUT_SECONDS:-60}"
 check_actionlint() {
   [ "$#" -gt 0 ] || return "$HOOK_SKIPPED"
   have actionlint || skip "actionlint" "install via \`brew install actionlint\`" || return
-  local bound=() rc=0 started=$SECONDS
-  if have timeout; then
-    bound=(timeout -k 5 "$HOOK_ACTIONLINT_TIMEOUT_SECONDS")
-  elif have gtimeout; then
-    bound=(gtimeout -k 5 "$HOOK_ACTIONLINT_TIMEOUT_SECONDS")
+  # The elapsed-time test below is integer arithmetic, which wraps in 64 bits,
+  # and timeout reads 0 as no bound.
+  if [[ ! "$HOOK_ACTIONLINT_TIMEOUT_SECONDS" =~ ^[1-9][0-9]{0,5}$ ]]; then
+    echo "HOOK_ACTIONLINT_TIMEOUT_SECONDS is '$HOOK_ACTIONLINT_TIMEOUT_SECONDS', not a whole number of seconds from 1 to 999999" >&2
+    echo "fix: unset it for the 60s default, or set a whole number of seconds from 1 to 999999" >&2
+    return 1
   fi
+  local bound=() tool rc=0 started=$SECONDS
+  # --foreground keeps actionlint in the hook's process group, so Ctrl-C reaches
+  # it. The probe passes over a missing tool and BusyBox's, which has no
+  # --foreground.
+  for tool in timeout gtimeout; do
+    "$tool" --foreground 1 true >/dev/null 2>&1 || continue
+    bound=("$tool" --foreground -k 5 "$HOOK_ACTIONLINT_TIMEOUT_SECONDS")
+    break
+  done
   "${bound[@]}" actionlint "$@" || rc=$?
   # timeout exits 137 for its own -k kill and for any other SIGKILL; only its
   # own comes after the bound.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.19 (rust)
+# Canonical version: 2026.12.20 (rust)
 #
 # Fail a pull request whose changelog block uses a heading outside the six, or
 # whose CLI surface grows while the block names no minor-or-higher section (or,
@@ -56,9 +56,9 @@
 #
 # Exit codes: 0 = pass, 1 = a heading outside the six, a `###` line the PR page
 # and the release read differently, or the surface grew or
-# shrank and the block lacks what that change needs, 2 = a usage error or a tree
-# the parser cannot read. Each failure names what it found and ends on a `fix:`
-# line.
+# shrank and the block lacks what that change needs, 2 = a usage error, a
+# missing tool, or a tree the parser cannot read. Each failure names what it
+# found and ends on a `fix:` line.
 set -euo pipefail
 
 # CUSTOMIZE: the binary whose completions/<BIN>.bash describes the CLI, the
@@ -490,6 +490,12 @@ case "${1:-}" in
     [ "$#" -eq 4 ] || die "usage: $0 check <base-tree> <head-tree> <pr-body-file>" \
       "pass both trees and the PR body file; --help describes them"
     command -v python3 >/dev/null || die "python3 is not installed" "install python3, then rerun"
+    # The comparison changelog_block's Python makes, so `./Cargo.toml` is the root.
+    if python3 -B -I -S -c 'import sys; from pathlib import Path; sys.exit(Path(sys.argv[1]) == Path("Cargo.toml"))' "$MANIFEST"; then
+      command -v cargo >/dev/null \
+        || die "cargo is not installed, and MANIFEST is $MANIFEST, not the root Cargo.toml, so its changelog heading comes from cargo metadata" \
+          "install cargo, then rerun"
+    fi
     check "$2" "$3" "$4"
     ;;
   *)

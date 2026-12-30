@@ -1,4 +1,4 @@
-<!-- Canonical version: 2026.12.11 (generic) -->
+<!-- Canonical version: 2026.12.19 (generic) -->
 # Post-release verification: `agentnative`
 
 Operational post-flight checklist. Runs **after** the `release/v<version> → main` PR merges and you push the tag
@@ -51,12 +51,15 @@ Flags:
 
 Run once the tag is pushed.
 
-- [ ] **`release.yml` green end-to-end.** The run is the one titled `Release vX.Y.Z`, which `gh run list --workflow
-  release.yml --event workflow_dispatch --limit 3` lists. `gh run watch <id> --exit-status` then verify with
-  `gh run view <id> --json conclusion --jq .conclusion` because the watcher exit code alone is not authoritative (a
-  completed watcher is not a green watcher). Builds the seven cross-compile targets, publishes to crates.io via OIDC
-  Trusted Publishing, and dispatches `update-formula` into the homebrew-tap. Run `scripts/release/postflight.sh release`
-  for the automated check.
+- [ ] **`release.yml` green end-to-end.** The run is the one titled `Release vX.Y.Z`, which
+  `gh run list --workflow release.yml --event workflow_dispatch --limit 3` lists. `gh run watch <id> --exit-status` then
+  verify with `gh run view <id> --json conclusion --jq .conclusion` because the watcher exit code alone is not
+  authoritative (a completed watcher is not a green watcher). Builds the seven cross-compile targets, publishes to
+  crates.io via OIDC Trusted Publishing, and dispatches `update-formula` into the homebrew-tap. Run
+  `scripts/release/postflight.sh release` for the automated check. That gate skips while only the `Dispatch vX.Y.Z` run
+  exists, so run it again once the `Release vX.Y.Z` run has started. It fails when the dispatch run failed with no
+  `Release vX.Y.Z` run to read, and points at
+  [`RELEASES.md` § When the dispatch job fails](./RELEASES.md#when-the-dispatch-job-fails).
 - [ ] **Homebrew-tap dispatch landed.** `gh run list -R brettdavies/homebrew-tap --limit 5` should show a recent
   `Update agentnative to v<version>` run SUCCESS. Its `land` job pushes the formula bump to tap `main` as one
   `chore(agentnative): bump to v<version>` commit, with no bottle:
@@ -116,9 +119,15 @@ Run once the tag is pushed.
   `scripts/sync-dev-after-release.sh vX.Y.Z` cuts `chore/sync-dev-after-vX.Y.Z`, writes the released version into
   `Cargo.toml`, refreshes the workspace entries in `Cargo.lock` offline, copies `CHANGELOG.md` from `main`, and opens
   the PR. Other release-only edits (generator config, README polish, `RELEASES.md` meta-edits) are discovered, not added
-  by hand: a path where `main` has the previous release tag's copy, or one `dev` ever had, is dev-only and never
-  adopted. Of the rest, a path `dev` left alone since that tag is release-prep and adopted, and a path `dev` changed too
-  is contested: the script lists it and leaves it out. `--include-contested` adopts every contested path, and
+  by hand.
+
+  The script sorts every path `main` and `dev` disagree about into three classes, bounded by the previous release tag.
+  It adopts the release-prep paths, where `main`'s copy is the release branch's own and `dev` still has the previous
+  tag's content. It reports a dev-only path, where `main`'s copy is one `dev` already had or has since moved past, and
+  never adopts it, since taking it would revert `dev`: a release-branch edit that restores one reaches `dev` only through
+  a dev PR. It withholds a contested path, where `dev` moved the path too, until `--include-contested` takes them all or
+  `--only PATH` takes the ones you name. Read the dev-only and contested lists in its output before merging the PR.
+
   `--only PATH` (repeatable) adopts exactly the release-prep or contested paths it names. Preview the set with
   `--dry-run`, which creates no sync branch and returns to the branch it started on. Keeps the next release's PREFLIGHT
   `diff-B` step quiet so a real missed change stands out instead of hiding in expected divergence noise.

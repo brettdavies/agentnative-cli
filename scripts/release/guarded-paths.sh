@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.14 (generic)
+# Canonical version: 2026.12.15 (generic)
 #
 # Emits one ERE matching every path that must never reach `main`, for `grep -E`.
 #
@@ -30,8 +30,9 @@
 # still sees the whole name; grep's own -z flag is not the same on every Mac. A
 # name holding a literal \001 does not survive the swap back, so the cut stops on it.
 #
-# Exit 1 when nothing resolves, so a missing workflow cannot pass as "clean", and
-# on an extra_paths entry of wildcards alone, which would guard unrelated paths.
+# A missing workflow resolves the base list and `.context/` alone, and exits 0.
+# Exit 1 on an extra_paths entry of wildcards alone, which would guard unrelated
+# paths, and on a bash older than 4.4 with no newer one found.
 
 if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
   for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do

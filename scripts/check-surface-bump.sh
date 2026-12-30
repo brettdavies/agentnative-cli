@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.11 (rust)
+# Canonical version: 2026.12.20 (rust)
 #
 # Fail a pull request whose changelog block uses a heading outside the six, or
 # whose CLI surface grows while the block names no minor-or-higher section (or,
@@ -50,19 +50,19 @@
 #   check-surface-bump.sh --help
 #
 # Skeleton: set the CUSTOMIZE values below for this repository. The changelog
-# block is the one generate-changelog.py reads: `## Changelog`, or the heading
-# MANIFEST's [package.metadata.changelog] table names.
+# block is the one generate-changelog.py reads: `## Changelog`, or, when MANIFEST
+# is a workspace member's, the heading its `--crate` reader returns, which needs
+# cargo.
 #
 # Exit codes: 0 = pass, 1 = a heading outside the six, a `###` line the PR page
 # and the release read differently, or the surface grew or
-# shrank and the block lacks what that change needs, 2 = a usage error or a tree
-# the parser cannot read. Each failure names what it found and ends on a `fix:`
-# line.
+# shrank and the block lacks what that change needs, 2 = a usage error, a
+# missing tool, or a tree the parser cannot read. Each failure names what it
+# found and ends on a `fix:` line.
 set -euo pipefail
 
 # CUSTOMIZE: the binary whose completions/<BIN>.bash describes the CLI, the
-# manifest that names the PR body's changelog heading, the schema directory,
-# and the coverage matrix.
+# release package's manifest, the schema directory, and the coverage matrix.
 readonly BIN="${SURFACE_BIN:-anc}"
 readonly MANIFEST="${SURFACE_MANIFEST:-Cargo.toml}"
 readonly SCHEMA_DIR="${SURFACE_SCHEMA_DIR:-schema}"
@@ -276,24 +276,16 @@ surface() {
 # beyond them, deeper ones included, `bullet`, its section, and the first line of
 # its text. The block
 # and the six are read from the release's own generate-changelog.py, under
-# `## Changelog` or the heading a `[package.metadata.changelog]` table in
-# Cargo.toml names, so this check and the release notes cannot disagree about
-# which sections a PR filled.
+# `## Changelog` or, for a workspace member's MANIFEST, the heading the
+# generator reads under `--crate`, so this check and the release notes cannot
+# disagree about which sections a PR filled.
 changelog_block() {
   python3 -B - "$1" "$2" "$MANIFEST" <<'PY'
 import importlib.util
 import re
 import sys
-import types
+import tomllib
 from pathlib import Path
-
-# generate-changelog.py imports tomllib for its cliff.toml reader, which this
-# check never calls, and Python 3.10 (the reusable CI's ubuntu-22.04) has no
-# tomllib; the heading below is read without it for the same reason.
-try:
-    import tomllib  # noqa: F401
-except ModuleNotFoundError:
-    sys.modules["tomllib"] = types.ModuleType("tomllib")
 
 tree, body = Path(sys.argv[1]), Path(sys.argv[2])
 spec = importlib.util.spec_from_file_location(
@@ -303,19 +295,16 @@ generator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(generator)
 
 
-def table_value(manifest: str, table: str, key: str) -> str | None:
-    """A quoted string value under `[table]` in a Cargo manifest."""
-    section = re.search(
-        rf"^\[{re.escape(table)}\][ \t]*$(.*?)(?=^\[|\Z)", manifest, re.M | re.S
-    )
-    if section is None:
-        return None
-    value = re.search(rf'^{re.escape(key)}[ \t]*=[ \t]*"([^"]*)"', section.group(1), re.M)
-    return value.group(1) if value else None
-
-
-manifest = (tree / sys.argv[3]).read_text(encoding="utf-8")
-label = table_value(manifest, "package.metadata.changelog", "heading") or "Changelog"
+# The release passes --crate only for a workspace member's manifest (_lib.sh's
+# changelog_crate_args), and only --crate reads a declared heading.
+manifest = Path(sys.argv[3])
+label = "Changelog"
+if manifest != Path("Cargo.toml"):
+    try:
+        crate = tomllib.loads((tree / manifest).read_text(encoding="utf-8"))["package"]["name"]
+    except (OSError, KeyError, tomllib.TOMLDecodeError) as error:
+        sys.exit(f"{manifest}: cannot read its [package] name: {error}")
+    label = generator.read_crate_changelog_config(tree.resolve(), crate)["heading"]
 text = body.read_text(encoding="utf-8")
 heading = rf"^## {re.escape(label)}\s*$"
 sections = generator.extract_changelog_sections(text, heading)
@@ -501,6 +490,12 @@ case "${1:-}" in
     [ "$#" -eq 4 ] || die "usage: $0 check <base-tree> <head-tree> <pr-body-file>" \
       "pass both trees and the PR body file; --help describes them"
     command -v python3 >/dev/null || die "python3 is not installed" "install python3, then rerun"
+    # The comparison changelog_block's Python makes, so `./Cargo.toml` is the root.
+    if python3 -B -I -S -c 'import sys; from pathlib import Path; sys.exit(Path(sys.argv[1]) == Path("Cargo.toml"))' "$MANIFEST"; then
+      command -v cargo >/dev/null \
+        || die "cargo is not installed, and MANIFEST is $MANIFEST, not the root Cargo.toml, so its changelog heading comes from cargo metadata" \
+          "install cargo, then rerun"
+    fi
     check "$2" "$3" "$4"
     ;;
   *)

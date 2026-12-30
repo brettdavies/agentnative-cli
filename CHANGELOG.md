@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.4] - 2026-12-30
+
+### Documentation
+
+- Add `SECURITY.md`, with the private reporting channels, the surfaces the policy covers, and which releases get fixes. by @brettdavies in [#409](https://github.com/brettdavies/agentnative-cli/pull/409)
+- Add `GOVERNANCE.md`, with who decides, how a change is made, how a disputed verdict is settled, and where security reports go.
+
+**Full Changelog**: [v0.9.3...v0.9.4](https://github.com/brettdavies/agentnative-cli/compare/v0.9.3...v0.9.4)
+
 ## [0.9.3] - 2026-12-19
 
 ### Changed

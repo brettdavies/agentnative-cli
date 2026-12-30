@@ -30,7 +30,8 @@ Report a vulnerability in `anc.dev` or in the skill package that `anc skill inst
 A wrong verdict, or an audit that graded a tool incorrectly, is a bug, not a vulnerability. The
 [`false-positive`](https://github.com/brettdavies/agentnative-cli/issues/new?template=false-positive.yml) and
 [`scoring-bug`](https://github.com/brettdavies/agentnative-cli/issues/new?template=scoring-bug.yml) issue forms take
-those.
+those for a CLI tool. A wrong website-check verdict, from `anc web` or from anc.dev, goes to
+[the site's issue forms](https://github.com/brettdavies/agentnative-site/issues/new/choose).
 
 ## Which versions get fixes
 

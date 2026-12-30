@@ -20,10 +20,11 @@ Audits grade every tool against the same requirements. A tool can declare settin
 `--audit-profile`, which suppresses the audits that do not apply to a class of tool. The scorecard shows each one on the
 rows it shaped. [`README.md`](./README.md#configuration-anctoml) describes the `.anc.toml` settings.
 
-A disputed verdict is settled by whether the audit applied the requirement correctly. The
+A disputed verdict on a CLI tool is settled by whether the audit applied the requirement correctly. The
 [`false-positive`](https://github.com/brettdavies/agentnative-cli/issues/new?template=false-positive.yml) and
 [`scoring-bug`](https://github.com/brettdavies/agentnative-cli/issues/new?template=scoring-bug.yml) issue forms take
-those reports.
+those reports. A disputed website-check verdict goes to
+[the site's issue forms](https://github.com/brettdavies/agentnative-site/issues/new/choose).
 
 The badge score follows the spec's `principles/scoring.md`, vendored in [`src/principles/spec/`](./src/principles/spec).
 The spec is frozen at 0.8.0 and takes no principle-level changes.

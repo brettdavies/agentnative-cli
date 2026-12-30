@@ -273,6 +273,41 @@ fn body_after(delay: Duration, body: &'static str) -> (Arc<Target>, Shared) {
     })
 }
 
+/// A body that arrives whole once the gate opens.
+struct GatedBody {
+    gate: Arc<Gate>,
+    text: Option<Vec<u8>>,
+}
+
+impl Read for GatedBody {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let Some(text) = self.text.take() else {
+            return Ok(0);
+        };
+        self.gate.wait();
+        buf[..text.len()].copy_from_slice(&text);
+        Ok(text.len())
+    }
+}
+
+/// A target whose status and headers arrive at once and whose body arrives
+/// whole when the gate opens.
+fn body_on_release(body: &'static str) -> (Arc<Target>, Shared, Release) {
+    let gate = Arc::new(Gate::default());
+    let waits = gate.clone();
+    let (target, shared) = target(move |_| {
+        Ok(Response {
+            status: 200,
+            headers: Headers::new(),
+            body: Box::new(GatedBody {
+                gate: waits.clone(),
+                text: Some(body.as_bytes().to_vec()),
+            }),
+        })
+    });
+    (target, shared, Release(gate))
+}
+
 /// A target that never answers until the gate opens.
 fn hang() -> (Arc<Target>, Shared, Release) {
     let gate = Arc::new(Gate::default());
@@ -626,16 +661,16 @@ fn the_memos_body_read_stops_at_the_status_only_callers_deadline_when_nobody_wai
 
 #[test]
 fn a_body_reader_that_joins_the_memos_body_read_late_in_its_budget_still_reads_the_body() {
-    let (target, shared) = body_after(Duration::from_millis(300), "BODY");
+    let (target, shared, release) = body_on_release("BODY");
     let memo = RequestMemo::new();
+    fetch(&shared, Some(&memo), URL_A, status_only(1_000));
     thread::scope(|s| {
-        let status_only = s.spawn(|| fetch(&shared, Some(&memo), URL_A, status_only(1_000)));
-        wait_for("the status-only request to reach the target", || {
-            target.received().len() == 1
+        let reader = s.spawn(|| fetch(&shared, Some(&memo), URL_A, ms(350)));
+        wait_for("the body reader to wait on the memo's body read", || {
+            memo.stats().waiting == 1
         });
-        sleep_ms(200);
-        let reader = fetch(&shared, Some(&memo), URL_A, ms(350));
-        status_only.join().unwrap();
+        drop(release);
+        let reader = reader.join().unwrap();
         assert_eq!(
             (
                 reader.body.as_str(),

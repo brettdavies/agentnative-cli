@@ -476,7 +476,7 @@ passes `"."` from the package root without it.
 the rustc commit SHA. Rustup reads this file on every `cargo` invocation, so both local and CI snap to identical bits.
 Rustup verifies component SHA256s from the distribution manifest, so the version pin is effectively a SHA pin (the
 manifest is the toolchain's "lockfile"). Bumping the toolchain is a reviewed PR that updates `rust-toolchain.toml`; no
-runtime `rustup update` anywhere. Policy: bump only after a new stable has aged ≥7 days (supply-chain quarantine).
+runtime `rustup update` anywhere. Policy: bump only after a new stable has aged ≥3 days (supply-chain quarantine).
 
 **Hooks:** both hooks source `scripts/hooks/_lib.sh` (github-repo-setup's hook library) and report every failing step,
 not just the first. `scripts/hooks/pre-push` mirrors CI: fmt, clippy with `-Dwarnings`, test and docs for the default

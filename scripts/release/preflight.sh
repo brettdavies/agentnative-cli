@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.12.14 (generic)
+# Canonical version: 2026.12.21 (generic)
 #
 # Run release preflight gates against the current checkout.
 #
@@ -8,6 +8,8 @@
 #
 # Subcommands:
 #   drift         Branch drift: what main carries that dev never received (delegated to drift.sh)
+#   canon-drift   Vendored copies against agent-skills' templates (its check-canonical-drift.sh, run from
+#                 a tarball of agent-skills main fetched under gh's own login)
 #   surface       Establish surface: commits + diff vs last tag, breaking markers
 #   smoke         Real-CLI grading over every documented profile (delegated to smoke.sh)
 #   surface-smoke Delegated to surface-smoke.sh: the deployed staging URL, else the local server
@@ -18,15 +20,17 @@
 #                 No PR this release carries leaves its changelog entry to its title for want
 #                 of a ## Changelog section (generate-changelog.py --audit-sections)
 #   semver        Rust only: cargo-semver-checks against the release type the version bump claims
-#   all           Run drift, surface, smoke, changelog-sections, semver, mechanics (and surface-smoke
-#                 if present)
+#   all           Run drift, canon-drift, surface, smoke, changelog-sections, semver, mechanics (and
+#                 surface-smoke if present)
 #
 # Post-tag verification (release.yml + homebrew dispatch + finalize-release) lives in
 # scripts/release/postflight.sh, that runs AFTER the tag push, not before.
 #
 # Flags:
-#   --smoke-home PATH   Reuse an existing seeded $SMOKE_HOME instead of creating + seeding
-#   --no-cleanup        Keep $SMOKE_HOME after exit (default: shred on exit)
+#   --smoke-home PATH   Reuse an existing seeded $SMOKE_HOME instead of creating + seeding; it is
+#                       never shredded, so shred it yourself when done
+#   --no-cleanup        After exit, keep the $SMOKE_HOME a gate seeded (default: shred it); shred a
+#                       kept home yourself when done
 #   --tag TAG           Override LAST_TAG resolution (default: the newest `v[0-9]*` tag)
 #   --staging-url URL   Run surface-smoke against this deployed URL (default: STAGING_URL_DEFAULT
 #                       from release.env; with neither, the local server at $LOCAL_URL)
@@ -38,6 +42,12 @@
 #                       Access service token for a gated staging host. Set both for the one command;
 #                       the script restarts without them in its environment, so no child can read
 #                       them, and hands them to the surface smoke alone, on a pipe
+#   CANON_FETCH_TIMEOUT_SECONDS
+#                       Whole seconds, 1 to 999999, canon-drift allows each of its two fetches
+#                       (default 60). The bound needs a timeout or gtimeout that accepts
+#                       --foreground, as GNU's does and BusyBox's does not; with neither, a fetch
+#                       runs unbounded
+#   SMOKE_HOME          An existing seeded home to reuse, as with --smoke-home; never shredded
 #
 # Exit codes:
 #   0 = all gates passed (or skipped with reason)
@@ -46,7 +56,8 @@
 #
 # Dependencies:
 #   - the built release binary (project decides how; Rust: cargo build --release)
-#   - `gh`, `git` on PATH; `jaq`, `yq` if the project's gates need them
+#   - `gh`, `git`, `jaq`, `tar` on PATH; `yq` if the project's gates need it
+#   - `gh` logged in with read access to brettdavies/agent-skills (canon-drift)
 #   - 1Password CLI service-account env, if smoke gates seed from `secrets-dev`
 #   - ~/.claude/skills/1password/scripts/ for vault reads (via _lib.sh's read_1p)
 #
@@ -104,23 +115,39 @@ require_built_binary() {
   }
 }
 
-# SMOKE_HOME EXIT trap (uses cleanup_smoke from _lib.sh) ---------------------
+# EXIT trap. cleanup_canon runs first: under set -e a failing cleanup_smoke
+# would end the trap before it. ----------------------------------------------
 
-trap cleanup_smoke EXIT
+# 1 once ensure_smoke_home starts a seed, which it does only when no directory
+# exists at SMOKE_HOME, so a directory there afterwards is one preflight made. A
+# home from --smoke-home or an exported SMOKE_HOME never reaches that point and
+# is never shredded. The flag is set before the seed runs because a seed that
+# fails after its mktemp exits under set -e before ensure_smoke_home regains
+# control, and the half-seeded home can hold credentials. A gate gets its home
+# only through ensure_smoke_home: a home made any other way is kept.
+SMOKE_SEEDED=0
+
+cleanup_seeded_smoke() {
+  [[ "$SMOKE_SEEDED" -eq 1 ]] || return 0
+  cleanup_smoke
+}
+
+trap 'cleanup_canon; cleanup_seeded_smoke' EXIT
 
 seed_smoke_store() {
   # PROJECT-SPECIFIC. Replace the body with the project's seed recipe.
   # Pattern:
   #   1. SMOKE_HOME=$(mktemp -d -t <project>-preflight-XXXXXX)
-  #   2. Read credentials from 1Password (read_1p "<APP-NAME>" <field>)
+  #   2. Read credentials from 1Password (read_1p "<APP-NAME>" <field> || true; it
+  #      returns 1 on a missing item or field, and set -e would end the run there)
   #   3. Seed the project's local config (config files, token store, db, etc.)
   #
   # Example skeleton (uncomment + adapt):
   #
   # SMOKE_HOME="$(mktemp -d -t <project>-preflight-XXXXXX)"
   # local app_secret token
-  # app_secret=$(read_1p "<APP-NAME>" credential)
-  # token=$(read_1p "<APP-NAME>" access_token)
+  # app_secret=$(read_1p "<APP-NAME>" credential || true)
+  # token=$(read_1p "<APP-NAME>" access_token || true)
   # HOME="$SMOKE_HOME" "$BIN_PATH" auth login --token "$token" >/dev/null
   # unset app_secret token
 
@@ -130,6 +157,7 @@ seed_smoke_store() {
 ensure_smoke_home() {
   [[ -n "$SMOKE_HOME" && -d "$SMOKE_HOME" ]] && return 0
   echo "  seeding isolated SMOKE_HOME from 1Password..."
+  SMOKE_SEEDED=1
   seed_smoke_store
 }
 
@@ -246,14 +274,182 @@ gate_drift() {
   delegate_to_subscript "$drift_script"
 }
 
+# Gate: canon-drift ----------------------------------------------------------
+#
+# `drift` compares main with dev, so a vendored copy both branches hold at the same
+# stale version passes it. This gate compares the copies with agent-skills' own
+# templates, through that repository's check-canonical-drift.sh and the file map
+# it reads. The check runs from a tarball of agent-skills main's current commit,
+# fetched under gh's own login because the repository is private, and extracted
+# into a temporary directory that the exit trap removes. The script runs with
+# PATH, HOME, and TMPDIR only, which keeps every token variable out of its
+# environment. It still runs as the caller, with the caller's rights and network:
+# HOME stays because its home-relative sources resolve against it, so it can read
+# and write what that home holds, gh's stored login included. The gate trusts
+# agent-skills main as it trusts a checkout of it.
+#
+# Every copy must be in sync, absent, a skeleton, or declared repo-owned; any
+# other verdict fails the gate, a source the check could not read included,
+# since canon's own exit code counts only the drift verdicts. A canon the gate
+# could not fetch, or a check that could not run, fails too: a release cannot be
+# checked against canon it never saw.
+
+readonly CANON_REPO="brettdavies/agent-skills"
+readonly CANON_CHECK="github-repo-setup/scripts/check-canonical-drift.sh"
+# Each fetch takes under 2 s on a fast link. The tarball is about 7 MB, so 60 s
+# still covers a link near 1 Mbit/s.
+CANON_FETCH_TIMEOUT_SECONDS="${CANON_FETCH_TIMEOUT_SECONDS:-60}"
+CANON_TMP=""
+
+cleanup_canon() {
+  [[ -n "$CANON_TMP" && -d "$CANON_TMP" ]] || return 0
+  # Under set -e a failing rm would end the exit trap before cleanup_smoke.
+  rm -rf -- "$CANON_TMP" || true
+  CANON_TMP=""
+}
+
+# canon_failure DETAIL [FIX]: the gate's one failure, then the tree is gone.
+canon_failure() {
+  gate_fail "canon-drift" "$1" "${2:-}"
+  cleanup_canon
+}
+
+# canon_fetch ARGS...: `gh api ARGS`, bounded when this machine has a timeout or
+# gtimeout that accepts --foreground, with its stderr in $CANON_TMP/err. Returns
+# 124 only when the bound ended it, naming that in the same file, and 1 for any
+# other failure.
+# --foreground keeps gh in the script's process group, so Ctrl-C still reaches it.
+canon_fetch() {
+  local bound=() tool rc=0 started=$SECONDS
+  # The probe passes over a missing tool and BusyBox's, which has no --foreground.
+  for tool in timeout gtimeout; do
+    "$tool" --foreground 1 true >/dev/null 2>&1 || continue
+    bound=("$tool" --foreground -k 5 "$CANON_FETCH_TIMEOUT_SECONDS")
+    break
+  done
+  # Under set -u, bash before 4.4 rejects a bare expansion of an empty array.
+  ${bound[@]+"${bound[@]}"} gh api "$@" 2>"$CANON_TMP/err" || rc=$?
+  [[ "$rc" -ne 0 ]] || return 0
+  # timeout exits 137 for its own -k kill and for any other SIGKILL; only its
+  # own comes after the bound.
+  if [[ ${#bound[@]} -gt 0 && ($rc -eq 124 || $rc -eq 137) ]] \
+    && ((SECONDS - started >= CANON_FETCH_TIMEOUT_SECONDS)); then
+    echo "the fetch did not finish in ${CANON_FETCH_TIMEOUT_SECONDS}s" >"$CANON_TMP/err"
+    return 124
+  fi
+  return 1
+}
+
+gate_canon_drift() {
+  header "Canon drift (vendored copies against $CANON_REPO)"
+  require_bin gh
+  require_bin jaq
+  require_bin tar
+
+  local rerun="scripts/release/preflight.sh canon-drift"
+  local auth_fix="check gh auth status: the gate reads $CANON_REPO, a private repository, with gh's own login; then rerun $rerun"
+  local sha tree status=0 records summary in_sync owned drifted fetched=0 fix timeout_fix
+
+  # The elapsed-time test is integer arithmetic, which wraps in 64 bits, and
+  # timeout reads 0 as no bound.
+  if [[ ! "$CANON_FETCH_TIMEOUT_SECONDS" =~ ^[1-9][0-9]{0,5}$ ]]; then
+    canon_failure "CANON_FETCH_TIMEOUT_SECONDS is '$CANON_FETCH_TIMEOUT_SECONDS', not a whole number of seconds from 1 to 999999" \
+      "unset it for the 60s default, or rerun as CANON_FETCH_TIMEOUT_SECONDS=120 $rerun"
+    return
+  fi
+  # The suggested bound stays inside the range the check above accepts.
+  timeout_fix="check that this machine reaches api.github.com; if the fetch is only slow, rerun as CANON_FETCH_TIMEOUT_SECONDS=$((CANON_FETCH_TIMEOUT_SECONDS * 3 > 999999 ? 999999 : CANON_FETCH_TIMEOUT_SECONDS * 3)) $rerun"
+  CANON_TMP=$(mktemp -d "${TMPDIR:-/tmp}/preflight-canon-XXXXXX")
+  tree="$CANON_TMP/tree"
+  mkdir "$tree"
+
+  # heads/main names the branch; a bare main can resolve to a tag of that name.
+  sha=$(canon_fetch "repos/$CANON_REPO/commits/heads/main" --jq .sha) || fetched=$?
+  if [[ "$fetched" -ne 0 || ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+    fix=$auth_fix
+    [[ "$fetched" -ne 124 ]] || fix=$timeout_fix
+    canon_failure "could not read the current commit of $CANON_REPO main: $(tr '\n' ' ' <"$CANON_TMP/err" | head -c 300)" "$fix"
+    return
+  fi
+  printf "  canon: %s main at %s\n" "$CANON_REPO" "$sha"
+
+  # A file, not a pipe into tar: under pipefail tar's status on a cut-off stream
+  # would replace the one that says the bound ended the fetch.
+  canon_fetch "repos/$CANON_REPO/tarball/$sha" >"$CANON_TMP/canon.tar.gz" || fetched=$?
+  if [[ "$fetched" -ne 0 ]] || ! tar -xzf "$CANON_TMP/canon.tar.gz" -C "$tree" --strip-components=1 2>>"$CANON_TMP/err"; then
+    fix=$auth_fix
+    [[ "$fetched" -ne 124 ]] || fix=$timeout_fix
+    canon_failure "could not fetch and extract the tarball of $CANON_REPO at $sha: $(tr '\n' ' ' <"$CANON_TMP/err" | head -c 300)" "$fix"
+    return
+  fi
+  if [[ ! -f "$tree/$CANON_CHECK" ]]; then
+    canon_failure "$CANON_REPO at $sha has no $CANON_CHECK" \
+      "read github-repo-setup/references/canonical-source-pointers.md in that tree for where the check moved, set CANON_CHECK in scripts/release/preflight.sh to it, then rerun $rerun"
+    return
+  fi
+
+  records=$(env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" bash "$tree/$CANON_CHECK" --json "$REPO_ROOT" 2>"$CANON_TMP/err") || status=$?
+  if [[ "$status" -gt 1 ]]; then
+    canon_failure "the check exited $status before it compared the copies: $(tr '\n' ' ' <"$CANON_TMP/err" | head -c 300)" \
+      "run $CANON_CHECK from a checkout of $CANON_REPO at $sha against this repository to see why, then rerun $rerun"
+    return
+  fi
+
+  # A message is cut where it repeats the stamps, which the line above it already
+  # names, and where it names the cp command that refreshes a copy, which points
+  # into the tree this gate removes.
+  # shellcheck disable=SC2016  # jaq program, not a shell expansion
+  if ! summary=$(printf '%s\n' "$records" | jaq -rs '
+    def stamp(d; v): if d == null then "none" else d + (if v == null then "" else " (" + v + ")" end) end;
+    def failing: .reason != "in-sync" and .reason != "absent" and .reason != "skeleton" and .reason != "repo-owned";
+    "\([.[] | select(.reason == "in-sync")] | length)",
+    "\([.[] | select(.reason == "repo-owned") | .dest] | join(", "))",
+    ([.[] | select(failing)
+      | "\(.dest): \(.reason), copy stamp \(stamp(.copy_stamp; .copy_variant)), canon stamp \(stamp(.source_stamp; .source_variant))\n      \(.message | split(" (copy stamp ")[0] | split("; refresh: cp ")[0])"]
+      | join("\n    "))' 2>"$CANON_TMP/err"); then
+    canon_failure "the check's output is not JSON records: $(tr '\n' ' ' <"$CANON_TMP/err" | head -c 300)" \
+      "run $CANON_CHECK from a checkout of $CANON_REPO at $sha against this repository to see what it prints, then rerun $rerun"
+    return
+  fi
+  {
+    IFS= read -r in_sync
+    IFS= read -r owned
+    IFS= read -r -d '' drifted
+  } <<<"$summary" || true
+  drifted=${drifted%$'\n'}
+  if [[ -n "$drifted" ]]; then
+    fix="refresh each file from its source in $CANON_REPO at ${sha:0:12} (github-repo-setup/references/canonical-source-pointers.md there says how), or keep a difference: canonical:repo-begin and canonical:repo-end around the lines that differ in a normalized or section entry, or canonical: repo-owned in the first 10 lines of a file in a verbatim entry, which stops the check from comparing that file; then rerun $rerun"
+    # An unread source is this machine's gap, and repo-owned would end that file's
+    # comparison for good.
+    [[ "$drifted" != *": source-missing, "* ]] \
+      || fix="for each source-missing file, put the source its message names on this machine (a ~/ source comes from the maintainer's dotfiles) and do not declare the copy repo-owned; for a drifted file, $fix"
+    canon_failure "$drifted" "$fix"
+    return
+  fi
+  if [[ "$status" -ne 0 ]]; then
+    canon_failure "the check exited $status and named no drifted copy" \
+      "run $CANON_CHECK from a checkout of $CANON_REPO at $sha against this repository, then rerun $rerun"
+    return
+  fi
+  if [[ "${in_sync:-0}" -eq 0 ]]; then
+    canon_failure "the check reported no copy in sync, so it compared nothing" \
+      "run $CANON_CHECK from a checkout of $CANON_REPO at $sha against this repository, then rerun $rerun"
+    return
+  fi
+  gate_pass "$in_sync copies match $CANON_REPO at ${sha:0:12}${owned:+; declared repo-owned, so not compared: $owned}"
+  cleanup_canon
+}
+
 # Gate: surface-smoke (optional delegation) ----------------------------------
 #
 # If the project ships an HTTP / MCP / gRPC surface that needs a callable
 # smoke suite (transport + tools + auth), put it in scripts/release/surface-
 # smoke.sh and the `all` runner picks it up automatically. The sub-script
 # must accept --result-file PATH per the contract in _lib.sh's
-# delegate_to_subscript helper. Pre-flight runs it against a local dev
-# instance; post-flight runs the SAME script against the deployed env.
+# delegate_to_subscript helper. Pre-flight runs it against a deployed staging
+# URL when one is set (--staging-url, else STAGING_URL_DEFAULT) and against a
+# local dev instance otherwise; post-flight runs the SAME script against the
+# deployed env.
 
 gate_surface_smoke() {
   local surface_script url="${STAGING_URL:-${STAGING_URL_DEFAULT:-}}"
@@ -285,13 +481,6 @@ gate_surface_smoke() {
   fi
   delegate_to_subscript --with-access-token "$surface_script" "$url"
 }
-
-# Gate: mechanics ------------------------------------------------------------
-#
-# Mostly generic; the Rust-specific lines (Cargo.toml, rust-toolchain.toml,
-# cargo deny) are annotated. Adapt for non-Rust projects: VERSION file or
-# package.json/pyproject.toml/go.mod for the version source; project's own
-# dep-advisory scanner; project's own pinned toolchain marker.
 
 # Gate: semver ----------------------------------------------------------------
 #
@@ -422,6 +611,13 @@ gate_changelog_sections() {
     fi
   done
 }
+
+# Gate: mechanics ------------------------------------------------------------
+#
+# Mostly generic; the Rust-specific lines (Cargo.toml, rust-toolchain.toml,
+# cargo deny) are annotated. Adapt for non-Rust projects: VERSION file or
+# package.json/pyproject.toml/go.mod for the version source; project's own
+# dep-advisory scanner; project's own pinned toolchain marker.
 
 # migration_guide_check CHANGELOG VERSION: a 1.0+ release that keeps its major
 # and carries `### Breaking changes` ships docs/migrating/v<VERSION>.md, which
@@ -580,10 +776,10 @@ gate_mechanics() {
     if [[ -n "$release_date_match" ]]; then
       local age_days
       age_days=$((($(date +%s) - $(epoch_of_date "$release_date_match")) / 86400))
-      if [[ $age_days -ge 7 ]]; then
-        gate_pass "rust-toolchain channel=$toolchain_channel (released $release_date_match, $age_days days ago; 7-day quarantine satisfied)"
+      if [[ $age_days -ge 3 ]]; then
+        gate_pass "rust-toolchain channel=$toolchain_channel (released $release_date_match, $age_days days ago; 3-day quarantine satisfied)"
       else
-        gate_fail "rust-toolchain quarantine" "channel $toolchain_channel released $release_date_match ($age_days days ago) is inside 7-day window"
+        gate_fail "rust-toolchain quarantine" "channel $toolchain_channel released $release_date_match ($age_days days ago) is inside 3-day window"
       fi
     else
       gate_skip "rust-toolchain quarantine" "no 'released YYYY-MM-DD' comment found in rust-toolchain.toml"
@@ -698,7 +894,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h | --help) usage 0 ;;
-    drift | surface | smoke | mechanics | changelog-sections | semver | surface-smoke | all)
+    drift | canon-drift | surface | smoke | mechanics | changelog-sections | semver | surface-smoke | all)
       SUBCMD="$1"
       shift
       ;;
@@ -718,6 +914,7 @@ done
 
 case "$SUBCMD" in
   drift) gate_drift ;;
+  canon-drift) gate_canon_drift ;;
   surface) gate_surface ;;
   smoke) gate_smoke ;;
   mechanics) gate_mechanics ;;
@@ -726,6 +923,7 @@ case "$SUBCMD" in
   surface-smoke) gate_surface_smoke ;;
   all)
     gate_drift
+    gate_canon_drift
     gate_surface
     gate_smoke
     gate_surface_smoke

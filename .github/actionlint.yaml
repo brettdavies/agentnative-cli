@@ -1,0 +1,8 @@
+# Canonical version: 2026.12.19 (generic)
+#
+# actionlint 1.7.12 has no ubuntu-26.04 in its list of GitHub-hosted runner
+# labels, so it rejects every job that runs on that label unless the label is
+# declared here.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

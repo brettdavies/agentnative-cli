@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.11.03 (generic)
+# Canonical version: 2026.12.20 (generic)
 #
 # Shared helpers for the git hook pair. Sourced by scripts/hooks/pre-commit and
 # scripts/hooks/pre-push, never executed directly.
@@ -16,7 +16,7 @@
 #   - announces a skip caused by a missing tool on stderr. A silent skip is
 #     indistinguishable from a passing check, which is how an under-provisioned
 #     machine comes to look green. An empty file list is not announced: nothing
-#     staged of a given type is not a gap in the gate.
+#     of a given type in scope is not a gap in the gate.
 #   - is driven by `step`, which turns those three outcomes into output and a
 #     0/1 status every caller aggregates the same way: `step ... || fail=1`.
 #
@@ -48,17 +48,20 @@ if [ -t 1 ]; then
   _HOOK_RED=$'\033[0;31m'
   _HOOK_GREEN=$'\033[0;32m'
   _HOOK_BOLD=$'\033[1m'
+  _HOOK_DIM=$'\033[2m'
   _HOOK_RESET=$'\033[0m'
 else
   _HOOK_RED=''
   _HOOK_GREEN=''
   _HOOK_BOLD=''
+  _HOOK_DIM=''
   _HOOK_RESET=''
 fi
 
 banner() { printf '%s%s%s\n' "$_HOOK_BOLD" "$1" "$_HOOK_RESET"; }
 pass() { printf '  %s✓%s %s\n' "$_HOOK_GREEN" "$_HOOK_RESET" "$1"; }
 step_failed() { printf '  %s✗%s %s\n' "$_HOOK_RED" "$_HOOK_RESET" "$1" >&2; }
+note() { printf '  %s-%s %s\n' "$_HOOK_DIM" "$_HOOK_RESET" "$1"; }
 
 # The status meaning "this check did not run": distinct from both 0 and a tool
 # failure, so `step` can tell a skip from a pass.
@@ -374,9 +377,9 @@ msrv_version() {
   awk -F\" '/^rust-version *= *"/ {print $2; exit}' Cargo.toml 2>/dev/null || true
 }
 
-# Compile against the rust-version declared in Cargo.toml. A library crate
-# declares a lower MSRV than the rust-toolchain.toml pin, and this validates
-# the promise a consumer on that MSRV depends on.
+# Compile against the rust-version declared in Cargo.toml, which equals the
+# rust-toolchain.toml pin, and so validate the promise a consumer on that
+# version depends on.
 check_msrv() {
   local msrv
   cargo_ready "msrv" || return
@@ -384,9 +387,10 @@ check_msrv() {
   [ -n "$msrv" ] || skip "msrv" "no rust-version in Cargo.toml" || return
   # Here-string, not a pipe: `grep -q` exits at its first match, and under
   # `pipefail` a producer killed that way makes a matching pipeline non-zero.
-  # See references/pre-push-hook-steps.md § "A pipeline's exit status is not a
-  # verdict". rustup's output is far too small to trip it today; the form is
-  # what keeps that true when a check like this is copied somewhere it matters.
+  # See github-repo-setup's references/pre-push-hook-steps.md § "A pipeline's
+  # exit status is not a verdict". rustup's output is far too small to trip it
+  # today; the form is what keeps that true when a check like this is copied
+  # somewhere it matters.
   grep -q "^${msrv}" <<<"$(rustup toolchain list 2>/dev/null)" \
     || skip "msrv (${msrv})" "install via \`rustup toolchain install ${msrv}\`" || return
   cargo "+${msrv}" check --quiet 2>&1
@@ -469,10 +473,41 @@ check_core_env_all() {
 # Workflows and markdown
 # ---------------------------------------------------------------------------
 
+# actionlint 1.7.12 writes a run: block into shellcheck's stdin before it
+# starts shellcheck, so a block larger than the pipe buffer blocks it forever
+# (rhysd/actionlint#650, fixed after that release). A Linux pipe holds 64 KiB,
+# or 8 KiB once the user exceeds fs.pipe-user-pages-soft, which busy hosts do;
+# the issue reports smaller buffers on macOS and Windows. The bound turns that
+# hang into a failure that names the cause.
+HOOK_ACTIONLINT_TIMEOUT_SECONDS="${HOOK_ACTIONLINT_TIMEOUT_SECONDS:-60}"
+
 check_actionlint() {
   [ "$#" -gt 0 ] || return "$HOOK_SKIPPED"
   have actionlint || skip "actionlint" "install via \`brew install actionlint\`" || return
-  actionlint "$@"
+  # The elapsed-time test below is integer arithmetic, which wraps in 64 bits,
+  # and timeout reads 0 as no bound.
+  if [[ ! "$HOOK_ACTIONLINT_TIMEOUT_SECONDS" =~ ^[1-9][0-9]{0,5}$ ]]; then
+    echo "HOOK_ACTIONLINT_TIMEOUT_SECONDS is '$HOOK_ACTIONLINT_TIMEOUT_SECONDS', not a whole number of seconds from 1 to 999999" >&2
+    echo "fix: unset it for the 60s default, or set a whole number of seconds from 1 to 999999" >&2
+    return 1
+  fi
+  local bound=() tool rc=0 started=$SECONDS
+  # --foreground keeps actionlint in the hook's process group, so Ctrl-C reaches
+  # it. The probe passes over a missing tool and BusyBox's, which has no
+  # --foreground.
+  for tool in timeout gtimeout; do
+    "$tool" --foreground 1 true >/dev/null 2>&1 || continue
+    bound=("$tool" --foreground -k 5 "$HOOK_ACTIONLINT_TIMEOUT_SECONDS")
+    break
+  done
+  "${bound[@]}" actionlint "$@" || rc=$?
+  # timeout exits 137 for its own -k kill and for any other SIGKILL; only its
+  # own comes after the bound.
+  if [ "${#bound[@]}" -gt 0 ] && { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } \
+    && ((SECONDS - started >= HOOK_ACTIONLINT_TIMEOUT_SECONDS)); then
+    echo "actionlint did not finish in ${HOOK_ACTIONLINT_TIMEOUT_SECONDS}s. A run: block larger than this host's pipe buffer hangs actionlint 1.7.12 (https://github.com/rhysd/actionlint/issues/650); move the largest run: block into a script under scripts/. If the run is only slow, raise HOOK_ACTIONLINT_TIMEOUT_SECONDS." >&2
+  fi
+  return "$rc"
 }
 
 check_actionlint_all() {
@@ -521,8 +556,10 @@ check_markdown() {
     mkdir -p "$tree/$(dirname "$f")"
     git show ":$f" >"$tree/$f" || rc=1
   done
+  # markdownlint-cli2 prints its progress, the whole file list included, on
+  # stdout and each issue on stderr, so only stderr is kept.
   if [ "$rc" -eq 0 ]; then
-    (cd "$tree" && markdownlint-cli2 "$@") || rc=$?
+    (cd "$tree" && markdownlint-cli2 "$@" >/dev/null) || rc=$?
   fi
   rm -rf "$tree"
   return "$rc"

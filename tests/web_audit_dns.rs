@@ -465,7 +465,13 @@ fn a_handle_over_a_transport_classifies_through_that_transports_resolver() {
 fn a_proxied_request_resolves_the_proxy_once_and_never_its_target() {
     let proxy = common::spawn_connect_proxy(|_| RawResponse::new(200, &[], b"via proxy"));
     let (script, resolver) = audit(Script::default().answering("proxy.example", &[&[LOOPBACK]]));
-    let named = ureq::Proxy::new(&format!("http://proxy.example:{}", proxy.addr.port()))
+    // A forwarded request never resolves its target, so the tunnel is what lets
+    // the lookup count below fail if the target were resolved here.
+    let named = ureq::Proxy::builder(ureq::ProxyProtocol::Http)
+        .host("proxy.example")
+        .port(proxy.addr.port())
+        .force_tunnel(true)
+        .build()
         .expect("proxy url");
     let transport = UreqTransport::with_resolver(
         UA,

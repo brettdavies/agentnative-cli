@@ -226,7 +226,10 @@ fn write_response_ending<W: Write>(mut stream: W, resp: &RawResponse, connection
 /// Spawn an HTTP CONNECT proxy on a loopback port. The CONNECT request is
 /// recorded with its `host:port` target and answered with 200; the request
 /// tunneled after it is recorded with its path and answered by the handler.
-/// This is the wire shape ureq's HTTP proxy speaks for every target.
+/// This is the wire shape ureq's HTTP proxy speaks for an `https://` target,
+/// and for any target when the proxy forces the tunnel. A request that is not
+/// a CONNECT, such as an `http://` target forwarded in absolute-form, is
+/// recorded and answered by the handler.
 pub fn spawn_connect_proxy<F>(handler: F) -> Server
 where
     F: Fn(&RawRequest) -> RawResponse + Send + Sync + 'static,

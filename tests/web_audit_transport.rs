@@ -711,11 +711,15 @@ fn ureq_transport_reports_connection_refused_as_a_network_error() {
 // Proxy routing
 // ---------------------------------------------------------------------------
 
+fn proxy_to(server: &common::Server) -> ureq::Proxy {
+    ureq::Proxy::new(&format!("http://{}", server.addr)).expect("proxy url")
+}
+
 // ureq sends an `http://` target to a proxy in absolute-form unless the proxy
 // forces the tunnel. The mock proxy cannot speak TLS, so a test that watches a
 // request inside a tunnel sends an `http://` target through one. For an
 // `https://` target ureq tunnels whatever this sets.
-fn proxy_to(server: &common::Server) -> ureq::Proxy {
+fn tunnel_to(server: &common::Server) -> ureq::Proxy {
     ureq::Proxy::builder(ureq::ProxyProtocol::Http)
         .host(&server.addr.ip().to_string())
         .port(server.addr.port())
@@ -727,7 +731,7 @@ fn proxy_to(server: &common::Server) -> ureq::Proxy {
 #[test]
 fn public_target_routes_through_the_proxy() {
     let proxy = common::spawn_connect_proxy(|_| RawResponse::new(200, &[], b"via proxy"));
-    let transport = UreqTransport::with_proxy(UA, Some(proxy_to(&proxy)));
+    let transport = UreqTransport::with_proxy(UA, Some(tunnel_to(&proxy)));
     let resp = transport
         .send(&request("http://93.184.216.34/probe", 5000, true))
         .expect("response through proxy");
